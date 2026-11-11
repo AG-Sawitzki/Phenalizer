@@ -1,0 +1,8 @@
+# Copy to a new folder under projects/<name>/ as config.hpc.yaml and/or config.wsl.yaml.
+# root_path : where results of this project live
+# data_path : where the raw .qptiff files are
+# scratch_path (optional): if set, segmentation, preprocessing and clustering results go to scratch,
+#                          and cropped regions go to data_path/01_tissue_extract (HPC layout).
+root_path: /data/cephfs-1/work/projects/<project>/<name>
+data_path: /data/cephfs-2/unmirrored/projects/<project>/qptiff
+scratch_path: /data/cephfs-1/scratch/projects/<project>

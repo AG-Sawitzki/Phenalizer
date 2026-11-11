@@ -1,0 +1,36 @@
+# --- data and results: never in git ---
+*.qptiff
+*.tif
+*.tiff
+*.h5ad
+*.pickle
+*.pkl
+*.npy
+*.npz
+*.parquet
+qptiff/
+models/
+01_tissue_extract/
+02_segmentation/
+03_preprocessing/
+04_clustering/
+04_Mesmer_segmentation_results/
+output/
+.temp/
+
+# --- personal config override (config.hpc.yaml / config.wsl.yaml ARE tracked) ---
+config.yaml
+
+# --- Python / Jupyter ---
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+
+# --- Windows / WSL / editors ---
+*:Zone.Identifier
+Thumbs.db
+.DS_Store
+.vscode/

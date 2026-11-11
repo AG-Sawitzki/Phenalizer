@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phenalizer"
+version = "0.1.0"
+description = "Shared functions for the SPACEc-based PhenoCycler (qptiff) analysis pipeline of AG Sawitzki"
+readme = "README.md"
+requires-python = ">=3.9"
+# No dependencies are listed on purpose: the spacec conda environment provides
+# them, and pip must not change that environment. Install with:
+#     pip install -e . --no-deps
+dependencies = []
+
+[tool.setuptools]
+packages = ["phenalizer"]

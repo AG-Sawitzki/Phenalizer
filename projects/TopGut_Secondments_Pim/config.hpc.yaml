@@ -1,0 +1,4 @@
+root_path: /data/cephfs-1/work/projects/sawitzki-collaborations-pcf/TopGut_Secondments_Pim
+data_path_fast: /data/cephfs-1/work/projects/sawitzki-topgut-pcf/TopGut_PCF_analysis/qptiff
+data_path: /data/cephfs-2/unmirrored/projects/sawitzki-collaborations-pcf/qptiff_TopGut_Pim
+scratch_path: /data/cephfs-1/scratch/projects/sawitzki-collaborations-pcf
