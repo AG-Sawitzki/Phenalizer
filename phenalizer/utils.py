@@ -1321,6 +1321,11 @@ def batch_segment_pickle_plot_then_store(
             rand_seed=random_seed,
         )
 
+        # Persist the overlay for the QC section of 03.1 (read there as overlay_<region>.pickle).
+        overlay_path = os.path.join(pickle_dir, f"overlay_{output_key}.pickle")
+        with open(overlay_path, "wb") as f:
+            pickle.dump(overlay_data, f)
+
         # Save full overlay figure.
         rgb_view = rgb_images[0, ...] if getattr(rgb_images, "ndim", 0) == 4 else rgb_images
         overlay_view = overlay_data[0, ...] if getattr(overlay_data, "ndim", 0) == 4 else overlay_data
