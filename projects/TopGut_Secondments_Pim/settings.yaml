@@ -47,3 +47,11 @@ segmentation:
         CD147: [85, 99.5, 1.0]
         b-Catenin1: [85, 99.5, 1.0]
         Beta-actin: [90, 99.95, 0.2]
+
+# ---------------------------------------------------------------- 03 preprocessing
+preprocessing:
+  area_filter_percentile: 1    # drop the smallest 1% of cells
+  dapi_filter_percentile: 1    # organoids have no anucleated cell profiles, so the lowest 1% DAPI goes too
+  noise_quantile: 0.995        # per region: drop cells above this quantile of the summed z-score
+  subsample: 2000000           # cells kept for clustering if there are more
+  non_functional_markers: []   # antibodies that did not work; left out of clustering

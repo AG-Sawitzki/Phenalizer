@@ -47,12 +47,18 @@ DEFAULTS = {
         "active": None,
         "versions": {},
     },
+    "preprocessing": {
+        "area_filter_percentile": 1,     # drop cells below this percentile of area
+        "dapi_filter_percentile": 1,     # drop cells below this percentile of DAPI; 0 keeps anucleated profiles
+        "noise_quantile": 0.995,         # per region: drop cells above this quantile of the summed z-score
+        "subsample": 2000000,            # cells kept for clustering if there are more
+        "non_functional_markers": [],    # antibodies that did not work; left out of clustering
+    },
     # These sections are accepted but not checked yet; their notebooks are converted later.
-    "preprocessing": {},
     "clustering": {},
     "annotation": {},
 }
-_UNCHECKED = {"preprocessing", "clustering", "annotation"}
+_UNCHECKED = {"clustering", "annotation"}
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
 
