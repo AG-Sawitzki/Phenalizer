@@ -1,0 +1,3 @@
+root_path: /data/cephfs-1/work/projects/sawitzki-collaborations-pcf/Pim_mainrun
+data_path: /data/cephfs-2/unmirrored/projects/sawitzki-collaborations-pcf/qptiff_Pim_mainrun
+scratch_path: /data/cephfs-1/scratch/projects/sawitzki-collaborations-pcf/Pim_mainrun

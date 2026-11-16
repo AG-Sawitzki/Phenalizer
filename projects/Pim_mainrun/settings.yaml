@@ -1,0 +1,83 @@
+# Settings of this project. This is the one file that describes the project;
+# the notebooks 00-04 in this folder are identical copies of the master notebooks and
+# contain no project values. Machine paths are in config.hpc.yaml / config.wsl.yaml.
+#
+# After editing this file, re-run the notebook cell: the cells re-read it themselves.
+
+project:
+  sample_type: organoid (patient-derived organoids, TMA), main run, 4 TMAs
+  run_tag: ""                # put in front of plot file names, e.g. "20261116"; "" for none
+
+# ---------------------------------------------------------------- 01 tissue extractor
+tissue_extraction:
+  # channels summed up to find the tissue (names exactly as in channelnames.txt)
+  channels: [
+    E-cadherin, Pan-Cytokeratin, CD147, "Lewis A", Galectin9, SOX2, Ki67, b-Catenin1, SleA,
+    Sulfo-LeX, MUC6, TFF2, TAG72, CD44, "STn antigen", Galectin1, MUC1, "Tn antigen",
+    "Lewis Y", CD15, "Galectin 10", MUC2, Caveolin, CD34, MUC5AC
+  ]
+  sigma: 5
+  histogram_bins: 500
+  histogram_clip_percentile: 94
+  padding: 0
+  # One entry per slide, by file name. A slide without an entry is skipped (and reported).
+  # regions: which watershed regions to crop, e.g. "1-12,!9" or "4,5,6". Leave it out until
+  # you have looked at the region-number plot.
+  slides:
+    # One block per TMA, the key is the exact file name (as listed by notebook 01).
+    # Start with the cut-offs of the test slide, look at the region-number plot, adjust,
+    # then add 'regions'. TMAs 3 and 4 are added when they are recorded.
+    #
+    # <file name of TMA1>.qptiff:
+    #   lower_cutoff: 0.04
+    #   upper_cutoff: 0.088
+    #   regions: "1-40"
+    #
+    # <file name of TMA2>.qptiff:
+    #   lower_cutoff: 0.04
+    #   upper_cutoff: 0.088
+
+# ---------------------------------------------------------------- 02 segmentation
+# Fine-tuning: copy v1 to v2 below, change the values and the note, set 'active: v2', re-run
+# the membrane setup cell of 02.1. settings.diff_versions("v1", "v2") prints what changed.
+# A new attempt = a new version below + change 'active'. Never edit an old version:
+# each run writes segmentation_<version>.yaml next to its results.
+segmentation:
+  nuclei_channel: DAPI
+  diameter: null             # average cell diameter in pixels; null = estimated by Mesmer
+  preview_region: null       # region TIFF to try membrane settings on; null = first region
+  active: v1
+  versions:
+    v1:
+      note: "taken over from the test slide (TMA1 test run, verified 2026-11-16)"
+      global_threshold: [0.90, 0.999]
+      membrane:                 # channel: [low percentile, high percentile, weight]
+        E-cadherin: [90, 99.7, 1.0]
+        Pan-Cytokeratin: [85, 99.2, 1.0]
+        CD147: [85, 99.5, 1.0]
+        b-Catenin1: [85, 99.5, 1.0]
+        Beta-actin: [90, 99.95, 0.2]
+
+# ---------------------------------------------------------------- 03 preprocessing
+preprocessing:
+  area_filter_percentile: 1    # drop the smallest 1% of cells
+  dapi_filter_percentile: 1    # organoids have no anucleated cell profiles, so the lowest 1% DAPI goes too
+  noise_quantile: 0.995        # per region: drop cells above this quantile of the summed z-score
+  subsample: 2000000           # cells kept for clustering if there are more
+  non_functional_markers: []   # antibodies that did not work; left out of clustering
+
+# ---------------------------------------------------------------- 04 clustering
+clustering:
+  algorithm: flowSOM
+  resolution: 1.5
+  som_grid: [15, 15]           # 225 SOM nodes, overclustering on purpose
+  n_neighbors: 10
+  seed: 1234
+  exclude_markers: [DAPI]
+  n_meta: 10                   # consensus metaclusters
+  consensus_n_boot: 200
+  consensus_sample_frac: 0.9
+  consensus_seed: 42
+  consensus_distance: correlation
+  consensus_linkage: average
+  umap_color: [region]
