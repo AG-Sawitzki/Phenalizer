@@ -30,11 +30,12 @@ tissue_extraction:
       regions: "4,5,6,8,9,7,10,11,12,13,17,16,15,23,21,20,24,28,29"
 
 # ---------------------------------------------------------------- 02 segmentation
-# Not read by the notebooks yet (02.1 is converted next). Values are those of the
-# verified run of 2026-11-12.
-# A new attempt = a new version below + change 'active'. Never edit an old version.
+# A new attempt = a new version below + change 'active'. Never edit an old version:
+# each run writes segmentation_<version>.yaml next to its results.
 segmentation:
   nuclei_channel: DAPI
+  diameter: null             # average cell diameter in pixels; null = estimated by Mesmer
+  preview_region: 20261106_TOPGUT_Pim_Test_TMA1_Scan1.er_reg011.tif   # brightest region
   active: v1
   versions:
     v1:

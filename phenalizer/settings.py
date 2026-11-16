@@ -42,6 +42,8 @@ DEFAULTS = {
     },
     "segmentation": {
         "nuclei_channel": "DAPI",
+        "diameter": None,          # average cell diameter in pixels; None = estimated by the model
+        "preview_region": None,    # region TIFF used to try out membrane settings; None = first region
         "active": None,
         "versions": {},
     },
@@ -241,6 +243,29 @@ class Settings:
         entry = self.data["segmentation"]["versions"][self.segmentation_version(version)]
         value = entry.get("global_threshold")
         return tuple(value) if value is not None else None
+
+    def save_segmentation_record(self, folder, version=None):
+        """Write the segmentation version used (name, note, values) next to segmentation results.
+
+        Kept per version, so results segmented with different versions can be told apart.
+        """
+        version = self.segmentation_version(version)
+        entry = self.data["segmentation"]["versions"][version]
+        record = {
+            "settings_file": str(self.path),
+            "written": f"{datetime.now():%Y-%m-%d %H:%M}",
+            "segmentation_version": version,
+            "note": entry.get("note", ""),
+            "nuclei_channel": self.data["segmentation"]["nuclei_channel"],
+            "diameter": self.data["segmentation"]["diameter"],
+            "global_threshold": list(self.global_threshold(version) or []),
+            "membrane": {ch: list(v) for ch, v in self.membrane_config(version).items()},
+        }
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"segmentation_{version}.yaml"
+        target.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        return target
 
     def diff_versions(self, old, new):
         """Print what changed between two segmentation versions."""

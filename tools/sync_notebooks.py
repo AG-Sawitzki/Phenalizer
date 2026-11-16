@@ -20,6 +20,7 @@ from pathlib import Path
 # Master notebooks that already read everything from settings.yaml.
 CONVERTED = [
     "01_tissue_extractor.ipynb",
+    "02.1_cell_segmentation_Mesmer.ipynb",
 ]
 
 

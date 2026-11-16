@@ -8,9 +8,9 @@ This repository pools the code that used to be copied between project folders
 (TopGut_PCF_analysis, TopGut_Secondments_Pim, KFO_project7). The functions now exist once,
 in the `phenalizer` package, and every project imports them from there.
 
-**Status: assembled on 2026-11-10 from the existing copies and checked for syntax and
-imports only. It has not been run on data yet. See `docs/MIGRATION.md` for the first-run
-checklist.**
+**Status (2026-11-16):** verified on the HPC: a full run of the test project reproduces the
+earlier results bit for bit. Project values are being moved out of the notebooks into one
+`settings.yaml` per project; see "Project settings" below.
 
 ## What is where
 
@@ -18,9 +18,9 @@ checklist.**
 |---|---|
 | `phenalizer/` | The shared functions. `utils.py` (tissue extraction, segmentation), `preprocessing.py`, `clustering.py`, `pdo.py` (organoid finding), `directories.py` (paths from the config file). |
 | `notebooks/` | Template notebooks 00 to 04. Start a new project by copying these. |
-| `projects/<name>/` | One folder per project: its notebooks with their tuned settings, plus `config.hpc.yaml` and `config.wsl.yaml`. `local_wsl/` holds older local notebook versions for reference. |
+| `projects/<name>/` | One folder per project: `settings.yaml` (all project values), `config.hpc.yaml` and `config.wsl.yaml` (paths), and copies of the notebooks. `local_wsl/` holds older local notebook versions for reference. |
 | `envs/` | Exports of the spacec conda environment (September 2026). |
-| `tools/` | Notebook output stripping for git. |
+| `tools/` | `sync_notebooks.py` (copy master notebooks into the projects), `compare_runs.py` (compare two runs), notebook output stripping for git. |
 | `docs/` | `GIT_BASICS.md` (the vocabulary and the daily routine), `MIGRATION.md` (what came from where, what is still open). |
 
 ## Set up a machine (once per machine)
@@ -72,12 +72,62 @@ from phenalizer import utils
 from phenalizer.utils import detect_tissue_ROIs
 ```
 
+## Project settings
+
+Every value that differs between projects (tissue-finding channels and cut-offs per slide,
+membrane markers with percentiles and weights, filters, clustering settings, annotation)
+belongs in `projects/<name>/settings.yaml`. The notebooks contain no project values.
+
+- Edit `settings.yaml`, then re-run the notebook cell; the cells re-read it.
+- Notebooks that already read from `settings.yaml` are copies of `notebooks/`. Never edit them
+  in a project folder; change the master and run `python3 tools/sync_notebooks.py`.
+- Segmentation settings are kept as versions. A new attempt is a new version plus a changed
+  `active:`; old versions are never edited. Each run writes `segmentation_<version>.yaml`
+  next to its results.
+
+## On the HPC
+
+Activate the environment (login node or terminal):
+
+```bash
+source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
+```
+
+After running notebooks, git may refuse to switch branches or pull because a notebook
+"changed". Check what changed:
+
+```bash
+git diff --stat
+```
+
+If it prints nothing, only outputs changed (they are never committed) and this clears it:
+
+```bash
+git add -u
+```
+
+If it prints files, there is a real edit: keep it (commit) or discard it
+(`git checkout -- <file>`).
+
+MobaXterm puts a marker (`^[[200~`) in front of the first pasted line, which breaks that line.
+Paste one line at a time.
+
+After a change to code or notebooks, check that results stay the same:
+
+```bash
+python tools/compare_runs.py --new <new results> --old <earlier results>
+```
+
+The last line says `RESULT: IDENTICAL` or `DIFFERENCES FOUND`.
+
 ## Start a new project
 
-1. Copy `notebooks/` to `projects/<new_name>/`.
+1. Create `projects/<new_name>/` with a `settings.yaml` (copy one from another project and
+   change the values).
 2. Create `config.hpc.yaml` (and `config.wsl.yaml` if you work locally) from
    `notebooks/config.example.yaml`.
-3. Commit and push.
+3. Run `python3 tools/sync_notebooks.py` to copy the notebooks in.
+4. Commit and push.
 
 ## Rules that keep the copies from drifting apart again
 
