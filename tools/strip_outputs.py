@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove outputs and execution counts from Jupyter notebooks.
+"""Remove outputs and execution counts from Jupyter notebooks, and unify the kernel label.
 
 Usage
 -----
@@ -12,11 +12,19 @@ import json
 import sys
 
 
+KERNEL_LABEL = "Python 3 (ipykernel)"
+
+
 def strip(nb):
     for cell in nb.get("cells", []):
         if cell.get("cell_type") == "code":
             cell["outputs"] = []
             cell["execution_count"] = None
+    # Jupyter on different machines writes different kernel labels ("Python 3" vs
+    # "Python 3 (ipykernel)"). Store one label so this never shows up as a change.
+    kernelspec = nb.get("metadata", {}).get("kernelspec")
+    if isinstance(kernelspec, dict) and kernelspec.get("name") == "python3":
+        kernelspec["display_name"] = KERNEL_LABEL
     return nb
 
 

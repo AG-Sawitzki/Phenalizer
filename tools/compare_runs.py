@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Compare the results of two runs of the pipeline on the same slides. Reads only.
+
+Used after every change to the code or notebooks: run the test project again and compare
+with the earlier results. Unless the change was meant to alter results, every line must
+say "identical".
+
+Usage
+-----
+    python3 tools/compare_runs.py --new <results of the new run> --old <results of the old run>
+
+    --new       folder that holds 02_segmentation/ and 03_preprocessing/ of the new run
+    --old       the same for the old run
+    --new-tif   folder with the new region TIFFs (default: looked for under --new)
+    --old-tif   folder with the old region TIFFs (default: looked for under --old)
+    --pattern   only compare files whose name contains this text (default: all)
+    --no-hash   compare region TIFFs by size only (faster)
+
+Needs numpy and pandas (run it in the spacec environment).
+"""
+import argparse
+import glob
+import hashlib
+import os
+import re
+import sys
+
+import numpy as np
+import pandas as pd
+
+
+def md5(path, chunk=64 * 1024 * 1024):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def key(path):
+    """Slide name + region number, so several slides can be compared at once."""
+    name = os.path.basename(path)
+    for suffix in ("_features.csv", ".tif"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+    return name
+
+
+def find_tif_dir(root):
+    for candidate in (os.path.join(root, "qptiff", "01_tissue_extract"), os.path.join(root, "01_tissue_extract")):
+        if os.path.isdir(candidate):
+            return candidate
+    return None
+
+
+def files(folder, ending, pattern):
+    if not folder or not os.path.isdir(folder):
+        return {}
+    return {key(p): p for p in glob.glob(os.path.join(folder, f"*{ending}")) if pattern in os.path.basename(p)}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--new", required=True)
+    ap.add_argument("--old", required=True)
+    ap.add_argument("--new-tif")
+    ap.add_argument("--old-tif")
+    ap.add_argument("--pattern", default="")
+    ap.add_argument("--no-hash", action="store_true")
+    a = ap.parse_args()
+    all_identical = True
+
+    print("=== 1. Region TIFFs ===")
+    new_t = files(a.new_tif or find_tif_dir(a.new), ".tif", a.pattern)
+    old_t = files(a.old_tif or find_tif_dir(a.old), ".tif", a.pattern)
+    if not new_t or not old_t:
+        print(f"skipped: region TIFFs not found (new: {len(new_t)}, old: {len(old_t)}); use --new-tif / --old-tif")
+    else:
+        print("regions new/old:", len(new_t), len(old_t), "| same set:", set(new_t) == set(old_t))
+        same = diff = 0
+        for r in sorted(set(new_t) & set(old_t)):
+            ok = os.path.getsize(new_t[r]) == os.path.getsize(old_t[r])
+            if ok and not a.no_hash:
+                ok = md5(new_t[r]) == md5(old_t[r])
+            same += ok
+            diff += not ok
+            if not ok:
+                print("  DIFFERENT:", r)
+        print("identical:", same, "| different:", diff, "(size only)" if a.no_hash else "(hash)")
+        all_identical &= diff == 0 and set(new_t) == set(old_t)
+
+    print("\n=== 2. Feature tables after segmentation ===")
+    new_f = files(os.path.join(a.new, "02_segmentation"), "_features.csv", a.pattern)
+    old_f = files(os.path.join(a.old, "02_segmentation"), "_features.csv", a.pattern)
+    print("tables new/old:", len(new_f), len(old_f))
+    rows = []
+    for r in sorted(set(new_f) & set(old_f)):
+        x = pd.read_csv(new_f[r], index_col=0)
+        y = pd.read_csv(old_f[r], index_col=0)
+        exact = x.shape == y.shape and list(x.columns) == list(y.columns) and np.array_equal(x.to_numpy(), y.to_numpy())
+        maxdiff = np.nan
+        if (not exact) and x.shape == y.shape:
+            maxdiff = float(np.nanmax(np.abs(x.to_numpy(dtype=float) - y.to_numpy(dtype=float))))
+        m = re.search(r"reg\d+", r)
+        rows.append((m.group(0) if m else r, len(x), len(y), len(x) - len(y), exact, maxdiff,
+                     round(x["area"].median() / y["area"].median(), 4)))
+    if rows:
+        res = pd.DataFrame(rows, columns=["region", "cells_new", "cells_old", "diff", "identical", "max_abs_diff", "area_ratio"])
+        print(res.to_string(index=False))
+        print("TOTAL cells new/old:", res.cells_new.sum(), res.cells_old.sum(),
+              "| regions identical:", int(res.identical.sum()), "of", len(res))
+        all_identical &= bool(res.identical.all()) and set(new_f) == set(old_f)
+    else:
+        print("skipped: no feature tables in both runs")
+
+    print("\n=== 3. Preprocessed table (03) ===")
+    name = "03_Metadata-mapped_pre-processed.csv"
+    pn, po = os.path.join(a.new, "03_preprocessing", name), os.path.join(a.old, "03_preprocessing", name)
+    if not (os.path.exists(pn) and os.path.exists(po)):
+        print("skipped: table not found in both runs")
+    else:
+        x = pd.read_csv(pn, index_col=0)
+        y = pd.read_csv(po, index_col=0)
+        x.columns = x.columns.str.replace(" ", ".", regex=False)   # marker names: spaces vs dots
+        y.columns = y.columns.str.replace(" ", ".", regex=False)
+        print("shape new/old:", x.shape, y.shape, "| same columns:", list(x.columns) == list(y.columns))
+        if set(x.columns) != set(y.columns):
+            print("  only new:", sorted(set(x.columns) - set(y.columns)), "| only old:", sorted(set(y.columns) - set(x.columns)))
+        cnt = pd.DataFrame({"new": x["unique_region"].value_counts(), "old": y["unique_region"].value_counts()}).fillna(0).astype(int)
+        cnt["diff"] = cnt["new"] - cnt["old"]
+        cnt = cnt.sort_index()
+        cnt.index = [(re.search(r"reg\d+", i) or [i])[0] for i in cnt.index]
+        print(cnt.T.to_string())
+        num = [c for c in x.columns if c in y.columns and pd.api.types.is_numeric_dtype(x[c]) and pd.api.types.is_numeric_dtype(y[c])]
+        if x.shape[0] == y.shape[0]:
+            d = float(np.nanmax(np.abs(x[num].to_numpy(dtype=float) - y[num].to_numpy(dtype=float))))
+            print("numeric columns compared:", len(num), "| max abs diff:", d, "| identical:", d == 0)
+            all_identical &= d == 0 and list(x.columns) == list(y.columns)
+        else:
+            print("row counts differ, so values were not compared row by row")
+            all_identical = False
+
+    print("\nRESULT:", "IDENTICAL" if all_identical else "DIFFERENCES FOUND (see above)")
+    return 0 if all_identical else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

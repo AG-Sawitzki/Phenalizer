@@ -1,0 +1,264 @@
+"""Project settings, read from the ``settings.yaml`` of the project you are working in.
+
+``settings.yaml`` is the one file that describes a project: which channels find the
+tissue, the cut-offs per slide, the membrane marker set, filters, clustering settings and
+the cluster annotation. Machine paths are NOT in it; they stay in ``config.hpc.yaml`` /
+``config.wsl.yaml`` (see ``phenalizer/directories.py``).
+
+Which file is used (first match wins):
+
+1. the file named in the environment variable PHENALIZER_SETTINGS
+2. ``settings.yaml`` in the current working directory (the project folder)
+
+Use in a notebook::
+
+    from phenalizer.settings import settings
+    settings["tissue_extraction"]["channels"]
+    settings.reload()          # after editing settings.yaml, no kernel restart needed
+
+Values that are not given in ``settings.yaml`` fall back to DEFAULTS below. A misspelled
+key is an error, so a typo cannot silently fall back to a default.
+"""
+import copy
+import os
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+
+DEFAULTS = {
+    "project": {
+        "sample_type": "",
+        "run_tag": "",
+    },
+    "tissue_extraction": {
+        "channels": None,
+        "sigma": 5,
+        "histogram_bins": 150,
+        "histogram_clip_percentile": 60,
+        "padding": 0,
+        "region_col": "region1",
+        "slides": {},
+    },
+    "segmentation": {
+        "nuclei_channel": "DAPI",
+        "active": None,
+        "versions": {},
+    },
+    # These sections are accepted but not checked yet; their notebooks are converted later.
+    "preprocessing": {},
+    "clustering": {},
+    "annotation": {},
+}
+_UNCHECKED = {"preprocessing", "clustering", "annotation"}
+_SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
+_VERSION_KEYS = {"note", "global_threshold", "membrane"}
+
+
+class SettingsError(ValueError):
+    """A problem in settings.yaml, with a message that says what to change."""
+
+
+def _find_settings():
+    env = os.environ.get("PHENALIZER_SETTINGS")
+    if env:
+        path = Path(env).expanduser()
+        if not path.exists():
+            raise FileNotFoundError(f"PHENALIZER_SETTINGS points to a missing file: {path}")
+        return path
+    path = Path.cwd() / "settings.yaml"
+    if path.exists():
+        return path
+    raise FileNotFoundError(
+        f"No settings.yaml found in {Path.cwd()}. Start the notebook from its project folder "
+        "(projects/<name>/), or set the environment variable PHENALIZER_SETTINGS."
+    )
+
+
+def _check_and_merge(raw, path):
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise SettingsError(f"{path}: the file must contain sections such as 'tissue_extraction:'.")
+    unknown = sorted(set(raw) - set(DEFAULTS))
+    if unknown:
+        raise SettingsError(f"{path}: unknown section(s) {unknown}. Known sections: {sorted(DEFAULTS)}")
+    merged = copy.deepcopy(DEFAULTS)
+    for section, values in raw.items():
+        if values is None:
+            continue
+        if not isinstance(values, dict):
+            raise SettingsError(f"{path}: section '{section}' must contain 'key: value' lines.")
+        if section not in _UNCHECKED:
+            bad = sorted(set(values) - set(DEFAULTS[section]))
+            if bad:
+                raise SettingsError(
+                    f"{path}: unknown key(s) {bad} in section '{section}'. "
+                    f"Known keys: {sorted(DEFAULTS[section])}"
+                )
+        merged[section].update(values)
+
+    slides = merged["tissue_extraction"]["slides"] or {}
+    for name, entry in slides.items():
+        entry = entry or {}
+        bad = sorted(set(entry) - _SLIDE_KEYS)
+        if bad:
+            raise SettingsError(f"{path}: slide '{name}' has unknown key(s) {bad}. Known: {sorted(_SLIDE_KEYS)}")
+        slides[name] = entry
+    merged["tissue_extraction"]["slides"] = slides
+
+    seg = merged["segmentation"]
+    versions = seg["versions"] or {}
+    for name, entry in versions.items():
+        entry = entry or {}
+        bad = sorted(set(entry) - _VERSION_KEYS)
+        if bad:
+            raise SettingsError(
+                f"{path}: segmentation version '{name}' has unknown key(s) {bad}. Known: {sorted(_VERSION_KEYS)}"
+            )
+        for channel, triple in (entry.get("membrane") or {}).items():
+            if not isinstance(triple, (list, tuple)) or len(triple) != 3:
+                raise SettingsError(
+                    f"{path}: segmentation version '{name}', channel '{channel}': expected "
+                    "[low percentile, high percentile, weight]."
+                )
+        versions[name] = entry
+    seg["versions"] = versions
+    if versions and seg["active"] not in versions:
+        raise SettingsError(
+            f"{path}: segmentation 'active: {seg['active']}' is not one of the versions {list(versions)}."
+        )
+    return merged
+
+
+class Settings:
+    """The loaded settings. Behaves like a dictionary of sections, plus a few helpers."""
+
+    def __init__(self, path=None):
+        self.path = None
+        self.data = {}
+        self.reload(path)
+
+    # ---- loading -------------------------------------------------------------------
+    def reload(self, path=None, quiet=True):
+        """Read settings.yaml again (after you edited it)."""
+        self.path = Path(path).expanduser() if path else (self.path or _find_settings())
+        raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
+        self.data = _check_and_merge(raw, self.path)
+        if not quiet:
+            print(f"[phenalizer] using settings: {self.path}")
+        return self
+
+    def __getitem__(self, section):
+        return self.data[section]
+
+    def __contains__(self, section):
+        return section in self.data
+
+    def __repr__(self):
+        return f"Settings({self.path})"
+
+    # ---- general -------------------------------------------------------------------
+    def output_name(self, name):
+        """File name for a plot or table, with the project's run_tag in front if one is set."""
+        tag = str(self.data["project"].get("run_tag") or "").strip()
+        return f"{tag}_{name}" if tag else name
+
+    def save_copy(self, folder, name="settings_used.yaml"):
+        """Write a copy of settings.yaml next to results, so results can be traced to settings."""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / name
+        header = f"# Copy of {self.path}\n# written {datetime.now():%Y-%m-%d %H:%M} by phenalizer\n"
+        target.write_text(header + self.path.read_text(encoding="utf-8"), encoding="utf-8")
+        return target
+
+    # ---- 01 tissue extraction ------------------------------------------------------
+    def slide_tables(self, file_path, verbose=True):
+        """Translate the per-slide entries (by file name) into the tables the functions expect.
+
+        Parameters
+        ----------
+        file_path : list of str
+            The sorted list of .qptiff paths, exactly as built in the notebook.
+
+        Returns
+        -------
+        cutoff_table : DataFrame with columns idx, lower_cutoff, upper_cutoff
+        region_spec_table : DataFrame with columns idx, region_spec
+        """
+        import pandas as pd
+
+        slides = self.data["tissue_extraction"]["slides"]
+        names = [os.path.basename(p) for p in file_path]
+        missing = [s for s in slides if s not in names]
+        if missing:
+            raise SettingsError(
+                f"{self.path}: slide(s) listed under tissue_extraction.slides were not found in the "
+                f"data folder: {missing}. Files found: {names}"
+            )
+        cut_rows, reg_rows, no_entry, no_regions = [], [], [], []
+        for idx, name in enumerate(names):
+            entry = slides.get(name)
+            if entry is None:
+                no_entry.append(name)
+                continue
+            if entry.get("lower_cutoff") is None or entry.get("upper_cutoff") is None:
+                raise SettingsError(f"{self.path}: slide '{name}' needs lower_cutoff and upper_cutoff.")
+            cut_rows.append({"idx": idx, "lower_cutoff": entry["lower_cutoff"], "upper_cutoff": entry["upper_cutoff"]})
+            regions = entry.get("regions")
+            if regions is None or str(regions).strip() == "":
+                no_regions.append(name)
+            else:
+                if isinstance(regions, (list, tuple)):
+                    regions = ",".join(str(r) for r in regions)
+                reg_rows.append({"idx": idx, "region_spec": str(regions)})
+        if verbose:
+            for name in no_entry:
+                print(f"[phenalizer] NOTE: slide has no entry in settings.yaml and is skipped: {name}")
+            for name in no_regions:
+                print(f"[phenalizer] NOTE: no 'regions' chosen yet for: {name}")
+        cutoff_table = pd.DataFrame(cut_rows, columns=["idx", "lower_cutoff", "upper_cutoff"])
+        region_spec_table = pd.DataFrame(reg_rows, columns=["idx", "region_spec"])
+        return cutoff_table, region_spec_table
+
+    # ---- 02 segmentation -----------------------------------------------------------
+    def segmentation_version(self, version=None):
+        """Name of the segmentation version in use (the active one unless you name another)."""
+        seg = self.data["segmentation"]
+        version = version or seg["active"]
+        if version not in seg["versions"]:
+            raise SettingsError(f"{self.path}: no segmentation version '{version}'. Available: {list(seg['versions'])}")
+        return version
+
+    def membrane_config(self, version=None):
+        """{channel: (low percentile, high percentile, weight)} of a segmentation version."""
+        entry = self.data["segmentation"]["versions"][self.segmentation_version(version)]
+        return {ch: tuple(v) for ch, v in (entry.get("membrane") or {}).items()}
+
+    def global_threshold(self, version=None):
+        """(low, high) threshold of the combined membrane signal of a segmentation version."""
+        entry = self.data["segmentation"]["versions"][self.segmentation_version(version)]
+        value = entry.get("global_threshold")
+        return tuple(value) if value is not None else None
+
+    def diff_versions(self, old, new):
+        """Print what changed between two segmentation versions."""
+        a_mem, b_mem = self.membrane_config(old), self.membrane_config(new)
+        print(f"Segmentation {old} -> {new}")
+        ga, gb = self.global_threshold(old), self.global_threshold(new)
+        if ga != gb:
+            print(f"  global_threshold: {ga} -> {gb}")
+        for ch in sorted(set(a_mem) | set(b_mem)):
+            if ch not in a_mem:
+                print(f"  + {ch}: {b_mem[ch]}")
+            elif ch not in b_mem:
+                print(f"  - {ch}: was {a_mem[ch]}")
+            elif a_mem[ch] != b_mem[ch]:
+                print(f"  ~ {ch}: {a_mem[ch]} -> {b_mem[ch]}")
+        if ga == gb and a_mem == b_mem:
+            print("  no differences")
+
+
+settings = Settings()
+print(f"[phenalizer] using settings: {settings.path}")
