@@ -54,11 +54,25 @@ DEFAULTS = {
         "subsample": 2000000,            # cells kept for clustering if there are more
         "non_functional_markers": [],    # antibodies that did not work; left out of clustering
     },
-    # These sections are accepted but not checked yet; their notebooks are converted later.
-    "clustering": {},
+    "clustering": {
+        "algorithm": "flowSOM",          # flowSOM, leiden or louvain (sp.tl.clustering)
+        "resolution": 1.5,               # leiden/louvain resolution; also part of the column name
+        "som_grid": [15, 15],            # flowSOM grid (x, y)
+        "n_neighbors": 10,               # neighbours for the kNN graph / UMAP
+        "seed": 1234,
+        "exclude_markers": ["DAPI"],     # markers not used for clustering
+        "n_meta": 10,                    # number of consensus metaclusters
+        "consensus_n_boot": 200,         # bootstrap runs for the consensus matrix
+        "consensus_sample_frac": 0.9,    # fraction of cells per bootstrap run
+        "consensus_seed": 42,
+        "consensus_distance": "correlation",
+        "consensus_linkage": "average",
+        "umap_color": ["region"],        # obs columns to colour the UMAP by
+    },
+    # Accepted but not checked yet; the annotation notebook comes later.
     "annotation": {},
 }
-_UNCHECKED = {"clustering", "annotation"}
+_UNCHECKED = {"annotation"}
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
 

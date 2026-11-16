@@ -55,3 +55,19 @@ preprocessing:
   noise_quantile: 0.995        # per region: drop cells above this quantile of the summed z-score
   subsample: 2000000           # cells kept for clustering if there are more
   non_functional_markers: []   # antibodies that did not work; left out of clustering
+
+# ---------------------------------------------------------------- 04 clustering
+clustering:
+  algorithm: flowSOM
+  resolution: 1.5
+  som_grid: [15, 15]           # 225 SOM nodes, overclustering on purpose
+  n_neighbors: 10
+  seed: 1234
+  exclude_markers: [DAPI]
+  n_meta: 10                   # consensus metaclusters
+  consensus_n_boot: 200
+  consensus_sample_frac: 0.9
+  consensus_seed: 42
+  consensus_distance: correlation
+  consensus_linkage: average
+  umap_color: [region]

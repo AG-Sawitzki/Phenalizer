@@ -15,6 +15,8 @@ Usage
     --old-tif   folder with the old region TIFFs (default: looked for under --old)
     --pattern   only compare files whose name contains this text (default: all)
     --no-hash   compare region TIFFs by size only (faster)
+    --new-h5ad  clustered AnnData of the new run (notebook 04), to compare cluster labels
+    --old-h5ad  clustered AnnData of the old run
 
 Needs numpy and pandas (run it in the spacec environment).
 """
@@ -67,6 +69,8 @@ def main():
     ap.add_argument("--old-tif")
     ap.add_argument("--pattern", default="")
     ap.add_argument("--no-hash", action="store_true")
+    ap.add_argument("--new-h5ad")
+    ap.add_argument("--old-h5ad")
     a = ap.parse_args()
     all_identical = True
 
@@ -139,6 +143,30 @@ def main():
         else:
             print("row counts differ, so values were not compared row by row")
             all_identical = False
+
+    if a.new_h5ad or a.old_h5ad:
+        print("\n=== 4. Cluster labels (04) ===")
+        if not (a.new_h5ad and a.old_h5ad and os.path.exists(a.new_h5ad) and os.path.exists(a.old_h5ad)):
+            print("skipped: give both --new-h5ad and --old-h5ad (existing files)")
+            all_identical = False
+        else:
+            import anndata
+            x = anndata.read_h5ad(a.new_h5ad, backed="r").obs
+            y = anndata.read_h5ad(a.old_h5ad, backed="r").obs
+            print("cells new/old:", len(x), len(y), "| same cell names:", list(x.index) == list(y.index))
+            cols = [c for c in x.columns if c in y.columns and str(c).startswith(("flowSOM", "leiden", "louvain"))
+                    and not str(c).endswith(("_labeled", "_tmp"))]
+            if not cols:
+                print("no cluster columns found in both files")
+                all_identical = False
+            for c in cols:
+                if len(x) == len(y) and list(x.index) == list(y.index):
+                    same = (x[c].astype(str).to_numpy() == y[c].astype(str).to_numpy())
+                    print(f"{c}: identical labels in {int(same.sum())} of {len(same)} cells | identical: {bool(same.all())}")
+                    all_identical &= bool(same.all())
+                else:
+                    print(f"{c}: cells differ, labels not compared cell by cell")
+                    all_identical = False
 
     print("\nRESULT:", "IDENTICAL" if all_identical else "DIFFERENCES FOUND (see above)")
     return 0 if all_identical else 1
