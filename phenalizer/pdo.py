@@ -1,243 +1,285 @@
-"""Organoid (PDO) finding on cell coordinates. Used for Pim's TopGut secondment project."""
+"""Organoid (PDO) finding: split every region into separate organoids and give each cell a PDO id.
+
+Two methods share one interface (``find_pdos``):
+
+``watershed``
+    A signal image is built from the cell coordinates (pixel = highest value across the
+    chosen markers, converted to ranks within the region so z-scored and asinh data behave
+    the same), smoothed
+    with a Gaussian, and segmented like SPACEc's ``sp.tl.label_tissue`` (sobel elevation map,
+    watershed from pixels below the lower cut-off and above the upper cut-off, holes filled,
+    connected pieces labelled). Cells take the label of the pixel they fall on.
+``graph``
+    Image-free. Two cells are neighbours if they lie closer than ``neighbour_distance``;
+    the connected components of that neighbour graph are the organoids.
+
+In both cases organoids with fewer than ``min_cells`` cells are dropped, their cells and
+all cells outside any organoid stay unassigned (missing value). Organoids are numbered per
+region from top to bottom, left to right, and the id is unique across the project:
+``<unique_region>_PDO001``.
+
+Settings come from the ``pdo`` section of ``settings.yaml`` (see ``phenalizer/settings.py``)::
+
+    pdo:
+      method: watershed
+      markers: [E-cadherin, Pan-Cytokeratin]
+      lower_cutoff_percentile: 20
+      upper_cutoff_percentile: 60
+      sigma: 9
+      min_cells: 20
+      neighbour_distance: 30      # graph method only
+"""
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from skimage.filters import gaussian
+import matplotlib.patheffects as path_effects
+from scipy import ndimage as ndi
+from scipy.sparse.csgraph import connected_components
+from scipy.stats import rankdata
 from skimage.exposure import rescale_intensity
+from skimage.filters import gaussian, sobel
+from skimage.segmentation import watershed
 
-import spacec as sp
+METHODS = ("watershed", "graph")
+UNASSIGNED_COLOR = "#bdbdbd"
+# Organoid colours: matplotlib tab20 without its two greys, so no organoid looks unassigned.
+# (The repo has no BIH palette yet; replace this list once it does.)
+PDO_COLORS = [c for i, c in enumerate(plt.get_cmap("tab20").colors) if i not in (14, 15)]
 
 
-def PDO_finding_from_adata(
-    adata,
-    marker_list,
-    lower_cutoff_percentile,
-    upper_cutoff_percentile,
-    downscale_factor=64,
-    sigma=5,
-    x_col="x",
-    y_col="y",
-    pdo_col="PDO_id",
-    plot_title="PDO watershed labels",
-    copy=True,
-):
+# ---------------------------------------------------------------------------------------
+# per-region label functions: coordinates in -> integer label per cell (0 = unassigned)
+# ---------------------------------------------------------------------------------------
+def _cell_signal(adata, markers):
+    """Highest value across ``markers`` per cell (all ones without markers = plain cell density)."""
+    if not markers:
+        return np.ones(adata.n_obs)
+    missing = [m for m in markers if m not in adata.var_names]
+    if missing:
+        raise ValueError(f"pdo.markers not found in adata.var_names: {missing}")
+    X = adata[:, list(markers)].X
+    if hasattr(X, "toarray"):
+        X = X.toarray()
+    signal = np.nanmax(np.asarray(X, dtype=float), axis=1)
+    return np.nan_to_num(signal, nan=np.nanmin(signal) if np.isfinite(signal).any() else 0.0)
+
+
+def watershed_labels(x, y, signal, lower_cutoff_percentile=20, upper_cutoff_percentile=60, sigma=9):
+    """Label cells of one region by a watershed on a smoothed signal image. 0 = no organoid.
+
+    Reproduces ``sp.tl.label_tissue`` without its plotting and printing. The two cut-offs
+    are percentiles (0-100) of the non-empty pixels of the smoothed image.
     """
-    Find PDO-like objects from cell positions and marker signal, and give every cell a PDO number.
+    if not (0 <= lower_cutoff_percentile < upper_cutoff_percentile <= 100):
+        raise ValueError("pdo: need 0 <= lower_cutoff_percentile < upper_cutoff_percentile <= 100.")
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    ok = np.isfinite(x) & np.isfinite(y) & (x >= 0) & (y >= 0)
+    labels = np.zeros(len(x), dtype=int)
+    if ok.sum() < 2:
+        return labels
+    xi = np.floor(x[ok]).astype(int)
+    yi = np.floor(y[ok]).astype(int)
+    image = np.zeros((yi.max() + 1, xi.max() + 1), dtype=float)
+    # Ranks within the region (0-1]: adata.X may be z-scored (negative) or asinh-transformed,
+    # and the cut-offs are percentiles, so only the order matters. Per region, so a region's
+    # result does not depend on which other regions are in the AnnData.
+    weight = rankdata(np.asarray(signal, dtype=float)[ok]) / ok.sum()
+    np.maximum.at(image, (yi, xi), weight)
 
-    A smoothed signal image is built from the cells (per-cell signal = highest value across
-    ``marker_list``), the SPACEc watershed (``sp.tl.label_tissue``) is run on it, and the
-    resulting objects are numbered top to bottom, left to right.
+    smooth = rescale_intensity(gaussian(image, sigma=sigma, preserve_range=True), out_range=(0, 1))
+    nonzero = smooth[smooth > 0]
+    if nonzero.size == 0:
+        return labels
+    lower = float(np.percentile(nonzero, lower_cutoff_percentile))
+    upper = float(np.percentile(nonzero, upper_cutoff_percentile))
+    if lower >= upper:
+        return labels
+
+    elevation = sobel(smooth)
+    markers = np.zeros(smooth.shape, dtype=int)
+    markers[smooth <= lower] = 1
+    markers[smooth >= upper] = 2
+    segmentation = watershed(elevation, markers)
+    segmentation = ndi.binary_fill_holes(segmentation - 1)
+    labelled, _ = ndi.label(segmentation)
+    labels[ok] = labelled[yi, xi]
+    return labels
+
+
+def graph_labels(x, y, neighbour_distance=30):
+    """Label cells of one region as connected components of a distance-threshold graph."""
+    from sklearn.neighbors import radius_neighbors_graph
+
+    coords = np.column_stack([np.asarray(x, dtype=float), np.asarray(y, dtype=float)])
+    ok = np.isfinite(coords).all(axis=1)
+    labels = np.zeros(len(coords), dtype=int)
+    if ok.sum() == 0:
+        return labels
+    graph = radius_neighbors_graph(coords[ok], radius=float(neighbour_distance), include_self=False)
+    _, component = connected_components(graph, directed=False)
+    labels[ok] = component + 1
+    return labels
+
+
+def _renumber(labels, x, y, min_cells):
+    """Drop organoids below ``min_cells`` and number the rest top to bottom, left to right."""
+    out = np.zeros(len(labels), dtype=int)
+    ids, counts = np.unique(labels[labels > 0], return_counts=True)
+    keep = ids[counts >= int(min_cells)]
+    if keep.size == 0:
+        return out
+    cy = ndi.mean(np.asarray(y, dtype=float), labels, keep)
+    cx = ndi.mean(np.asarray(x, dtype=float), labels, keep)
+    order = np.lexsort((cx, cy))             # primary key y (top first), then x (left first)
+    new_id = {int(old): new + 1 for new, old in enumerate(keep[order])}
+    for old, new in new_id.items():
+        out[labels == old] = new
+    return out
+
+
+# ---------------------------------------------------------------------------------------
+# the one interface used by notebooks
+# ---------------------------------------------------------------------------------------
+def find_pdos(adata, pdo_settings, method=None, region_col="unique_region", x_col="x", y_col="y",
+              pdo_col="PDO_id", verbose=True):
+    """Find organoids in every region and write ``adata.obs[pdo_col]`` (in place).
 
     Parameters
     ----------
     adata : AnnData
-        Needs cell coordinates in ``adata.obs[x_col]`` and ``adata.obs[y_col]``.
-    marker_list : list[str]
-        Markers used for the per-cell signal. Must be in ``adata.var_names``.
-    lower_cutoff_percentile, upper_cutoff_percentile : float
-        Percentiles (0-100) that set the lower and upper watershed cut-offs.
-    downscale_factor : int
-        Coordinates are divided by this before the watershed.
-    sigma : float
-        Gaussian smoothing of the signal image.
-    x_col, y_col : str
-        Coordinate columns in ``adata.obs``.
-    pdo_col : str
-        Name of the new column in ``adata.obs`` (0 = cell lies in no PDO).
-    plot_title : str
-        Title of the overview plot.
-    copy : bool
-        True returns a copy of ``adata``; False changes it in place.
+        Needs ``obs[region_col]``, ``obs[x_col]``, ``obs[y_col]``.
+    pdo_settings : dict
+        The ``pdo`` section of settings.yaml (``settings["pdo"]``).
+    method : str, optional
+        Overrides ``pdo_settings["method"]`` ("watershed" or "graph").
 
     Returns
     -------
-    adata_out : AnnData
-        With ``adata_out.obs[pdo_col]`` added.
-    tissueframe_sorted : pandas.DataFrame
-        Pixel-level watershed table; the PDO number is in column ``region_id``.
-    summary : dict
-        Cut-offs used, number of PDOs, number of cells assigned, settings.
-
-    Origin: notebook version from local ``TopGut_Pim/04_clustering.ipynb`` (2 Nov 2026).
+    summary : DataFrame
+        One row per region: method, n_organoids, n_cells, n_assigned, n_unassigned,
+        cells_per_organoid_median/min/max.
     """
-    if copy:
-        adata_out = adata.copy()
-    else:
-        adata_out = adata
+    method = method or pdo_settings.get("method", "watershed")
+    if method not in METHODS:
+        raise ValueError(f"pdo.method must be one of {METHODS}, got {method!r}")
+    for col in (region_col, x_col, y_col):
+        if col not in adata.obs.columns:
+            raise KeyError(f"adata.obs is missing column {col!r}")
+    min_cells = int(pdo_settings.get("min_cells", 1))
+    x_all = pd.to_numeric(adata.obs[x_col], errors="coerce").to_numpy(dtype=float)
+    y_all = pd.to_numeric(adata.obs[y_col], errors="coerce").to_numpy(dtype=float)
+    signal_all = _cell_signal(adata, pdo_settings.get("markers") or []) if method == "watershed" else None
+    regions = adata.obs[region_col].astype(str).to_numpy()
 
-    required_obs = [x_col, y_col]
-    missing_obs = [c for c in required_obs if c not in adata_out.obs.columns]
-    if missing_obs:
-        raise ValueError(f"adata.obs is missing required columns: {missing_obs}")
+    ids = np.full(adata.n_obs, None, dtype=object)
+    rows = []
+    for region in pd.unique(regions):
+        idx = np.flatnonzero(regions == region)
+        x, y = x_all[idx], y_all[idx]
+        if method == "watershed":
+            raw = watershed_labels(
+                x, y, signal_all[idx],
+                lower_cutoff_percentile=pdo_settings.get("lower_cutoff_percentile", 20),
+                upper_cutoff_percentile=pdo_settings.get("upper_cutoff_percentile", 60),
+                sigma=pdo_settings.get("sigma", 9),
+            )
+        else:
+            raw = graph_labels(x, y, neighbour_distance=pdo_settings.get("neighbour_distance", 30))
+        labels = _renumber(raw, x, y, min_cells)
+        assigned = labels > 0
+        ids[idx[assigned]] = [f"{region}_PDO{n:03d}" for n in labels[assigned]]
+        sizes = np.bincount(labels[assigned])[1:] if assigned.any() else np.array([], dtype=int)
+        rows.append({
+            "region": region, "method": method, "n_organoids": int(sizes.size), "n_cells": int(len(idx)),
+            "n_assigned": int(assigned.sum()), "n_unassigned": int((~assigned).sum()),
+            "cells_per_organoid_median": float(np.median(sizes)) if sizes.size else np.nan,
+            "cells_per_organoid_min": int(sizes.min()) if sizes.size else 0,
+            "cells_per_organoid_max": int(sizes.max()) if sizes.size else 0,
+        })
+        if verbose:
+            print(f"[pdo] {region}: {sizes.size} organoids, {(~assigned).sum()} of {len(idx)} cells unassigned")
 
-    if marker_list is None or len(marker_list) == 0:
-        raise ValueError("marker_list is empty.")
+    adata.obs[pdo_col] = pd.Categorical(ids)      # None -> NaN (unassigned)
+    adata.uns[f"{pdo_col}_params"] = {"method": method, **{k: v for k, v in pdo_settings.items() if v is not None}}
+    return pd.DataFrame(rows)
 
-    marker_list = [str(m) for m in marker_list]
-    missing_markers = [m for m in marker_list if m not in adata_out.var_names]
-    if missing_markers:
-        raise ValueError(f"Markers not found in adata.var_names: {missing_markers}")
 
-    if not (0 <= lower_cutoff_percentile <= 100 and 0 <= upper_cutoff_percentile <= 100):
-        raise ValueError("Cutoff percentiles must be between 0 and 100.")
+def pdo_number(ids):
+    """Organoid number within its region from ids like ``..._PDO007`` (NaN stays NaN)."""
+    s = pd.Series(ids).astype("string")
+    return pd.to_numeric(s.str.extract(r"_PDO(\d+)$")[0], errors="coerce")
 
-    if lower_cutoff_percentile >= upper_cutoff_percentile:
-        raise ValueError("lower_cutoff_percentile must be < upper_cutoff_percentile.")
 
-    X = adata_out[:, marker_list].X
-    if hasattr(X, "toarray"):
-        X = X.toarray()
-    X = np.asarray(X)
-    if X.ndim == 1:
-        X = X.reshape(-1, 1)
+# ---------------------------------------------------------------------------------------
+# plots
+# ---------------------------------------------------------------------------------------
+def plot_pdo_region(adata, region, ax=None, region_col="unique_region", x_col="x", y_col="y",
+                    pdo_col="PDO_id", size=3, title=None, number_fontsize=8):
+    """QC plot of one region: cells coloured by organoid, numbered; unassigned cells grey.
 
-    cell_signal = np.nanmax(X, axis=1)
-    if np.isnan(cell_signal).all():
-        raise ValueError("All computed cell signals are NaN.")
-    cell_signal = np.nan_to_num(cell_signal, nan=0.0)
+    y is inverted so the plot matches the image orientation (as in the pipeline notebooks).
+    """
+    obs = adata.obs[adata.obs[region_col].astype(str) == str(region)]
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 6), dpi=120)
+    x = pd.to_numeric(obs[x_col], errors="coerce").to_numpy(dtype=float)
+    y = pd.to_numeric(obs[y_col], errors="coerce").to_numpy(dtype=float)
+    number = pdo_number(obs[pdo_col]).to_numpy(dtype=float)
+    unassigned = ~np.isfinite(number)
+    ax.scatter(x[unassigned], y[unassigned], s=size, c=UNASSIGNED_COLOR, linewidths=0, rasterized=True)
+    if (~unassigned).any():
+        n = number[~unassigned].astype(int)
+        colors = np.asarray(PDO_COLORS)[(n - 1) % len(PDO_COLORS)]
+        ax.scatter(x[~unassigned], y[~unassigned], s=size, c=colors, linewidths=0, rasterized=True)
+        for k in np.unique(n):
+            sel = n == k
+            txt = ax.text(x[~unassigned][sel].mean(), y[~unassigned][sel].mean(), str(k),
+                          ha="center", va="center", fontsize=number_fontsize, fontweight="bold", color="black")
+            txt.set_path_effects([path_effects.withStroke(linewidth=2, foreground="white")])
+    n_org = int(np.unique(number[~unassigned]).size)
+    short = str(region).split("_")[-1]
+    ax.set_title(title or f"{short}: {n_org} organoids, {int(unassigned.sum())} of {len(obs)} cells unassigned", fontsize=9)
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for side in ax.spines.values():
+        side.set_visible(False)
+    return ax
 
-    df = adata_out.obs[[x_col, y_col]].copy()
-    df[x_col] = pd.to_numeric(df[x_col], errors="coerce")
-    df[y_col] = pd.to_numeric(df[y_col], errors="coerce")
-    df["_signal"] = cell_signal
-    df = df.dropna(subset=[x_col, y_col])
 
-    if df.empty:
-        raise ValueError("No valid coordinates after dropping missing x/y.")
+def plot_pdo_all_regions(adata, region_col="unique_region", n_columns=4, panel=4.5, **kwargs):
+    """One QC panel per region (see ``plot_pdo_region``). Returns the figure."""
+    regions = list(pd.unique(adata.obs[region_col].astype(str)))
+    n_rows = int(np.ceil(len(regions) / n_columns))
+    fig, axes = plt.subplots(n_rows, n_columns, figsize=(panel * n_columns, panel * n_rows), dpi=110)
+    axes = np.atleast_1d(axes).ravel()
+    for ax, region in zip(axes, regions):
+        plot_pdo_region(adata, region, ax=ax, region_col=region_col, **kwargs)
+    for ax in axes[len(regions):]:
+        ax.axis("off")
+    fig.tight_layout()
+    return fig
 
-    x_raw = df[x_col].to_numpy(dtype=float) / downscale_factor
-    y_raw = df[y_col].to_numpy(dtype=float) / downscale_factor
-    signal_vals = df["_signal"].to_numpy(dtype=float)
 
-    valid = (
-        np.isfinite(x_raw)
-        & np.isfinite(y_raw)
-        & np.isfinite(signal_vals)
-        & (x_raw >= 0)
-        & (y_raw >= 0)
-    )
-    x_vals = np.floor(x_raw[valid]).astype(int)
-    y_vals = np.floor(y_raw[valid]).astype(int)
-    signal_vals = signal_vals[valid]
+def compare_methods(adata, pdo_settings, regions, methods=METHODS, region_col="unique_region", **kwargs):
+    """Run every method on the given regions and plot them side by side (rows = regions).
 
-    if len(x_vals) == 0:
-        raise ValueError("No valid coordinates remain after filtering/downscaling.")
+    Returns (summary DataFrame, figure). ``adata`` is not changed.
+    """
+    import anndata as ad
 
-    x_max = int(x_vals.max()) + 1
-    y_max = int(y_vals.max()) + 1
-    image = np.zeros((y_max, x_max), dtype=float)
-
-    flat_idx = y_vals * x_max + x_vals
-    np.maximum.at(image.ravel(), flat_idx, signal_vals)
-
-    dna_filtered = gaussian(image, sigma=sigma)
-    resized_im = rescale_intensity(dna_filtered, out_range=(0, 1))
-
-    nonzero_vals = resized_im[resized_im > 0]
-    if len(nonzero_vals) == 0:
-        raise ValueError("Resized image has no nonzero pixels; cannot compute cutoffs.")
-
-    lower_cutoff = float(np.percentile(nonzero_vals, lower_cutoff_percentile))
-    upper_cutoff = float(np.percentile(nonzero_vals, upper_cutoff_percentile))
-    if lower_cutoff >= upper_cutoff:
-        raise ValueError(
-            f"Computed cutoffs invalid: lower_cutoff={lower_cutoff:.6f} >= upper_cutoff={upper_cutoff:.6f}."
-        )
-
-    plt.ioff()
-    tissueframe = sp.tl.label_tissue(
-        resized_im,
-        lower_cutoff=lower_cutoff,
-        upper_cutoff=upper_cutoff,
-        savefig=False,
-        showfig=False,
-        output_dir=".",
-        output_fname="tmp",
-    )
-    plt.close("all")
-
-    if tissueframe is None or tissueframe.empty:
-        raise ValueError("Watershed returned an empty tissueframe.")
-
-    # rename watershed output to a clearer internal variable
-    tissueframe_sorted = tissueframe.copy()
-    if "region1" in tissueframe_sorted.columns:
-        tissueframe_sorted = tissueframe_sorted.rename(columns={"region1": "region_id"})
-
-    centroids = tissueframe_sorted.groupby("region_id")[["x", "y"]].mean().reset_index()
-    centroids_sorted = centroids.sort_values(["y", "x"], ascending=[True, True]).reset_index(drop=True)
-    centroids_sorted["region_id_new"] = np.arange(1, len(centroids_sorted) + 1)
-
-    region_map = dict(zip(centroids_sorted["region_id"], centroids_sorted["region_id_new"]))
-    tissueframe_sorted["region_id"] = tissueframe_sorted["region_id"].map(region_map).astype(int)
-
-    # plot with randomized color assignment; no labels shown
-    n_regions = int(tissueframe_sorted["region_id"].nunique())
-    rng = np.random.default_rng(42)
-    region_ids = tissueframe_sorted["region_id"].drop_duplicates().to_numpy()
-    random_order = region_ids.copy()
-    rng.shuffle(random_order)
-
-    region_to_color_idx = {region: idx for idx, region in enumerate(random_order)}
-    plot_values = tissueframe_sorted["region_id"].map(region_to_color_idx).to_numpy()
-
-    lx_max = int(tissueframe_sorted["x"].max()) + 1
-    ly_max = int(tissueframe_sorted["y"].max()) + 1
-    label_image = np.full((ly_max, lx_max), np.nan, dtype=float)
-    label_image[
-        tissueframe_sorted["y"].astype(int),
-        tissueframe_sorted["x"].astype(int),
-    ] = plot_values
-
-    cmap = plt.get_cmap("gist_ncar", n_regions)
-    cmap = cmap.copy()
-    cmap.set_bad(color="white")
-
-    fig, ax = plt.subplots(1, 1, figsize=(6, 6), dpi=130, constrained_layout=True)
-    ax.imshow(label_image, cmap=cmap, interpolation="nearest", vmin=0, vmax=n_regions - 1)
-    ax.set_title(plot_title, fontsize=10)
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
-    plt.show()
-
-    lookup = np.full((ly_max, lx_max), 0, dtype=int)
-    lookup[
-        tissueframe_sorted["y"].astype(int),
-        tissueframe_sorted["x"].astype(int),
-    ] = tissueframe_sorted["region_id"].astype(int)
-
-    obs_x = pd.to_numeric(adata_out.obs[x_col], errors="coerce").to_numpy(dtype=float)
-    obs_y = pd.to_numeric(adata_out.obs[y_col], errors="coerce").to_numpy(dtype=float)
-    obs_x_ds = np.floor(obs_x / downscale_factor).astype(float)
-    obs_y_ds = np.floor(obs_y / downscale_factor).astype(float)
-
-    pdo_ids = np.zeros(adata_out.n_obs, dtype=int)
-    valid_cells = (
-        np.isfinite(obs_x_ds)
-        & np.isfinite(obs_y_ds)
-        & (obs_x_ds >= 0)
-        & (obs_y_ds >= 0)
-        & (obs_x_ds < lx_max)
-        & (obs_y_ds < ly_max)
-    )
-
-    xi = obs_x_ds[valid_cells].astype(int)
-    yi = obs_y_ds[valid_cells].astype(int)
-    pdo_ids[valid_cells] = lookup[yi, xi]
-
-    adata_out.obs[pdo_col] = pd.Series(pdo_ids, index=adata_out.obs_names, dtype="Int64")
-
-    summary = {
-        "lower_cutoff_percentile": float(lower_cutoff_percentile),
-        "upper_cutoff_percentile": float(upper_cutoff_percentile),
-        "lower_cutoff_value": lower_cutoff,
-        "upper_cutoff_value": upper_cutoff,
-        "n_PDOs": int(n_regions),
-        "n_cells_total": int(adata_out.n_obs),
-        "n_cells_assigned_to_PDO": int((pdo_ids > 0).sum()),
-        "downscale_factor": int(downscale_factor),
-        "sigma": float(sigma),
-        "pdo_col": pdo_col,
-    }
-
-    return adata_out, tissueframe_sorted, summary
+    sub = adata[adata.obs[region_col].astype(str).isin([str(r) for r in regions])].copy()
+    summaries = []
+    fig, axes = plt.subplots(len(regions), len(methods), figsize=(5.5 * len(methods), 5.5 * len(regions)), dpi=110,
+                             squeeze=False)
+    for j, method in enumerate(methods):
+        trial = ad.AnnData(X=sub.X, obs=sub.obs.copy(), var=sub.var.copy())
+        summaries.append(find_pdos(trial, pdo_settings, method=method, region_col=region_col, verbose=False))
+        for i, region in enumerate(regions):
+            plot_pdo_region(trial, region, ax=axes[i, j], region_col=region_col, **kwargs)
+            axes[i, j].set_title(f"{method} | " + axes[i, j].get_title(), fontsize=9)
+    fig.tight_layout()
+    summary = pd.concat(summaries, ignore_index=True).sort_values(["region", "method"]).reset_index(drop=True)
+    return summary, fig
