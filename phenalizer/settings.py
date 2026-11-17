@@ -69,10 +69,22 @@ DEFAULTS = {
         "consensus_linkage": "average",
         "umap_color": ["region"],        # obs columns to colour the UMAP by
     },
+    # Organoid (PDO) finding (phenalizer/pdo.py). Optional: leave the section out and
+    # nothing is run; see Settings.has_section("pdo").
+    "pdo": {
+        "method": "watershed",           # watershed (signal image) or graph (neighbour distance)
+        "markers": [],                   # markers for the signal image; [] = plain cell density
+        "lower_cutoff_percentile": 20,   # watershed: pixels below this percentile are background
+        "upper_cutoff_percentile": 60,   # watershed: pixels above this percentile are organoid cores
+        "sigma": 9,                      # watershed: Gaussian smoothing of the signal image (pixels)
+        "min_cells": 20,                 # organoids with fewer cells are dropped (cells unassigned)
+        "neighbour_distance": 30,        # graph: cells closer than this (pixels) are connected
+    },
     # Accepted but not checked yet; the annotation notebook comes later.
     "annotation": {},
 }
 _UNCHECKED = {"annotation"}
+_PDO_METHODS = ("watershed", "graph")
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
 
@@ -150,6 +162,16 @@ def _check_and_merge(raw, path):
         raise SettingsError(
             f"{path}: segmentation 'active: {seg['active']}' is not one of the versions {list(versions)}."
         )
+
+    pdo = merged["pdo"]
+    if pdo["method"] not in _PDO_METHODS:
+        raise SettingsError(f"{path}: pdo 'method: {pdo['method']}' must be one of {list(_PDO_METHODS)}.")
+    if pdo["markers"] is None:
+        pdo["markers"] = []
+    if not isinstance(pdo["markers"], (list, tuple)):
+        raise SettingsError(f"{path}: pdo 'markers' must be a list of marker names (or []).")
+    if not (0 <= pdo["lower_cutoff_percentile"] < pdo["upper_cutoff_percentile"] <= 100):
+        raise SettingsError(f"{path}: pdo needs 0 <= lower_cutoff_percentile < upper_cutoff_percentile <= 100.")
     return merged
 
 
@@ -159,6 +181,7 @@ class Settings:
     def __init__(self, path=None):
         self.path = None
         self.data = {}
+        self.sections_given = set()
         self.reload(path)
 
     # ---- loading -------------------------------------------------------------------
@@ -167,6 +190,7 @@ class Settings:
         self.path = Path(path).expanduser() if path else (self.path or _find_settings())
         raw = yaml.safe_load(self.path.read_text(encoding="utf-8"))
         self.data = _check_and_merge(raw, self.path)
+        self.sections_given = set(raw or {})
         if not quiet:
             print(f"[phenalizer] using settings: {self.path}")
         return self
@@ -179,6 +203,13 @@ class Settings:
 
     def __repr__(self):
         return f"Settings({self.path})"
+
+    def has_section(self, section):
+        """True if settings.yaml contains the section itself (not only its defaults).
+
+        Optional steps such as organoid finding (``pdo``) run only when their section is present.
+        """
+        return section in self.sections_given
 
     # ---- general -------------------------------------------------------------------
     def output_name(self, name):
