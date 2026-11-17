@@ -12,14 +12,15 @@ project:
 tissue_extraction:
   # channels summed up to find the tissue (names exactly as in channelnames.txt)
   channels: [
-    E-cadherin, Pan-Cytokeratin, CD147, "Lewis A", Galectin9, SOX2, Ki67, b-Catenin1, SleA,
-    Sulfo-LeX, MUC6, TFF2, TAG72, CD44, "STn antigen", Galectin1, MUC1, "Tn antigen",
-    "Lewis Y", CD15, "Galectin 10", MUC2, Caveolin, CD34, MUC5AC
+    E-cadherin, Pan-Cytokeratin, CD147, Galectin9,b-Catenin1,Beta-actin,SleA,MUC6,TAG72,"STn antigen",MUC1, "Tn antigen","Lewis Y",MUC2,MUC5AC,Vimentin
+    #"Lewis A",  SOX2, Ki67,  
+    #Sulfo-LeX,  TFF2,  CD44,  Galectin1, 
+    # CD15, "Galectin 10",  Caveolin, CD34, 
   ]
   sigma: 5
   histogram_bins: 500
   histogram_clip_percentile: 94
-  padding: 0
+  padding: 20
   # One entry per slide, by file name. A slide without an entry is skipped (and reported).
   # regions: which watershed regions to crop, e.g. "1-12,!9" or "4,5,6". Leave it out until
   # you have looked at the region-number plot.
@@ -28,14 +29,16 @@ tissue_extraction:
     # Start with the cut-offs of the test slide, look at the region-number plot, adjust,
     # then add 'regions'. TMAs 3 and 4 are added when they are recorded.
     #
-    # <file name of TMA1>.qptiff:
-    #   lower_cutoff: 0.04
-    #   upper_cutoff: 0.088
-    #   regions: "1-40"
+     "20261113_TOPGUT_Pim_Final run_TMA1_Scan1.er.qptiff":
+       lower_cutoff: 0.03 # 0.03 without vimentin PDO are caught
+       upper_cutoff: 0.05 #0.05 dito
+       regions: "1-16,19,21,24,26,30,28,29"
     #
-    # <file name of TMA2>.qptiff:
-    #   lower_cutoff: 0.04
-    #   upper_cutoff: 0.088
+     "20261113_TOPGUT_Pim_Final run_TMA2_Scan1.er.qptiff":
+       lower_cutoff: 0.085  #0.085 dito
+       upper_cutoff: 0.109 # 0.109 dito
+       regions: "1-22"
+    
 
 # ---------------------------------------------------------------- 02 segmentation
 # Fine-tuning: copy v1 to v2 below, change the values and the note, set 'active: v2', re-run
