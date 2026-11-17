@@ -283,3 +283,82 @@ def compare_methods(adata, pdo_settings, regions, methods=METHODS, region_col="u
     fig.tight_layout()
     summary = pd.concat(summaries, ignore_index=True).sort_values(["region", "method"]).reset_index(drop=True)
     return summary, fig
+
+
+# ---------------------------------------------------------------------------------------
+# organoid table
+# ---------------------------------------------------------------------------------------
+def pdo_table(adata, cluster_col=None, metadata_cols=None, pdo_col="PDO_id", region_col="unique_region",
+              slide_col="qptiff_file", x_col="x", y_col="y", area_col="area", layer=None):
+    """One row per organoid: where it is, how big, mean marker expression, cluster proportions.
+
+    Columns
+    -------
+    PDO_id, unique_region, slide, PDO_number, <metadata columns>,
+    n_cells, area_cells (sum of cell areas), area_hull (convex hull of the cell centres),
+    centroid_x, centroid_y (pixels, same units as obs x/y),
+    mean_<marker> (mean of ``adata.X`` or ``layer`` per marker),
+    prop_<cluster> (fraction of the organoid's cells in each cluster of ``cluster_col``).
+
+    Unassigned cells (missing PDO_id) are left out. ``metadata_cols`` defaults to
+    ``adata.uns["metadata_columns"]`` (written by notebook 03.1).
+    """
+    from scipy.spatial import ConvexHull
+    from scipy.spatial import QhullError
+
+    obs = adata.obs
+    if pdo_col not in obs.columns:
+        raise KeyError(f"adata.obs has no {pdo_col!r}; run find_pdos first.")
+    if metadata_cols is None:
+        metadata_cols = list(adata.uns.get("metadata_columns", []))
+    metadata_cols = [c for c in metadata_cols if c in obs.columns and c not in (region_col, slide_col)]
+
+    assigned = obs[pdo_col].notna().to_numpy()
+    ids = obs[pdo_col].astype(str).to_numpy()[assigned]
+    sub = obs.loc[assigned].copy()
+    sub["_pdo"] = ids
+    groups = sub.groupby("_pdo", sort=True)
+
+    first = groups.first()
+    table = pd.DataFrame(index=first.index)
+    table.index.name = pdo_col
+    table["unique_region"] = first[region_col].astype(str)
+    table["slide"] = first[slide_col].astype(str) if slide_col in sub.columns else ""
+    table["PDO_number"] = pdo_number(table.index.to_series()).astype(int).to_numpy()
+    for col in metadata_cols:
+        table[col] = first[col].to_numpy()
+        if groups[col].nunique(dropna=False).max() > 1:
+            raise ValueError(f"metadata column {col!r} is not constant within an organoid.")
+
+    table["n_cells"] = groups.size()
+    x = pd.to_numeric(sub[x_col], errors="coerce")
+    y = pd.to_numeric(sub[y_col], errors="coerce")
+    table["area_cells"] = groups[area_col].sum() if area_col in sub.columns else np.nan
+    hull = {}
+    for pdo_id, idx in groups.indices.items():
+        pts = np.column_stack([x.to_numpy()[idx], y.to_numpy()[idx]])
+        try:
+            hull[pdo_id] = ConvexHull(pts).volume       # in 2-D, "volume" is the area
+        except (QhullError, ValueError):
+            hull[pdo_id] = 0.0
+    table["area_hull"] = pd.Series(hull)
+    table["centroid_x"] = x.groupby(sub["_pdo"]).mean()
+    table["centroid_y"] = y.groupby(sub["_pdo"]).mean()
+
+    X = adata.layers[layer] if layer else adata.X
+    X = X[assigned]
+    if hasattr(X, "toarray"):
+        X = X.toarray()
+    expr = pd.DataFrame(np.asarray(X, dtype=float), columns=[f"mean_{m}" for m in adata.var_names])
+    expr["_pdo"] = ids
+    table = table.join(expr.groupby("_pdo").mean())
+
+    if cluster_col is not None:
+        if cluster_col not in obs.columns:
+            raise KeyError(f"adata.obs has no cluster column {cluster_col!r}")
+        prop = pd.crosstab(sub["_pdo"], sub[cluster_col].astype(str), normalize="index")
+        prop.columns = [f"prop_{c}" for c in prop.columns]
+        table = table.join(prop).fillna({c: 0.0 for c in prop.columns})
+
+    table = table.reset_index()
+    return table.sort_values(["slide", "unique_region", "PDO_number"]).reset_index(drop=True)
