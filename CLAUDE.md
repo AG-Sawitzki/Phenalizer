@@ -2,27 +2,48 @@
 
 Pipeline: PhenoCycler qptiff -> SPACEc (Python) -> AnnData -> Seurat (R, for the R-based group).
 Python runs on two machines (HPC and WSL Ubuntu); everything is developed in this repo.
+Formal statistics happen in R; Python ends at tables and descriptive plots.
 
 ## Environment
-- Conda/micromamba env: `spacec`. Activate it before running anything.
+- Conda/micromamba env: `spacec`. Run everything in it (`micromamba run -n spacec python ...` on WSL).
 - Package is installed editable: `pip install -e . --no-deps` (dependencies are in envs/, not pyproject.toml).
 - Do not install or upgrade packages without asking; SPACEc/deepcell/TF versions are pinned on purpose.
 
-## Config
-- Config selection is in phenalizer/directories.py: PHENALIZER_CONFIG env var, then config.yaml in cwd,
-  then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
-- Paths and settings belong in config files, not hard-coded in notebooks.
-- HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days).
+## Settings design (one settings.yaml per project)
+- `projects/<name>/settings.yaml` holds every project value (channels, cut-offs per slide,
+  membrane markers, filters, clustering, annotation). The code contains no project values.
+- `phenalizer/settings.py` reads it: `PHENALIZER_SETTINGS` env var, else `settings.yaml` in cwd.
+  Every section has DEFAULTS; a missing key falls back to the default, an unknown section or
+  misspelled key raises `SettingsError`. A new section must be added to DEFAULTS with all its keys,
+  and its absence must leave results unchanged.
+- Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
+  in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
+  HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days).
+- Notebooks 01-04 in `notebooks/` are the masters. The copies in `projects/*/` are made by
+  `python3 tools/sync_notebooks.py` (`--check` reports drift). Never edit a pipeline notebook inside a
+  project folder. Project-specific analyses go to `projects/<name>/project_notebooks/`.
+- Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
+  every new cell gets an `id`.
+
+## Verification routine
+- `projects/test_run` is the frozen reference. Never change its settings.yaml.
+- After any change to shared code or master notebooks: run the pipeline on test_run and compare
+  with the earlier results. `python tools/compare_runs.py --new <new> --old <old>` (plus
+  `--new-h5ad/--old-h5ad` for cluster labels) must end with `RESULT: IDENTICAL` whenever the new
+  option is absent from settings.yaml. Report `DIFFERENCES FOUND` output verbatim.
+- Report what breaks before changing anything on a first run.
 
 ## Git rules
+- Branches: `feature/<topic>` for new functionality, `fix/<topic>` for bug fixes,
+  `project/<name>` for project work. Never commit to main directly; merge from a branch.
+- Commit in small steps on the branch. Do not push without asking.
 - Never commit data, models, outputs or config.yaml (see .gitignore).
 - Notebook outputs are stripped by the `stripnb` git filter. If a notebook diff looks huge,
   run `bash tools/setup_git_filter.sh` once per clone.
-- Work on a branch per side-project; do not push to main without asking.
 - The HPC uses the same repo via editable install, so a branch checked out there affects all projects.
 
 ## Working style
 - Read docs/MIGRATION.md before changing structure; old project folders must not be deleted until the first-run checklist passes.
-- Report what breaks before changing anything on a first run.
+- Colours: use the BIH palette if the repo provides one; otherwise matplotlib's tab20 as the notebooks do.
 - Decisions so far: no spillover compensation; DAPI percentile trim for Mesmer input; bright cells are flagged, not deleted;
   X layer = asinh-transformed, plus region-wise z-score layers.
