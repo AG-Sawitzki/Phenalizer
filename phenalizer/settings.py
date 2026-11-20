@@ -68,6 +68,7 @@ DEFAULTS = {
         "consensus_distance": "correlation",
         "consensus_linkage": "average",
         "umap_color": ["region"],        # obs columns to colour the UMAP by
+        "subset": {},                    # cluster only these cells, e.g. {tissue_type: [PDO]}; {} = all
     },
     # Organoid (PDO) finding (phenalizer/pdo.py). Optional: leave the section out and
     # nothing is run; see Settings.has_section("pdo").
@@ -162,6 +163,17 @@ def _check_and_merge(raw, path):
         raise SettingsError(
             f"{path}: segmentation 'active: {seg['active']}' is not one of the versions {list(versions)}."
         )
+
+    subset = merged["clustering"]["subset"]
+    if subset is None:
+        subset = {}
+    if not isinstance(subset, dict):
+        raise SettingsError(
+            f"{path}: clustering 'subset' must look like {{column: [value, value]}}, e.g. {{tissue_type: [PDO]}}."
+        )
+    merged["clustering"]["subset"] = {
+        str(col): list(vals) if isinstance(vals, (list, tuple)) else [vals] for col, vals in subset.items()
+    }
 
     pdo = merged["pdo"]
     if pdo["method"] not in _PDO_METHODS:
@@ -274,6 +286,37 @@ class Settings:
         cutoff_table = pd.DataFrame(cut_rows, columns=["idx", "lower_cutoff", "upper_cutoff"])
         region_spec_table = pd.DataFrame(reg_rows, columns=["idx", "region_spec"])
         return cutoff_table, region_spec_table
+
+    # ---- 04 clustering -------------------------------------------------------------
+    def cluster_subset_mask(self, obs):
+        """Boolean mask of the cells kept by clustering.subset (all True if the subset is empty).
+
+        Values are compared as text. A column that is not in ``obs``, a value that does not
+        occur, or a subset that keeps no cells stops with a message listing what exists.
+        """
+        import numpy as np
+
+        subset = self.data["clustering"]["subset"] or {}
+        keep = np.ones(len(obs), dtype=bool)
+        for col, values in subset.items():
+            if col not in obs.columns:
+                raise SettingsError(
+                    f"{self.path}: clustering.subset column '{col}' is not in the data. "
+                    f"Columns: {list(obs.columns)}"
+                )
+            col_values = obs[col].astype(str)
+            present = sorted(col_values.unique())
+            wanted = [str(v) for v in values]
+            unknown = [v for v in wanted if v not in present]
+            if unknown:
+                raise SettingsError(
+                    f"{self.path}: clustering.subset values {unknown} do not occur in '{col}'. "
+                    f"Values present: {present}"
+                )
+            keep &= col_values.isin(wanted).to_numpy()
+        if not keep.any():
+            raise SettingsError(f"{self.path}: clustering.subset {subset} keeps no cells.")
+        return keep
 
     # ---- 02 segmentation -----------------------------------------------------------
     def segmentation_version(self, version=None):
