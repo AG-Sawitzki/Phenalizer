@@ -37,9 +37,17 @@ tissue_extraction:
      "20261113_TOPGUT_Pim_Final run_TMA2_Scan1.er.qptiff":
        lower_cutoff: 0.085  #0.085 dito
        upper_cutoff: 0.109 # 0.109 dito
-       regions: "1-22"
-    
-
+       regions: "1-22" 
+    #
+     "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er.qptiff":
+       lower_cutoff: 0.02  #0.02 dito
+       upper_cutoff: 0.08 # 0.08 catches third row little guy
+       regions: "1-19"     
+    #
+     "20261116_TOPGUT_Pim_Final run_TMA4_Scan1.er.qptiff":
+       lower_cutoff: 0.02  #0.04 dito
+       upper_cutoff: 0.07 # 0.109 dito
+       regions: "1-20" 
 # ---------------------------------------------------------------- 02 segmentation
 # Fine-tuning: copy v1 to v2 below, change the values and the note, set 'active: v2', re-run
 # the membrane setup cell of 02.1. settings.diff_versions("v1", "v2") prints what changed.
@@ -48,7 +56,7 @@ tissue_extraction:
 segmentation:
   nuclei_channel: DAPI
   diameter: null             # average cell diameter in pixels; null = estimated by Mesmer
-  preview_region: null       # region TIFF to try membrane settings on; null = first region
+  preview_region: "20261113_TOPGUT_Pim_Final run_TMA1_Scan1.er_reg015.tif"       # region TIFF to try membrane settings on; null = first region
   active: v1
   versions:
     v1:
@@ -63,14 +71,17 @@ segmentation:
 
 # ---------------------------------------------------------------- 03 preprocessing
 preprocessing:
-  area_filter_percentile: 1    # drop the smallest 1% of cells
-  dapi_filter_percentile: 1    # organoids have no anucleated cell profiles, so the lowest 1% DAPI goes too
-  noise_quantile: 0.995        # per region: drop cells above this quantile of the summed z-score
+  area_filter_percentile: 0    # drop the smallest 1% of cells
+  dapi_filter_percentile: 0    # organoids have no anucleated cell profiles, so the lowest 1% DAPI goes too
+  noise_quantile: 0.98        # per region: drop cells above this quantile of the summed z-score
   subsample: 2000000           # cells kept for clustering if there are more
   non_functional_markers: []   # antibodies that did not work; left out of clustering
 
 # ---------------------------------------------------------------- 04 clustering
 clustering:
+  subset: {tissue_type: [PDO]}     # {} = all cells
+  # or: subset: {sample_origin: ["T10 KO", "T10 WT", "T23 KO", "T23 WT"]}
+  # several columns combine: {tissue_type: [PDO], sample_origin: [...]}
   algorithm: flowSOM
   resolution: 1.5
   som_grid: [15, 15]           # 225 SOM nodes, overclustering on purpose
@@ -83,4 +94,4 @@ clustering:
   consensus_seed: 42
   consensus_distance: correlation
   consensus_linkage: average
-  umap_color: [region]
+  umap_color: [genotype_treatment, cancer_type, sample_origin]
