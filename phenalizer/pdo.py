@@ -28,6 +28,20 @@ Settings come from the ``pdo`` section of ``settings.yaml`` (see ``phenalizer/se
       sigma: 9
       min_cells: 20
       neighbour_distance: 30      # graph method only
+      split_by_lumen: false       # watershed: split touching organoids at their lumens
+      min_lumen_px: 300           # watershed: smallest hole (pixels) that counts as a lumen
+      close_px: null              # watershed: close gaps up to about 2 x this many pixels in the mask
+      solid_regions: []           # regions of solid tissue: marked (obs PDO_solid), never split
+
+``split_by_lumen``
+    Holes enclosed by an organoid (after the watershed, before holes are filled) are taken as
+    lumens. An object with two or more lumens is split: every pixel joins its nearest lumen.
+    Meant for loosely packed regions; in compact or solid tissue, gaps look like lumens.
+``close_px``
+    Morphological closing (disk of this radius) of the organoid mask before holes are filled.
+    In sparse rings the cells lie further apart than the smoothing bridges, so a ring falls
+    apart into pieces of a few cells that ``min_cells`` then drops; closing joins them. It can
+    also join neighbouring organoids, which ``split_by_lumen`` separates again.
 """
 import numpy as np
 import pandas as pd
@@ -38,6 +52,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.stats import rankdata
 from skimage.exposure import rescale_intensity
 from skimage.filters import gaussian, sobel
+from skimage.morphology import binary_closing, disk
 from skimage.segmentation import watershed
 
 METHODS = ("watershed", "graph")
@@ -64,7 +79,44 @@ def _cell_signal(adata, markers):
     return np.nan_to_num(signal, nan=np.nanmin(signal) if np.isfinite(signal).any() else 0.0)
 
 
-def watershed_labels(x, y, signal, lower_cutoff_percentile=20, upper_cutoff_percentile=60, sigma=9):
+def _split_by_lumen(foreground, filled, labelled, min_lumen_px=300):
+    """Split every object of ``labelled`` with two or more lumens; every pixel joins its nearest lumen.
+
+    Lumens are the holes that ``binary_fill_holes`` closed (``filled & ~foreground``) with at
+    least ``min_lumen_px`` pixels. Objects with 0 or 1 lumen keep their label (renumbered).
+    """
+    holes, n_holes = ndi.label(filled & ~foreground)
+    if n_holes:
+        sizes = np.bincount(holes.ravel())
+        small = np.flatnonzero(sizes < int(min_lumen_px))
+        holes[np.isin(holes, small[small > 0])] = 0
+    out = np.zeros_like(labelled)
+    next_id = 1
+    for obj, box in enumerate(ndi.find_objects(labelled), start=1):
+        if box is None:
+            continue
+        piece = labelled[box] == obj
+        lumen_ids = np.unique(holes[box][piece])
+        lumen_ids = lumen_ids[lumen_ids > 0]
+        if lumen_ids.size <= 1:
+            out[box][piece] = next_id
+            next_id += 1
+            continue
+        seeds = np.zeros(piece.shape, dtype=int)
+        lumen_mask = np.zeros(piece.shape, dtype=bool)
+        for k, h in enumerate(lumen_ids):
+            here = (holes[box] == h) & piece
+            seeds[here] = next_id + k
+            lumen_mask |= here
+        distance = ndi.distance_transform_edt(~lumen_mask)
+        split = watershed(distance, seeds, mask=piece)
+        out[box][piece] = split[piece]
+        next_id += lumen_ids.size
+    return out
+
+
+def watershed_labels(x, y, signal, lower_cutoff_percentile=20, upper_cutoff_percentile=60, sigma=9,
+                     split_by_lumen=False, min_lumen_px=300, close_px=None):
     """Label cells of one region by a watershed on a smoothed signal image. 0 = no organoid.
 
     Reproduces ``sp.tl.label_tissue`` without its plotting and printing. The two cut-offs
@@ -101,8 +153,13 @@ def watershed_labels(x, y, signal, lower_cutoff_percentile=20, upper_cutoff_perc
     markers[smooth <= lower] = 1
     markers[smooth >= upper] = 2
     segmentation = watershed(elevation, markers)
-    segmentation = ndi.binary_fill_holes(segmentation - 1)
+    foreground = segmentation == 2          # watershed labels every pixel 1 (background) or 2
+    if close_px:
+        foreground = binary_closing(foreground, disk(int(close_px)))
+    segmentation = ndi.binary_fill_holes(foreground)
     labelled, _ = ndi.label(segmentation)
+    if split_by_lumen:
+        labelled = _split_by_lumen(foreground, segmentation, labelled, min_lumen_px=min_lumen_px)
     labels[ok] = labelled[yi, xi]
     return labels
 
@@ -171,6 +228,10 @@ def find_pdos(adata, pdo_settings, method=None, region_col="unique_region", x_co
     y_all = pd.to_numeric(adata.obs[y_col], errors="coerce").to_numpy(dtype=float)
     signal_all = _cell_signal(adata, pdo_settings.get("markers") or []) if method == "watershed" else None
     regions = adata.obs[region_col].astype(str).to_numpy()
+    solid = [str(r) for r in (pdo_settings.get("solid_regions") or [])]
+    unknown = sorted(set(solid) - set(regions))
+    if unknown and verbose:
+        print(f"[pdo] solid_regions not in this AnnData (ignored): {unknown}")
 
     ids = np.full(adata.n_obs, None, dtype=object)
     rows = []
@@ -183,6 +244,9 @@ def find_pdos(adata, pdo_settings, method=None, region_col="unique_region", x_co
                 lower_cutoff_percentile=pdo_settings.get("lower_cutoff_percentile", 20),
                 upper_cutoff_percentile=pdo_settings.get("upper_cutoff_percentile", 60),
                 sigma=pdo_settings.get("sigma", 9),
+                split_by_lumen=bool(pdo_settings.get("split_by_lumen", False)) and region not in solid,
+                min_lumen_px=pdo_settings.get("min_lumen_px", 300),
+                close_px=pdo_settings.get("close_px"),
             )
         else:
             raw = graph_labels(x, y, neighbour_distance=pdo_settings.get("neighbour_distance", 30))
@@ -197,11 +261,18 @@ def find_pdos(adata, pdo_settings, method=None, region_col="unique_region", x_co
             "cells_per_organoid_min": int(sizes.min()) if sizes.size else 0,
             "cells_per_organoid_max": int(sizes.max()) if sizes.size else 0,
         })
+        if solid:
+            rows[-1]["solid"] = region in solid
         if verbose:
             print(f"[pdo] {region}: {sizes.size} organoids, {(~assigned).sum()} of {len(idx)} cells unassigned")
 
     adata.obs[pdo_col] = pd.Categorical(ids)      # None -> NaN (unassigned)
-    adata.uns[f"{pdo_col}_params"] = {"method": method, **{k: v for k, v in pdo_settings.items() if v is not None}}
+    if solid:
+        adata.obs[f"{pdo_col.removesuffix('_id')}_solid"] = np.isin(regions, solid)
+    # the optional keys are recorded only when they are switched on, so old runs keep their params
+    off = {"split_by_lumen": False, "min_lumen_px": 300, "close_px": None, "solid_regions": []}
+    adata.uns[f"{pdo_col}_params"] = {"method": method, **{
+        k: v for k, v in pdo_settings.items() if v is not None and not (k in off and v == off[k])}}
     return pd.DataFrame(rows)
 
 
@@ -295,6 +366,7 @@ def pdo_table(adata, cluster_col=None, metadata_cols=None, pdo_col="PDO_id", reg
     Columns
     -------
     PDO_id, unique_region, slide, PDO_number, <metadata columns>,
+    solid (only when pdo.solid_regions is set: the organoid lies in a solid-tissue region),
     n_cells, area_cells (sum of cell areas), area_hull (convex hull of the cell centres),
     centroid_x, centroid_y (pixels, same units as obs x/y),
     mean_<marker> (mean of ``adata.X`` or ``layer`` per marker; for intensity levels build an
@@ -331,6 +403,9 @@ def pdo_table(adata, cluster_col=None, metadata_cols=None, pdo_col="PDO_id", reg
         if groups[col].nunique(dropna=False).max() > 1:
             raise ValueError(f"metadata column {col!r} is not constant within an organoid.")
 
+    solid_col = f"{pdo_col.removesuffix('_id')}_solid"
+    if solid_col in sub.columns:
+        table["solid"] = groups[solid_col].first().astype(bool)
     table["n_cells"] = groups.size()
     x = pd.to_numeric(sub[x_col], errors="coerce")
     y = pd.to_numeric(sub[y_col], errors="coerce")
