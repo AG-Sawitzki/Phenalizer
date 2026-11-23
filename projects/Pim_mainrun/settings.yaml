@@ -111,3 +111,14 @@ pdo:
   upper_cutoff_percentile: 60   # smoothed signal above this percentile = organoid core
   sigma: 9                      # Gaussian smoothing of the signal image (pixels)
   min_cells: 20                 # smaller organoids are dropped, their cells unassigned
+  # Lumen splitting, chosen 2026-11-23 on the main run (pdo_out/tuning/options): close 10 + lumen split
+  # gave 641 organoids outside the solid regions, 18.8% unassigned, largest 401 cells (was 473 / 23.3% / 2924).
+  # close_px 15 assigns more cells in dense regions but merges neighbouring rings in sparse ones.
+  split_by_lumen: true          # split touching organoids at their lumens
+  min_lumen_px: 300             # smallest hole (pixels) counted as a lumen
+  close_px: 10                  # close gaps in the organoid mask, so sparse rings stay whole
+  solid_regions:                # solid tissue: kept and marked (obs PDO_solid), never split
+    - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg005"
+    - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg006"
+    - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg007"
+    - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg009"
