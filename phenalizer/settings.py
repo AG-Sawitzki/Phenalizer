@@ -40,6 +40,11 @@ DEFAULTS = {
         "region_col": "region1",
         "slides": {},
     },
+    # asinh transform of raw intensities: arcsinh(raw / cf). Used by SPACEc's ArcSin in 03.1
+    # (adata.X before z-scoring), the DAPI plots in 03.1/04 and asinh_layer_from_features.
+    "asinh": {
+        "cf": 150,                       # cofactor
+    },
     "segmentation": {
         "nuclei_channel": "DAPI",
         "diameter": None,          # average cell diameter in pixels; None = estimated by the model
@@ -174,6 +179,10 @@ def _check_and_merge(raw, path):
     merged["clustering"]["subset"] = {
         str(col): list(vals) if isinstance(vals, (list, tuple)) else [vals] for col, vals in subset.items()
     }
+
+    cf = merged["asinh"]["cf"]
+    if isinstance(cf, bool) or not isinstance(cf, (int, float)) or not cf > 0:
+        raise SettingsError(f"{path}: asinh 'cf: {cf}' must be a positive number (the cofactor, e.g. 150).")
 
     pdo = merged["pdo"]
     if pdo["method"] not in _PDO_METHODS:

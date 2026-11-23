@@ -297,7 +297,8 @@ def pdo_table(adata, cluster_col=None, metadata_cols=None, pdo_col="PDO_id", reg
     PDO_id, unique_region, slide, PDO_number, <metadata columns>,
     n_cells, area_cells (sum of cell areas), area_hull (convex hull of the cell centres),
     centroid_x, centroid_y (pixels, same units as obs x/y),
-    mean_<marker> (mean of ``adata.X`` or ``layer`` per marker),
+    mean_<marker> (mean of ``adata.X`` or ``layer`` per marker; for intensity levels build an
+    asinh layer with ``phenalizer.preprocessing.asinh_layer_from_features`` and pass ``layer="asinh"``),
     prop_<cluster> (fraction of the organoid's cells in each cluster of ``cluster_col``).
 
     Unassigned cells (missing PDO_id) are left out. ``metadata_cols`` defaults to
