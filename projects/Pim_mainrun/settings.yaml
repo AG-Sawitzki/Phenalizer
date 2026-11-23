@@ -8,6 +8,11 @@ project:
   sample_type: organoid (patient-derived organoids, TMA), main run, 4 TMAs
   run_tag: ""                # put in front of plot file names, e.g. "20261116"; "" for none
 
+# ---------------------------------------------------------------- asinh
+# arcsinh(raw / cf): SPACEc ArcSin in 03.1, DAPI plots, asinh layers for intensity levels
+asinh:
+  cf: 150
+
 # ---------------------------------------------------------------- 01 tissue extractor
 tissue_extraction:
   # channels summed up to find the tissue (names exactly as in channelnames.txt)
