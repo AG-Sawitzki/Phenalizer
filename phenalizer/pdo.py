@@ -281,6 +281,29 @@ def find_pdos(adata, pdo_settings, method=None, region_col="unique_region", x_co
     return pd.DataFrame(rows)
 
 
+def pdo_unassigned_table(adata, by, pdo_col="PDO_id", region_col="unique_region", exclude_regions=None):
+    """Cells and unassigned fraction per group, to check whether PDO finding loses some cells more than others.
+
+    ``by``: one obs column (e.g. the metacluster column) or a list of columns (e.g. [metacluster,
+    genotype_treatment]). ``exclude_regions``: regions left out (e.g. ``pdo.solid_regions``).
+    Returns one row per group: cells, unassigned, frac_unassigned, share_of_unassigned (of all
+    unassigned cells counted), share_of_cells.
+    """
+    by = [by] if isinstance(by, str) else list(by)
+    obs = adata.obs
+    if pdo_col not in obs.columns:
+        raise KeyError(f"adata.obs has no {pdo_col!r}; run find_pdos first.")
+    keep = ~obs[region_col].astype(str).isin([str(r) for r in (exclude_regions or [])]).to_numpy()
+    d = obs.loc[keep, by].astype(str).copy()
+    d["_un"] = obs.loc[keep, pdo_col].isna().to_numpy()
+    g = d.groupby(by, sort=True)["_un"]
+    table = pd.DataFrame({"cells": g.size(), "unassigned": g.sum().astype(int)})
+    table["frac_unassigned"] = table["unassigned"] / table["cells"]
+    table["share_of_unassigned"] = table["unassigned"] / max(int(table["unassigned"].sum()), 1)
+    table["share_of_cells"] = table["cells"] / table["cells"].sum()
+    return table.reset_index()
+
+
 def pdo_number(ids):
     """Organoid number within its region from ids like ``..._PDO007`` (NaN stays NaN)."""
     s = pd.Series(ids).astype("string")
@@ -547,8 +570,10 @@ def _lumen_region(job):
             ch = img[m][box]
             lm = float(ch[lumen].mean()) if lumen.any() else np.nan
             cm = float(ch[own].mean())
-            row.update({f"lumen_mean_{m}": lm, f"cells_mean_{m}": cm, f"background_{m}": background[m],
-                        f"lumen_over_cells_{m}": lm / cm if cm > 0 else np.nan})
+            bg = background[m]
+            row.update({f"lumen_mean_{m}": lm, f"cells_mean_{m}": cm, f"background_{m}": bg,
+                        f"lumen_over_cells_{m}": lm / cm if cm > 0 else np.nan,
+                        f"lumen_over_cells_minus_bg_{m}": (lm - bg) / (cm - bg) if cm > bg else np.nan})
         rows.append(row)
 
     if opts["overlay_dir"]:
@@ -597,7 +622,9 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
 
     Returns one row per organoid: PDO_id, lumen_px, lumen_pieces, lumen_min_px (the region's cut-off
     in pixels), and per marker lumen_mean_, cells_mean_ (over the organoid's cell masks),
-    background_ (median of empty glass >= 30 px from any cell), lumen_over_cells_.
+    background_ (median of empty glass >= 30 px from any cell), lumen_over_cells_ (raw / raw) and
+    lumen_over_cells_minus_bg_ = (lumen - background) / (cells - background); NaN where cells <= background.
+    Glass is a lower bound for background: lumen or embedding medium may add autofluorescence.
     Organoids without a lumen get lumen_px 0 and NaN means. ``overlay_dir``: one QC image per region.
     """
     from multiprocessing import Pool
