@@ -27,7 +27,13 @@
   Future samples should be embedded less compactly so lumen splitting can work.
 - Check the PDO outlines on the images (region TIFF, e.g. E-cadherin + DAPI) before trusting
   the splits; so far they were judged from cell positions only.
-- **Lumen readout.** Secreted markers (Tn.antigen, T.antigen, STn.antigen) sit in the lumen,
-  where there are no cells, so the per-cell feature tables miss them. Build a lumen mask per
-  organoid (filled organoid outline minus the Mesmer cell masks) and read the mean of these
-  markers from the region TIFFs; add it to the organoid table.
+- **Lumen readout** (`pdo.lumen_readout`, done): mean of `pdo.lumen_markers` over each organoid's
+  lumen, from the region TIFFs and the Mesmer masks (`pdo.export_masks`). Open points:
+  - collapsed, slit-like lumens get no mask (narrower than the cell margin plus minimum size allow);
+  - organoids whose walls are unassigned get no or partial lumens. Idea: find lumens directly in the
+    cell mask image (holes surrounded by cells, independent of PDO assignment), then attach each lumen
+    to the organoid around it, or use the lumens as seeds for splitting.
+- **close_px per region.** 10 vs 15 px depends on packing: in dense regions 15 px gives more and
+  smaller organoids (more lumens closed), in sparse regions it merges neighbouring rings. Idea:
+  `close_px: [10, 15]`, and per region keep the largest value at which the organoid count does not
+  drop and the largest organoid does not grow; record the chosen value in the summary.
