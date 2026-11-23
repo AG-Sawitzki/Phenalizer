@@ -89,6 +89,14 @@ DEFAULTS = {
         "min_lumen_px": 300,             # watershed: smallest hole (pixels) counted as a lumen
         "close_px": None,                # watershed: close gaps in the organoid mask (disk radius, px); None = off
         "solid_regions": [],             # unique_region names of solid tissue: marked (obs PDO_solid), never split
+        # Lumen readout (pdo.lumen_readout): mean intensity of secreted markers in each organoid's lumen,
+        # from the region TIFFs and the Mesmer cell masks. Off while lumen_markers is [].
+        "lumen_markers": [],             # markers read in the lumen, e.g. [Tn.antigen, STn.antigen, T.antigen]
+        # Smallest lumen, as a fraction of the median cell area of that region (1.0 = one median cell).
+        # Smaller holes are mostly gaps between neighbouring cells, not lumens.
+        "lumen_min_cells": 1.0,
+        "lumen_close_px": 6,             # closing (disk radius, px) that bridges gaps between an organoid's cells
+        "lumen_cell_margin_px": 2,       # lumen pixels keep this distance from any cell mask
     },
     # Accepted but not checked yet; the annotation notebook comes later.
     "annotation": {},
@@ -211,6 +219,16 @@ def _check_and_merge(raw, path):
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
             raise SettingsError(f"{path}: pdo '{key}: {v}' must be a positive number of pixels"
                                 + (" (or null)." if key == "close_px" else "."))
+    if pdo["lumen_markers"] is None:
+        pdo["lumen_markers"] = []
+    if not isinstance(pdo["lumen_markers"], (list, tuple)):
+        raise SettingsError(f"{path}: pdo 'lumen_markers' must be a list of marker names (or []).")
+    pdo["lumen_markers"] = [str(m) for m in pdo["lumen_markers"]]
+    for key, allow_zero in (("lumen_min_cells", True), ("lumen_close_px", False), ("lumen_cell_margin_px", True)):
+        v = pdo[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or (v == 0 and not allow_zero):
+            raise SettingsError(f"{path}: pdo '{key}: {v}' must be a "
+                                + ("non-negative" if allow_zero else "positive") + " number.")
     return merged
 
 
