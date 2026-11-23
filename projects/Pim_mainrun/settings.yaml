@@ -106,7 +106,10 @@ clustering:
 # Values taken over from the pilot (TopGut_Secondments_Pim, chosen 2026-11-17); not yet tuned for the main run.
 pdo:
   method: watershed
-  markers: [E-cadherin, Pan-Cytokeratin, CD147, b-Catenin1, Beta-actin]
+  # Cell density (one value per cell) instead of the 5 membrane markers, since 2026-11-23: the markers
+  # under-detected MC03/04/07 (low on all five; 46/44/50% unassigned vs 17/25/22% with density).
+  # Checked on E-cadherin images: pdo_out/review/images. Was: [E-cadherin, Pan-Cytokeratin, CD147, b-Catenin1, Beta-actin]
+  markers: []
   lower_cutoff_percentile: 20   # smoothed signal below this percentile = background
   upper_cutoff_percentile: 60   # smoothed signal above this percentile = organoid core
   sigma: 9                      # Gaussian smoothing of the signal image (pixels)
