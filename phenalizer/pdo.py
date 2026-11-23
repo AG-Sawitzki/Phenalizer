@@ -32,6 +32,10 @@ Settings come from the ``pdo`` section of ``settings.yaml`` (see ``phenalizer/se
       min_lumen_px: 300           # watershed: smallest hole (pixels) that counts as a lumen
       close_px: null              # watershed: close gaps up to about 2 x this many pixels in the mask
       solid_regions: []           # regions of solid tissue: marked (obs PDO_solid), never split
+      lumen_markers: []           # lumen_readout: markers read in each organoid's lumen
+      lumen_min_cells: 1.0        # lumen_readout: smallest lumen, fraction of the region's median cell area
+      lumen_close_px: 6           # lumen_readout: closing that bridges gaps between an organoid's cells
+      lumen_cell_margin_px: 2     # lumen_readout: distance of lumen pixels from any cell mask
 
 ``split_by_lumen``
     Holes enclosed by an organoid (after the watershed, before holes are filled) are taken as
@@ -270,7 +274,8 @@ def find_pdos(adata, pdo_settings, method=None, region_col="unique_region", x_co
     if solid:
         adata.obs[f"{pdo_col.removesuffix('_id')}_solid"] = np.isin(regions, solid)
     # the optional keys are recorded only when they are switched on, so old runs keep their params
-    off = {"split_by_lumen": False, "min_lumen_px": 300, "close_px": None, "solid_regions": []}
+    off = {"split_by_lumen": False, "min_lumen_px": 300, "close_px": None, "solid_regions": [],
+           "lumen_markers": [], "lumen_min_cells": 1.0, "lumen_close_px": 6, "lumen_cell_margin_px": 2}
     adata.uns[f"{pdo_col}_params"] = {"method": method, **{
         k: v for k, v in pdo_settings.items() if v is not None and not (k in off and v == off[k])}}
     return pd.DataFrame(rows)
@@ -438,3 +443,209 @@ def pdo_table(adata, cluster_col=None, metadata_cols=None, pdo_col="PDO_id", reg
 
     table = table.reset_index()
     return table.sort_values(["slide", "unique_region", "PDO_number"]).reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------------------
+# lumen readout: secreted markers in each organoid's lumen (needs region TIFFs + cell masks)
+# ---------------------------------------------------------------------------------------
+# feature-table columns that are not image channels (written by 02.1 segmentation)
+MORPHOLOGY_COLUMNS = ("label", "y", "x", "area", "eccentricity", "perimeter", "convex_area",
+                      "axis_major_length", "axis_minor_length")
+
+
+def export_masks(pickle_dir, out_dir, overwrite=False, verbose=True):
+    """Write the Mesmer cell masks of every ``seg_output_<region>.pickle`` to ``<region>_masks.npz``.
+
+    The pickles (``pickle_dir``, i.e. ``phenalizer.directories.pickle_dir``) hold the full image
+    and are ~1.6 GB per region; the masks alone are ~1 MB. Mask label n = row with label n in
+    ``<region>_features.csv``. Existing files are kept unless ``overwrite``. Returns the regions written.
+    """
+    import glob
+    import os
+    import pickle
+
+    os.makedirs(out_dir, exist_ok=True)
+    files = sorted(glob.glob(os.path.join(str(pickle_dir), "seg_output_*.pickle")))
+    if not files:
+        raise FileNotFoundError(f"no seg_output_*.pickle in {pickle_dir}")
+    written = []
+    for path in files:
+        region = os.path.basename(path)[len("seg_output_"):-len(".pickle")]
+        out = os.path.join(str(out_dir), f"{region}_masks.npz")
+        if os.path.exists(out) and not overwrite:
+            continue
+        with open(path, "rb") as f:
+            masks = np.squeeze(np.asarray(pickle.load(f)["masks"]))
+        np.savez_compressed(out, masks=masks.astype(np.uint32))
+        written.append(region)
+        if verbose:
+            print(f"[pdo] masks {region}: {masks.shape}, {int(masks.max())} cells")
+    return written
+
+
+def _image_pages(feature_columns, markers):
+    """TIFF page of every marker: page k = k-th image channel column of the feature table."""
+    channels = [c for c in feature_columns if c not in MORPHOLOGY_COLUMNS]
+    pages = {}
+    for m in markers:
+        hits = [k for k, c in enumerate(channels) if c == m or c.replace(" ", ".") == m]
+        if len(hits) != 1:
+            raise KeyError(f"lumen marker {m!r} not found (or not unique) among the feature-table channels.")
+        pages[m] = hits[0]
+    return pages, len(channels)
+
+
+def _lumen_region(job):
+    """One region: lumen mask and marker means per organoid (runs in a worker process)."""
+    from skimage.morphology import binary_dilation
+    import tifffile
+
+    region, groups, paths, markers, opts = job
+    masks = np.load(paths["masks"])["masks"]
+    feature_columns = pd.read_csv(paths["features"], nrows=0).columns
+    pages, n_channels = _image_pages(feature_columns, markers + opts["overlay_markers"])
+    with tifffile.TiffFile(paths["image"]) as tif:
+        if len(tif.pages) != n_channels:
+            raise ValueError(f"{region}: TIFF has {len(tif.pages)} pages, feature table {n_channels} channels.")
+        img = {m: tif.pages[k].asarray() for m, k in pages.items()}
+        if img[next(iter(img))].shape != masks.shape:
+            raise ValueError(f"{region}: mask shape {masks.shape} differs from the TIFF.")
+
+    cell_area = np.bincount(masks.ravel())[1:]
+    min_px = float(opts["lumen_min_cells"]) * float(np.median(cell_area[cell_area > 0]))
+    cells_any = masks > 0
+    near_cells = binary_dilation(cells_any, disk(int(opts["lumen_cell_margin_px"]))) \
+        if opts["lumen_cell_margin_px"] else cells_any
+    glass = ~ndi.binary_dilation(cells_any, iterations=30)
+    background = {m: float(np.median(img[m][glass])) if glass.any() else np.nan for m in markers}
+    boxes = ndi.find_objects(masks)
+    close_px = int(opts["lumen_close_px"])
+    pad = 2 * close_px
+    lumen_all = np.zeros(masks.shape, bool) if opts["overlay_dir"] else None
+    rows = []
+    for pdo_id, labels in groups.items():
+        bb = [boxes[l - 1] for l in labels if 0 < l <= len(boxes) and boxes[l - 1] is not None]
+        if not bb:
+            continue
+        box = (slice(max(min(b[0].start for b in bb) - pad, 0), min(max(b[0].stop for b in bb) + pad, masks.shape[0])),
+               slice(max(min(b[1].start for b in bb) - pad, 0), min(max(b[1].stop for b in bb) + pad, masks.shape[1])))
+        own = np.isin(masks[box], labels)
+        lumen = ndi.binary_fill_holes(binary_closing(own, disk(close_px))) & ~near_cells[box]
+        lab, n = ndi.label(lumen)
+        n_pieces = 0
+        if n:
+            sizes = np.bincount(lab.ravel())
+            keep = np.flatnonzero(sizes >= min_px)
+            keep = keep[keep > 0]
+            lumen = np.isin(lab, keep)
+            n_pieces = int(keep.size)
+        if lumen_all is not None:
+            lumen_all[box] |= lumen
+        row = {opts["pdo_col"]: pdo_id}
+        row.update({"lumen_px": int(lumen.sum()), "lumen_pieces": n_pieces, "lumen_min_px": round(min_px, 1)})
+        for m in markers:
+            ch = img[m][box]
+            lm = float(ch[lumen].mean()) if lumen.any() else np.nan
+            cm = float(ch[own].mean())
+            row.update({f"lumen_mean_{m}": lm, f"cells_mean_{m}": cm, f"background_{m}": background[m],
+                        f"lumen_over_cells_{m}": lm / cm if cm > 0 else np.nan})
+        rows.append(row)
+
+    if opts["overlay_dir"]:
+        _plot_lumen_overlay(region, masks, groups, lumen_all, img, opts["overlay_markers"] or markers[:1],
+                            opts["overlay_dir"])
+    return rows
+
+
+def _plot_lumen_overlay(region, masks, groups, lumen_all, img, show, overlay_dir, step=2):
+    """Marker images (2x downsampled) with organoid cells (white), unassigned cells (orange), lumen (cyan)."""
+    import os
+    from skimage.segmentation import find_boundaries
+
+    org = np.isin(masks, [l for ls in groups.values() for l in ls])
+    unassigned = (masks > 0) & ~org
+    fig, axes = plt.subplots(1, len(show), figsize=(8 * len(show), 8 * masks.shape[0] / masks.shape[1] + 0.6),
+                             dpi=110, squeeze=False)
+    for ax, m in zip(axes[0], show):
+        ch = img[m][::step, ::step].astype(float)
+        v = np.percentile(ch[ch > 0], 99.5) if (ch > 0).any() else 1.0
+        ax.imshow(np.clip(ch / v, 0, 1), cmap="gray")
+        ax.contour(find_boundaries(org[::step, ::step]), levels=[0.5], colors="white", linewidths=0.2)
+        ax.contour(unassigned[::step, ::step], levels=[0.5], colors="orange", linewidths=0.3)
+        ax.contour(lumen_all[::step, ::step], levels=[0.5], colors="cyan", linewidths=0.6)
+        ax.set_title(f"{region.split('_')[-3]} {region.split('_')[-1]} {m}: organoid cells white, "
+                     "unassigned orange, lumen cyan", fontsize=8)
+        ax.axis("off")
+    fig.tight_layout()
+    fig.savefig(os.path.join(str(overlay_dir), f"{region}_lumen.png"), bbox_inches="tight")
+    plt.close(fig)
+
+
+def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, pdo_col="PDO_id",
+                  region_col="unique_region", x_col="x", y_col="y", overlay_dir=None, overlay_markers=None,
+                  n_jobs=1, verbose=True):
+    """Mean intensity of ``pdo_settings["lumen_markers"]`` in the lumen of every organoid.
+
+    Secreted markers sit in the lumen, where there are no cells, so per-cell values miss them.
+    Per organoid: its Mesmer cell masks -> closing (``lumen_close_px``) -> fill holes -> minus all
+    cell masks dilated by ``lumen_cell_margin_px`` -> pieces of at least ``lumen_min_cells`` x the
+    median cell area of the region = lumen. Intensities are raw TIFF values (not asinh).
+
+    Inputs: ``<segmentation_dir>/<region>_features.csv`` (links cells to mask labels by position),
+    ``<masks_dir>/<region>_masks.npz`` (see ``export_masks``), ``<image_dir>/<region>.tif`` (page k =
+    k-th channel column of the feature table). Cells are matched by region and x/y.
+
+    Returns one row per organoid: PDO_id, lumen_px, lumen_pieces, lumen_min_px (the region's cut-off
+    in pixels), and per marker lumen_mean_, cells_mean_ (over the organoid's cell masks),
+    background_ (median of empty glass >= 30 px from any cell), lumen_over_cells_.
+    Organoids without a lumen get lumen_px 0 and NaN means. ``overlay_dir``: one QC image per region.
+    """
+    from multiprocessing import Pool
+    from pathlib import Path
+
+    markers = list(pdo_settings.get("lumen_markers") or [])
+    if not markers:
+        raise ValueError("pdo.lumen_markers is empty; nothing to read.")
+    if pdo_col not in adata.obs.columns:
+        raise KeyError(f"adata.obs has no {pdo_col!r}; run find_pdos first.")
+    seg, mdir, idir = Path(segmentation_dir), Path(masks_dir), Path(image_dir)
+    if overlay_dir:
+        Path(overlay_dir).mkdir(parents=True, exist_ok=True)
+    opts = {k: pdo_settings.get(k, d) for k, d in
+            (("lumen_min_cells", 1.0), ("lumen_close_px", 6), ("lumen_cell_margin_px", 2))}
+    opts.update({"overlay_dir": str(overlay_dir) if overlay_dir else None,
+                 "overlay_markers": [m for m in (overlay_markers or []) if m not in markers], "pdo_col": pdo_col})
+    opts["overlay_markers"] = markers[:1] + opts["overlay_markers"] if overlay_dir else []
+
+    regions = adata.obs[region_col].astype(str).to_numpy()
+    assigned = adata.obs[pdo_col].notna().to_numpy()
+    ids = adata.obs[pdo_col].astype(str).to_numpy()
+    key = lambda x, y: pd.Index(list(zip(np.round(pd.to_numeric(x).to_numpy(float), 3),
+                                         np.round(pd.to_numeric(y).to_numpy(float), 3))))
+    jobs = []
+    for region in pd.unique(regions[assigned]):
+        paths = {"features": seg / f"{region}_features.csv", "masks": mdir / f"{region}_masks.npz",
+                 "image": idir / f"{region}.tif"}
+        for kind, p in paths.items():
+            if not p.exists():
+                raise FileNotFoundError(f"{region}: {kind} file missing: {p}")
+        f = pd.read_csv(paths["features"], usecols=["label", x_col, y_col])
+        sel = np.flatnonzero(assigned & (regions == region))
+        pos = key(f[x_col], f[y_col]).get_indexer(key(adata.obs[x_col].iloc[sel], adata.obs[y_col].iloc[sel]))
+        if (pos < 0).any():
+            raise ValueError(f"{region}: {(pos < 0).sum()} cells not found in the feature table by position.")
+        labels = f["label"].to_numpy()[pos]
+        groups = pd.Series(labels).groupby(ids[sel]).apply(list).to_dict()
+        jobs.append((region, groups, {k: str(v) for k, v in paths.items()}, markers, opts))
+    jobs.sort(key=lambda j: -sum(len(v) for v in j[1].values()))
+
+    if n_jobs and n_jobs > 1:
+        with Pool(int(n_jobs)) as pool:
+            results = pool.map(_lumen_region, jobs, chunksize=1)
+    else:
+        results = [_lumen_region(j) for j in jobs]
+    table = pd.DataFrame([r for rows in results for r in rows]).sort_values(pdo_col).reset_index(drop=True)
+    if verbose:
+        has = table["lumen_px"] > 0
+        print(f"[pdo] lumen readout: {int(has.sum())} of {len(table)} organoids have a lumen")
+    return table
