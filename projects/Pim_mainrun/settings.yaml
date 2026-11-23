@@ -95,3 +95,14 @@ clustering:
   consensus_distance: correlation
   consensus_linkage: average
   umap_color: [genotype_treatment, cancer_type, sample_origin]
+
+# ---------------------------------------------------------------- PDO finding (project_notebooks/PDO_finding.ipynb)
+# Splits every region into organoids; cells get obs PDO_id = <unique_region>_PDO<nnn>.
+# Values taken over from the pilot (TopGut_Secondments_Pim, chosen 2026-11-17); not yet tuned for the main run.
+pdo:
+  method: watershed
+  markers: [E-cadherin, Pan-Cytokeratin, CD147, b-Catenin1, Beta-actin]
+  lower_cutoff_percentile: 20   # smoothed signal below this percentile = background
+  upper_cutoff_percentile: 60   # smoothed signal above this percentile = organoid core
+  sigma: 9                      # Gaussian smoothing of the signal image (pixels)
+  min_cells: 20                 # smaller organoids are dropped, their cells unassigned
