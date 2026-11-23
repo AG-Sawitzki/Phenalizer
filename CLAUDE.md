@@ -46,4 +46,8 @@ Formal statistics happen in R; Python ends at tables and descriptive plots.
 - Read docs/MIGRATION.md before changing structure; old project folders must not be deleted until the first-run checklist passes.
 - Colours: use the BIH palette if the repo provides one; otherwise matplotlib's tab20 as the notebooks do.
 - Decisions so far: no spillover compensation; DAPI percentile trim for Mesmer input; bright cells are flagged, not deleted;
-  X layer = asinh-transformed, plus region-wise z-score layers.
+  adata.X = per-region z-scores of arcsinh(raw / asinh.cf), computed in 03.1 before the noise filter
+  (layers: zscored_regions ≈ X, scaled = scanpy scale over all cells from 04; obs["DAPI"] is asinh).
+  Anything that needs intensity levels (organoid table, boxplots) uses an asinh layer from
+  `phenalizer.preprocessing.asinh_layer_from_features`, never X. Marker names use dots (Tn.antigen);
+  cell names repeat across regions, so match cells by region and position.
