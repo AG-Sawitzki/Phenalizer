@@ -85,6 +85,10 @@ DEFAULTS = {
         "sigma": 9,                      # watershed: Gaussian smoothing of the signal image (pixels)
         "min_cells": 20,                 # organoids with fewer cells are dropped (cells unassigned)
         "neighbour_distance": 30,        # graph: cells closer than this (pixels) are connected
+        "split_by_lumen": False,         # watershed: split touching organoids at their lumens
+        "min_lumen_px": 300,             # watershed: smallest hole (pixels) counted as a lumen
+        "close_px": None,                # watershed: close gaps in the organoid mask (disk radius, px); None = off
+        "solid_regions": [],             # unique_region names of solid tissue: marked (obs PDO_solid), never split
     },
     # Accepted but not checked yet; the annotation notebook comes later.
     "annotation": {},
@@ -193,6 +197,20 @@ def _check_and_merge(raw, path):
         raise SettingsError(f"{path}: pdo 'markers' must be a list of marker names (or []).")
     if not (0 <= pdo["lower_cutoff_percentile"] < pdo["upper_cutoff_percentile"] <= 100):
         raise SettingsError(f"{path}: pdo needs 0 <= lower_cutoff_percentile < upper_cutoff_percentile <= 100.")
+    if pdo["solid_regions"] is None:
+        pdo["solid_regions"] = []
+    if not isinstance(pdo["solid_regions"], (list, tuple)):
+        raise SettingsError(f"{path}: pdo 'solid_regions' must be a list of unique_region names (or []).")
+    pdo["solid_regions"] = [str(r) for r in pdo["solid_regions"]]
+    if not isinstance(pdo["split_by_lumen"], bool):
+        raise SettingsError(f"{path}: pdo 'split_by_lumen' must be true or false.")
+    for key in ("min_lumen_px", "close_px"):
+        v = pdo[key]
+        if v is None and key == "close_px":
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
+            raise SettingsError(f"{path}: pdo '{key}: {v}' must be a positive number of pixels"
+                                + (" (or null)." if key == "close_px" else "."))
     return merged
 
 
