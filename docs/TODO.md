@@ -21,3 +21,13 @@
   holes in the signal image. Compare with the current signal on reg007, reg011, reg015, reg023.
 - Dense regions (reg011, reg004) stay one large object with either method; check whether the
   membrane-style signal splits them.
+- Dense regions: `split_by_lumen` (with `close_px`) splits touching ring-shaped organoids, but
+  compact, spun-down masses and solid tissue cannot be told apart automatically (lumen area and
+  cell density per area overlap). For now solid regions are listed in `pdo.solid_regions`.
+  Future samples should be embedded less compactly so lumen splitting can work.
+- Check the PDO outlines on the images (region TIFF, e.g. E-cadherin + DAPI) before trusting
+  the splits; so far they were judged from cell positions only.
+- **Lumen readout.** Secreted markers (Tn.antigen, T.antigen, STn.antigen) sit in the lumen,
+  where there are no cells, so the per-cell feature tables miss them. Build a lumen mask per
+  organoid (filled organoid outline minus the Mesmer cell masks) and read the mean of these
+  markers from the region TIFFs; add it to the organoid table.
