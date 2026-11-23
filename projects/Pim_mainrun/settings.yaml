@@ -115,10 +115,19 @@ pdo:
   # gave 641 organoids outside the solid regions, 18.8% unassigned, largest 401 cells (was 473 / 23.3% / 2924).
   # close_px 15 assigns more cells in dense regions but merges neighbouring rings in sparse ones.
   split_by_lumen: true          # split touching organoids at their lumens
-  min_lumen_px: 300             # smallest hole (pixels) counted as a lumen
+  min_lumen_px: 300             # split_by_lumen only: smallest hole (pixels) in the cell-position image
   close_px: 10                  # close gaps in the organoid mask, so sparse rings stay whole
   solid_regions:                # solid tissue: kept and marked (obs PDO_solid), never split
     - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg005"
     - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg006"
     - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg007"
     - "20261116_TOPGUT_Pim_Final run_TMA3_Scan1.er_reg009"
+  # Lumen readout (pdo.lumen_readout): Tn, STn and T antigen are secreted into the lumen, where there are
+  # no cells, so the per-cell values miss them. Mean intensity per organoid lumen from the region TIFFs
+  # and the Mesmer cell masks (02_segmentation/masks_npz). Chosen 2026-11-23 (pdo_out/lumen_readout).
+  lumen_markers: [Tn.antigen, STn.antigen, T.antigen]
+  # Smallest lumen, as a fraction of the median cell area of that region (1.0 = one median cell).
+  # Smaller holes are mostly gaps between neighbouring cells, not lumens.
+  lumen_min_cells: 1.0
+  lumen_close_px: 6             # closing (disk radius, px) that bridges gaps between an organoid's cells
+  lumen_cell_margin_px: 2       # lumen pixels keep this distance from any cell mask

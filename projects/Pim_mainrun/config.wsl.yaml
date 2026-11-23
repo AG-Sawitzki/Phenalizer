@@ -1,3 +1,3 @@
 root_path: /mnt/d/PCF/Processing/Phenalizer/Pim_mainrun
-data_path: /mnt/d/PCF/Processing/Phenalizer/Pim_mainrun/qptiff
+data_path: /mnt/d/PCF/Processing/Phenalizer/Pim_mainrun   # TIFFs in 01_tissue_extract/ (copied from the HPC data_path)
 scratch_path: /mnt/d/PCF/Processing/Phenalizer/Pim_mainrun
