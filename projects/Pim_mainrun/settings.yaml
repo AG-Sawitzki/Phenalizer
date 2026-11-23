@@ -113,7 +113,9 @@ pdo:
   lower_cutoff_percentile: 20   # smoothed signal below this percentile = background
   upper_cutoff_percentile: 60   # smoothed signal above this percentile = organoid core
   sigma: 9                      # Gaussian smoothing of the signal image (pixels)
-  min_cells: 20                 # smaller organoids are dropped, their cells unassigned
+  # 15 since 2026-11-23: with cell density every unassigned cell sat in a piece below min_cells, about
+  # half of them in 10-19-cell pieces that are often complete small rings (20 -> 13.2%, 15 -> 10.0% unassigned).
+  min_cells: 15                 # smaller organoids are dropped, their cells unassigned
   # Lumen splitting, chosen 2026-11-23 on the main run (pdo_out/tuning/options): close 10 + lumen split
   # gave 641 organoids outside the solid regions, 18.8% unassigned, largest 401 cells (was 473 / 23.3% / 2924).
   # close_px 15 assigns more cells in dense regions but merges neighbouring rings in sparse ones.
