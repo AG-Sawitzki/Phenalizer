@@ -127,7 +127,8 @@ def main():
         y = pd.read_csv(po, index_col=0)
         x.columns = x.columns.str.replace(" ", ".", regex=False)   # marker names: spaces vs dots
         y.columns = y.columns.str.replace(" ", ".", regex=False)
-        print("shape new/old:", x.shape, y.shape, "| same columns:", list(x.columns) == list(y.columns))
+        print("shape new/old:", x.shape, y.shape, "| same columns:", list(x.columns) == list(y.columns),
+              "| same row names:", list(x.index) == list(y.index), "(values are compared by position)")
         if set(x.columns) != set(y.columns):
             print("  only new:", sorted(set(x.columns) - set(y.columns)), "| only old:", sorted(set(y.columns) - set(x.columns)))
         cnt = pd.DataFrame({"new": x["unique_region"].value_counts(), "old": y["unique_region"].value_counts()}).fillna(0).astype(int)
@@ -138,8 +139,10 @@ def main():
         num = [c for c in x.columns if c in y.columns and pd.api.types.is_numeric_dtype(x[c]) and pd.api.types.is_numeric_dtype(y[c])]
         if x.shape[0] == y.shape[0]:
             d = float(np.nanmax(np.abs(x[num].to_numpy(dtype=float) - y[num].to_numpy(dtype=float))))
-            print("numeric columns compared:", len(num), "| max abs diff:", d, "| identical:", d == 0)
-            all_identical &= d == 0 and list(x.columns) == list(y.columns)
+            same_regions = bool((x["unique_region"].astype(str).to_numpy() == y["unique_region"].astype(str).to_numpy()).all())
+            print("numeric columns compared:", len(num), "| max abs diff:", d, "| identical:", d == 0,
+                  "| regions agree row by row:", same_regions)
+            all_identical &= d == 0 and same_regions and list(x.columns) == list(y.columns)
         else:
             print("row counts differ, so values were not compared row by row")
             all_identical = False
@@ -153,14 +156,22 @@ def main():
             import anndata
             x = anndata.read_h5ad(a.new_h5ad, backed="r").obs
             y = anndata.read_h5ad(a.old_h5ad, backed="r").obs
-            print("cells new/old:", len(x), len(y), "| same cell names:", list(x.index) == list(y.index))
+            same_names = list(x.index) == list(y.index)
+            print("cells new/old:", len(x), len(y), "| same cell names:", same_names)
+            # Cell names changed in 03.1 (now <unique_region>_<label>), so runs from before and after
+            # that change are compared by position, provided every row is in the same region.
+            by_position = (not same_names and len(x) == len(y) and "unique_region" in x.columns
+                           and "unique_region" in y.columns
+                           and bool((x["unique_region"].astype(str).to_numpy() == y["unique_region"].astype(str).to_numpy()).all()))
+            if by_position:
+                print("cell names differ, regions agree row by row: labels compared by position")
             cols = [c for c in x.columns if c in y.columns and str(c).startswith(("flowSOM", "leiden", "louvain"))
                     and not str(c).endswith(("_labeled", "_tmp"))]
             if not cols:
                 print("no cluster columns found in both files")
                 all_identical = False
             for c in cols:
-                if len(x) == len(y) and list(x.index) == list(y.index):
+                if len(x) == len(y) and (same_names or by_position):
                     same = (x[c].astype(str).to_numpy() == y[c].astype(str).to_numpy())
                     print(f"{c}: identical labels in {int(same.sum())} of {len(same)} cells | identical: {bool(same.all())}")
                     all_identical &= bool(same.all())

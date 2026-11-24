@@ -49,8 +49,14 @@ Formal statistics happen in R; Python ends at tables and descriptive plots.
   bright cells are currently REMOVED in 03.1 (per region, cells above `preprocessing.noise_quantile` of the
   summed z-score). To-do: flag them instead, cluster them, and remove noise only afterwards, so that a
   usable cluster (e.g. eosinophils) is not deleted;
-  adata.X = per-region z-scores of arcsinh(raw / asinh.cf), computed in 03.1 before the noise filter
-  (layers: zscored_regions ≈ X, scaled = scanpy scale over all cells from 04; obs["DAPI"] is asinh).
-  Anything that needs intensity levels (organoid table, boxplots) uses an asinh layer from
-  `phenalizer.preprocessing.asinh_layer_from_features`, never X. Marker names use dots (Tn.antigen);
-  cell names repeat across regions, so match cells by region and position.
+  03.1 writes adata.X = per-region z-scores of arcsinh(raw / asinh.cf), computed before the noise filter,
+  and layers["asinh"] = arcsinh(raw / asinh.cf) of the kept cells (layers: zscored_regions ≈ X;
+  obs["DAPI"] is asinh). 04 sets X from `clustering.normalisation` after subset and exclude
+  (legacy = X from 03.1 unchanged, the default; zscore over all / unique_region / an obs column; none = asinh),
+  recorded in uns["normalisation"]; with zscore/none zscored_regions is made again from asinh per region
+  over the clustered cells; scaled = scanpy scale of that X over the clustered cells.
+  Anything that needs intensity levels (organoid table, boxplots) uses an asinh layer, never X
+  (`phenalizer.preprocessing.asinh_layer_from_features` for files from before layers["asinh"]).
+  Marker names use dots (Tn.antigen). Cell names are `<unique_region>_<Mesmer label>` from 03.1 on
+  (files written before 2026-11-24 have names that repeat across regions: match those by region and position).
+  `clustering.run_label` goes into the 04 file names (`settings.clustered_h5ad_name()`).
