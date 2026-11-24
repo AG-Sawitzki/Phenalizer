@@ -8,7 +8,9 @@ Which config file is used (first match wins):
    (detected by the existence of /data/cephfs-1), otherwise ``config.wsl.yaml``
 
 Required keys: ``root_path``, ``data_path``.
-Optional key: ``scratch_path``.
+Optional keys: ``scratch_path``; ``mesmer_model_dir``, the folder that contains
+``Mesmer_model/MultiplexSegmentation`` on this machine (default: ``models/`` in the project folder,
+i.e. the working directory, as SPACEc does). The HPC compute nodes cannot download the model.
 
 Folder layout
 -------------
@@ -54,6 +56,9 @@ print(f"[phenalizer] using config: {CONFIG_PATH}")
 root_path = Path(conf["root_path"])
 data_path = Path(conf["data_path"])
 scratch_path = Path(conf["scratch_path"]) if conf.get("scratch_path") else None
+# Mesmer model: one folder per machine if set, otherwise models/ in the project folder (as before)
+mesmer_model_dir = (Path(conf["mesmer_model_dir"]).expanduser() if conf.get("mesmer_model_dir")
+                    else Path.cwd() / "models")
 
 # Output directories
 if scratch_path is not None:

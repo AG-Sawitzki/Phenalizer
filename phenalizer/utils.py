@@ -57,7 +57,7 @@ import yaml
 
 # Paths come from the config file of the project folder you run from
 # (see phenalizer/directories.py for how the file is chosen).
-from .directories import CONFIG_PATH, conf, root_path, data_path
+from .directories import CONFIG_PATH, conf, root_path, data_path, mesmer_model_dir
 
 # where you want to store the outputs
 output_dir = os.path.join(root_path, 'output')
@@ -1126,6 +1126,30 @@ def membrane_channel_setup(
 # this function is a wrapper around SPACEc segmentation that will batch-segment tif ROIs and 
 # makes sure that the seg ouput pickle is stored immediately rather then being added into the 
 # seg_outputs dictionary first. This is a safety measure to avoid losing seg outputs if the notebook crashes during segmentation of a large batch of ROIs.:
+def check_mesmer_model(model_dir=None):
+    """Folder to pass to SPACEc as ``model_path``: it must contain ``Mesmer_model/MultiplexSegmentation``.
+
+    ``model_dir`` defaults to ``mesmer_model_dir`` from the config file (``models/`` in the project
+    folder if the config does not set it). A path to ``Mesmer_model`` or to ``MultiplexSegmentation``
+    itself is accepted as well. Stops with a message saying where to copy the model from, instead of
+    letting SPACEc try a download (which fails on the HPC compute nodes).
+    """
+    base = Path(model_dir if model_dir is not None else mesmer_model_dir).expanduser().resolve()
+    candidates = [base, base.parent, base.parent.parent]
+    for cand, needs in zip(candidates, (None, "Mesmer_model", "MultiplexSegmentation")):
+        if needs is not None and base.name != needs:
+            continue
+        if (cand / "Mesmer_model" / "MultiplexSegmentation").is_dir():
+            return cand
+    raise FileNotFoundError(
+        f"Mesmer model not found: expected the folder {base / 'Mesmer_model' / 'MultiplexSegmentation'}.\n"
+        "SPACEc would try to download it, which fails on the HPC compute nodes. Either\n"
+        f"  - copy the folder Mesmer_model/ (not in git) from projects/test_run/models/ of a clone that has it,\n"
+        f"    or from another project's models/ folder, to {base}/ , or\n"
+        f"  - set mesmer_model_dir in {CONFIG_PATH} to a folder that contains Mesmer_model/MultiplexSegmentation."
+    )
+
+
 def batch_segment_pickle_plot_then_store(
     tif_files,
     tissue_extract_dir_01,
@@ -1151,6 +1175,7 @@ def batch_segment_pickle_plot_then_store(
     subsamples_dpi=300,
     threshold_combined_membrane_precentile=99.0,
     use_combined_membrane_threshold=True,
+    model_dir=None,
 ):
     """
     Batch-segment tif ROIs and process each ROI in this strict order:
@@ -1191,6 +1216,9 @@ def batch_segment_pickle_plot_then_store(
     use_combined_membrane_threshold : bool
         If True, clip the combined membrane signal to the chosen percentile range
         and normalize within it. If False, fall back to max-based normalization.
+    model_dir : str | Path | None
+        Folder that contains Mesmer_model/MultiplexSegmentation. Default: ``mesmer_model_dir`` from
+        the config file, else models/ in the project folder. Checked before the first region.
 
     Returns
     -------
@@ -1200,6 +1228,10 @@ def batch_segment_pickle_plot_then_store(
     import math
     import random
     from tqdm.auto import tqdm
+
+    model_path = str(check_mesmer_model(model_dir)) if seg_method == "mesmer" else "./models"
+    if seg_method == "mesmer":
+        print(f"Mesmer model: {model_path}/Mesmer_model/MultiplexSegmentation")
 
     os.makedirs(pickle_dir, exist_ok=True)
     plot_dir = os.path.join(segmentation_dir_02, plot_subdir)
@@ -1295,7 +1327,14 @@ def batch_segment_pickle_plot_then_store(
             input_format=input_format,
             resize_factor=resize_factor,
             size_cutoff=size_cutoff,
+            model_path=model_path,
         )
+        if seg_output is None or seg_output.get("masks") is None:
+            raise RuntimeError(
+                f"Segmentation returned nothing for region {output_key} ({tif}). "
+                "See the SPACEc messages above (model loading, channel names, empty image). "
+                "Nothing was saved for this region; regions before it are done."
+            )
 
         # 2) Persist current ROI result immediately as a safety checkpoint.
         out_path = os.path.join(pickle_dir, f"seg_output_{output_key}.pickle")
