@@ -21,6 +21,7 @@ key is an error, so a typo cannot silently fall back to a default.
 """
 import copy
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -74,6 +75,14 @@ DEFAULTS = {
         "consensus_linkage": "average",
         "umap_color": ["region"],        # obs columns to colour the UMAP by
         "subset": {},                    # cluster only these cells, e.g. {tissue_type: [PDO]}; {} = all
+        "exclude": {},                   # then leave out these cells, e.g. {unique_region: [a, b]}; {} = none
+        # How adata.X is made for clustering, from the cells left after subset and exclude.
+        #   method legacy: X from 03.1 as it is (per-region z-score, taken before the bright cells
+        #                  were removed); zscore: z-score of layers["asinh"]; none: layers["asinh"] as it is
+        #   scope (zscore only): all = over all clustered cells, unique_region = per region,
+        #                  or any other obs column = per value of that column
+        "normalisation": {"method": "legacy", "scope": "all"},
+        "run_label": "",                 # added to the 04 output file names; "" = the names without it
     },
     # Organoid (PDO) finding (phenalizer/pdo.py). Optional: leave the section out and
     # nothing is run; see Settings.has_section("pdo").
@@ -103,6 +112,7 @@ DEFAULTS = {
 }
 _UNCHECKED = {"annotation"}
 _PDO_METHODS = ("watershed", "graph")
+_NORMALISATION_METHODS = ("legacy", "zscore", "none")
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
 
@@ -181,16 +191,45 @@ def _check_and_merge(raw, path):
             f"{path}: segmentation 'active: {seg['active']}' is not one of the versions {list(versions)}."
         )
 
-    subset = merged["clustering"]["subset"]
-    if subset is None:
-        subset = {}
-    if not isinstance(subset, dict):
+    cl = merged["clustering"]
+    for key, example in (("subset", "{tissue_type: [PDO]}"), ("exclude", "{unique_region: [name, name]}")):
+        spec = cl[key]
+        if spec is None:
+            spec = {}
+        if not isinstance(spec, dict):
+            raise SettingsError(
+                f"{path}: clustering '{key}' must look like {{column: [value, value]}}, e.g. {example}."
+            )
+        cl[key] = {str(col): list(vals) if isinstance(vals, (list, tuple)) else [vals] for col, vals in spec.items()}
+
+    norm = cl["normalisation"]
+    if norm is None:
+        norm = {}
+    if not isinstance(norm, dict):
+        raise SettingsError(f"{path}: clustering 'normalisation' must contain 'method:' and 'scope:' lines.")
+    bad = sorted(set(norm) - set(DEFAULTS["clustering"]["normalisation"]))
+    if bad:
+        raise SettingsError(f"{path}: unknown key(s) {bad} in clustering 'normalisation'. Known keys: [method, scope]")
+    norm = {**DEFAULTS["clustering"]["normalisation"], **norm}
+    if norm["method"] not in _NORMALISATION_METHODS:
         raise SettingsError(
-            f"{path}: clustering 'subset' must look like {{column: [value, value]}}, e.g. {{tissue_type: [PDO]}}."
+            f"{path}: clustering normalisation 'method: {norm['method']}' must be one of {list(_NORMALISATION_METHODS)}."
         )
-    merged["clustering"]["subset"] = {
-        str(col): list(vals) if isinstance(vals, (list, tuple)) else [vals] for col, vals in subset.items()
-    }
+    if not isinstance(norm["scope"], str) or not norm["scope"].strip():
+        raise SettingsError(
+            f"{path}: clustering normalisation 'scope: {norm['scope']}' must be all, unique_region or an obs column name."
+        )
+    norm["scope"] = norm["scope"].strip()
+    cl["normalisation"] = norm
+
+    label = cl["run_label"]
+    label = "" if label is None else str(label).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]*", label):
+        raise SettingsError(
+            f"{path}: clustering 'run_label: {label}' may only contain letters, digits, '_', '-' and '.' "
+            "(it becomes part of file names)."
+        )
+    cl["run_label"] = label
 
     cf = merged["asinh"]["cf"]
     if isinstance(cf, bool) or not isinstance(cf, (int, float)) or not cf > 0:
@@ -333,20 +372,17 @@ class Settings:
         return cutoff_table, region_spec_table
 
     # ---- 04 clustering -------------------------------------------------------------
-    def cluster_subset_mask(self, obs):
-        """Boolean mask of the cells kept by clustering.subset (all True if the subset is empty).
+    def _cell_matches(self, key, obs):
+        """One boolean mask per column of clustering.<key>: cells whose value is in the list.
 
-        Values are compared as text. A column that is not in ``obs``, a value that does not
-        occur, or a subset that keeps no cells stops with a message listing what exists.
+        Values are compared as text. A column that is not in ``obs`` or a value that does not
+        occur stops with a message listing what exists.
         """
-        import numpy as np
-
-        subset = self.data["clustering"]["subset"] or {}
-        keep = np.ones(len(obs), dtype=bool)
-        for col, values in subset.items():
+        masks = []
+        for col, values in (self.data["clustering"][key] or {}).items():
             if col not in obs.columns:
                 raise SettingsError(
-                    f"{self.path}: clustering.subset column '{col}' is not in the data. "
+                    f"{self.path}: clustering.{key} column '{col}' is not in the data. "
                     f"Columns: {list(obs.columns)}"
                 )
             col_values = obs[col].astype(str)
@@ -355,13 +391,61 @@ class Settings:
             unknown = [v for v in wanted if v not in present]
             if unknown:
                 raise SettingsError(
-                    f"{self.path}: clustering.subset values {unknown} do not occur in '{col}'. "
+                    f"{self.path}: clustering.{key} values {unknown} do not occur in '{col}'. "
                     f"Values present: {present}"
                 )
-            keep &= col_values.isin(wanted).to_numpy()
+            masks.append(col_values.isin(wanted).to_numpy())
+        return masks
+
+    def cluster_subset_mask(self, obs):
+        """Boolean mask of the cells kept by clustering.subset (all True if the subset is empty).
+
+        A cell is kept if it matches every column. Values are compared as text. A column that
+        is not in ``obs``, a value that does not occur, or a subset that keeps no cells stops
+        with a message listing what exists.
+        """
+        import numpy as np
+
+        keep = np.ones(len(obs), dtype=bool)
+        for match in self._cell_matches("subset", obs):
+            keep &= match
         if not keep.any():
-            raise SettingsError(f"{self.path}: clustering.subset {subset} keeps no cells.")
+            raise SettingsError(f"{self.path}: clustering.subset {self.data['clustering']['subset']} keeps no cells.")
         return keep
+
+    def cluster_exclude_mask(self, obs):
+        """Boolean mask of the cells kept after clustering.exclude (all True if exclude is empty).
+
+        Applied after the subset, so ``obs`` holds the subset cells only. A cell is left out if
+        it matches any column. The same checks as for the subset: unknown columns or values
+        stop with a message, and so does an exclude that leaves no cells.
+        """
+        import numpy as np
+
+        drop = np.zeros(len(obs), dtype=bool)
+        for match in self._cell_matches("exclude", obs):
+            drop |= match
+        if drop.all():
+            raise SettingsError(f"{self.path}: clustering.exclude {self.data['clustering']['exclude']} leaves no cells.")
+        return ~drop
+
+    def with_run_label(self, name):
+        """File or folder name with clustering.run_label added before the extension (unchanged if empty).
+
+        ``adata_flowSOM_1.5_meta10.h5ad`` -> ``adata_flowSOM_1.5_meta10_pdo_zall.h5ad``
+        """
+        label = self.data["clustering"]["run_label"]
+        if not label:
+            return name
+        for ext in (".h5ad", ".csv", ".yaml", ".png", ".pdf"):
+            if name.endswith(ext):
+                return f"{name[: -len(ext)]}_{label}{ext}"
+        return f"{name}_{label}"
+
+    def clustered_h5ad_name(self):
+        """File name of the clustered AnnData that notebook 04 writes to output/."""
+        cl = self.data["clustering"]
+        return self.with_run_label(f"adata_{cl['algorithm']}_{cl['resolution']}_meta{cl['n_meta']}.h5ad")
 
     # ---- 02 segmentation -----------------------------------------------------------
     def segmentation_version(self, version=None):
