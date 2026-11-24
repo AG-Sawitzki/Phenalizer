@@ -92,7 +92,7 @@ clustering:
   som_grid: [15, 15]           # 225 SOM nodes, overclustering on purpose
   n_neighbors: 10
   seed: 1234
-  exclude_markers: [DAPI]
+  exclude_markers: [DAPI, T.antigen]   # T.antigen: secreted, read in the lumen (pdo.lumen_markers), not a cell marker
   n_meta: 10                   # consensus metaclusters
   consensus_n_boot: 200
   consensus_sample_frac: 0.9
@@ -100,6 +100,11 @@ clustering:
   consensus_distance: correlation
   consensus_linkage: average
   umap_color: [genotype_treatment, cancer_type, sample_origin]
+  exclude: {}                  # cells left out after the subset, e.g. {unique_region: [name]}
+  # X for clustering: z-score of asinh over all clustered PDO cells (2026-11-24). The old per-region
+  # z-score (method: legacy) removed level differences between regions, i.e. between conditions.
+  normalisation: {method: zscore, scope: all}
+  run_label: pdo_zall          # 04 files: adata_flowSOM_1.5_meta10_pdo_zall.h5ad, Clustering_0_pdo_zall/, ...
 
 # ---------------------------------------------------------------- PDO finding (project_notebooks/PDO_finding.ipynb)
 # Splits every region into organoids; cells get obs PDO_id = <unique_region>_PDO<nnn>.
