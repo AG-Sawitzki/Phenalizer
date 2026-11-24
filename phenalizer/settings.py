@@ -57,6 +57,7 @@ DEFAULTS = {
         "area_filter_percentile": 1,     # drop cells below this percentile of area
         "dapi_filter_percentile": 1,     # drop cells below this percentile of DAPI; 0 keeps anucleated profiles
         "noise_quantile": 0.995,         # per region: drop cells above this quantile of the summed z-score
+        "bright_cells": "remove",        # remove: drop those cells; flag: keep all, mark them in obs["bright_flag"]
         "subsample": 2000000,            # cells kept for clustering if there are more
         "subsample_seed": 42,            # seed for that subsample; separate from clustering.seed on purpose
         "non_functional_markers": [],    # antibodies that did not work; left out of clustering
@@ -115,8 +116,25 @@ DEFAULTS = {
 _UNCHECKED = {"annotation"}
 _PDO_METHODS = ("watershed", "graph")
 _NORMALISATION_METHODS = ("legacy", "zscore", "none")
+_BRIGHT_CELLS = ("remove", "flag")
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
+
+
+def _is_bool_column(col):
+    """True for a column of booleans: bool dtype, a categorical of booleans, or objects that are all bool."""
+    import numpy as np
+    import pandas as pd
+
+    if pd.api.types.is_bool_dtype(col):
+        return True
+    if isinstance(col.dtype, pd.CategoricalDtype):
+        values = list(col.cat.categories)
+    elif col.dtype == object:
+        values = list(col.dropna().unique())
+    else:
+        return False
+    return len(values) > 0 and all(isinstance(v, (bool, np.bool_)) for v in values)
 
 
 class SettingsError(ValueError):
@@ -239,6 +257,10 @@ def _check_and_merge(raw, path):
     if not isinstance(qc2, (list, tuple)) or not all(isinstance(m, str) for m in qc2):
         raise SettingsError(f"{path}: preprocessing 'qc2_markers' must be a list of marker names, e.g. [CD45, Pan-Cytokeratin].")
     pp["qc2_markers"] = list(qc2)
+    if pp["bright_cells"] not in _BRIGHT_CELLS:
+        raise SettingsError(
+            f"{path}: preprocessing 'bright_cells: {pp['bright_cells']}' must be one of {list(_BRIGHT_CELLS)}."
+        )
     seed = pp["subsample_seed"]
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise SettingsError(f"{path}: preprocessing 'subsample_seed: {seed}' must be a whole number >= 0.")
@@ -387,7 +409,8 @@ class Settings:
     def _cell_matches(self, key, obs):
         """One boolean mask per column of clustering.<key>: cells whose value is in the list.
 
-        Values are compared as text. A column that is not in ``obs`` or a value that does not
+        Values are compared as text. For a True/False column (e.g. ``bright_flag``) the values
+        True, "True" and "true" all match. A column that is not in ``obs`` or a value that does not
         occur stops with a message listing what exists.
         """
         masks = []
@@ -400,6 +423,9 @@ class Settings:
             col_values = obs[col].astype(str)
             present = sorted(col_values.unique())
             wanted = [str(v) for v in values]
+            if _is_bool_column(obs[col]):
+                # True/False columns (e.g. bright_flag): accept True, "True", "true", ...
+                wanted = [{"true": "True", "false": "False"}.get(v.strip().lower(), v) for v in wanted]
             unknown = [v for v in wanted if v not in present]
             if unknown:
                 raise SettingsError(
