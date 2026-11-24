@@ -59,6 +59,7 @@ DEFAULTS = {
         "noise_quantile": 0.995,         # per region: drop cells above this quantile of the summed z-score
         "subsample": 2000000,            # cells kept for clustering if there are more
         "non_functional_markers": [],    # antibodies that did not work; left out of clustering
+        "qc2_markers": [],               # markers for the QC2 plots in 03.1 (spaces or dots); [] = QC2 skipped
     },
     "clustering": {
         "algorithm": "flowSOM",          # flowSOM, leiden or louvain (sp.tl.clustering)
@@ -230,6 +231,13 @@ def _check_and_merge(raw, path):
             "(it becomes part of file names)."
         )
     cl["run_label"] = label
+
+    pp = merged["preprocessing"]
+    qc2 = pp["qc2_markers"]
+    qc2 = [] if qc2 is None else qc2
+    if not isinstance(qc2, (list, tuple)) or not all(isinstance(m, str) for m in qc2):
+        raise SettingsError(f"{path}: preprocessing 'qc2_markers' must be a list of marker names, e.g. [CD45, Pan-Cytokeratin].")
+    pp["qc2_markers"] = list(qc2)
 
     cf = merged["asinh"]["cf"]
     if isinstance(cf, bool) or not isinstance(cf, (int, float)) or not cf > 0:
