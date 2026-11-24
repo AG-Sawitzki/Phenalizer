@@ -1,5 +1,27 @@
 # To-do
 
+## Pipeline (02 / 03.1 / 04)
+
+Done on `feature/pre-topgut-fixes` (2026-11-24); all off by default, test_run IDENTICAL:
+- `preprocessing.qc2_markers`: QC2 in 03.1 plots only these markers; `[]` skips QC2.
+- `preprocessing.subsample_seed` (42): seeded subsample in 03.1, recorded in `uns["subsample"]`;
+  separate from `clustering.seed`.
+- `preprocessing.bright_cells: remove | flag`: `flag` keeps all cells with `obs["bright_flag"]`;
+  drop them in 04 with `clustering.exclude: {bright_flag: [True]}`.
+- `mesmer_model_dir` in config.*.yaml; 02 stops with a message if the model is missing, and with
+  the region name if Mesmer returns nothing.
+
+Open:
+- Set `mesmer_model_dir` in each project's `config.hpc.yaml` on the HPC (one shared copy of
+  `Mesmer_model/` in work), so project folders no longer need their own `models/`.
+- TopGut tissue: decide the bright-cell workflow from the Pim try-out (`Pim_mainrun/bright_flag_test/`):
+  cluster the flagged cells alone first, then exclude the noise.
+- 04, marker dendrogram (`Z_markers`, correlation linkage on cluster means): would fail like the heatmap
+  did if a marker is constant across clusters; same euclidean fallback if it happens.
+- `tools/compare_runs.py` compares the 03 CSV and cluster labels, not `layers`, `X` or obs flags; these
+  were checked by hand for the bright_cells change.
+
+
 ## PDO finding (phenalizer/pdo.py)
 
 - **Membrane-style signal for the watershed.** The watershed signal is now the highest marker

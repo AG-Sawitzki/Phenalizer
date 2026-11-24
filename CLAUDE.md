@@ -3,14 +3,16 @@
 Pipeline: PhenoCycler qptiff -> SPACEc (Python) -> AnnData -> Seurat (R, for the R-based group).
 Python runs on two machines (HPC and WSL Ubuntu); everything is developed in this repo.
 Formal statistics happen in R; Python ends at tables and descriptive plots.
-Last updated 2026-11-24.
+Last updated 2026-11-24 (pre-TopGut fixes).
 
 ## Environment
 - Conda/micromamba env: `spacec`. Run everything in it (`micromamba run -n spacec python ...` on WSL).
 - Package is installed editable: `pip install -e . --no-deps` (dependencies are in envs/, not pyproject.toml).
 - Do not install or upgrade packages without asking; SPACEc/deepcell/TF versions are pinned on purpose.
-- Mesmer runs on CPU. The HPC compute nodes cannot download the Mesmer model: every project folder
-  needs `models/Mesmer_model/` (copy from `projects/test_run/models`, not tracked by git).
+- Mesmer runs on CPU. The HPC compute nodes cannot download the Mesmer model. It is looked up in
+  `mesmer_model_dir` from the config file (folder containing `Mesmer_model/MultiplexSegmentation`),
+  else in `models/` of the project folder (copy from `projects/test_run/models`, not tracked by git).
+  02 stops with a message if it is missing (`utils.check_mesmer_model`).
 
 ## Settings design (one settings.yaml per project)
 - `projects/<name>/settings.yaml` holds every project value (channels, cut-offs per slide,
@@ -51,8 +53,10 @@ Last updated 2026-11-24.
   the method is `legacy`.
 - Cell names are unique: `<unique_region>_<Mesmer label>` (label = mask label in the segmentation).
 - `obs`: `DAPI` (asinh), `x`, `y` (TIFF pixel coordinates; not in obsm), `area`, `unique_region`,
-  `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns.
-- `uns`: `metadata_columns`, `cluster_subset`, `normalisation`.
+  `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns;
+  `bright_flag` (bool) with `preprocessing.bright_cells: flag`.
+- `uns`: `metadata_columns`, `subsample` (seed, cells before/after), `cluster_subset`, `normalisation`.
+- `clustering.subset`/`exclude` compare values as text; True/False columns accept True, "True", "true".
 - Marker names use dots in the AnnData (`Tn.antigen`), spaces in CSVs and channelnames.txt.
 - Older files: no asinh layer (use `phenalizer.preprocessing.asinh_layer_from_features`), X = per-region
   z-score taken before the noise filter, cell names repeat across regions (match by region and x/y).
@@ -93,8 +97,9 @@ Last updated 2026-11-24.
 - Decisions so far:
   - no spillover compensation;
   - DAPI percentile trim for Mesmer input: planned, diagnosis first;
-  - bright cells: removed in 03.1 (`noise_quantile`, per region); a `flag` option is planned for TopGut,
-    after which flagged cells are clustered separately and noise is dropped with `clustering.exclude`
-    only afterwards, so that a usable cluster (e.g. eosinophils) is not deleted;
+  - bright cells: `preprocessing.bright_cells` (per region, `noise_quantile`): `remove` (default) drops
+    them in 03.1; `flag` keeps them with `obs["bright_flag"]`, for TopGut: cluster the flagged cells
+    separately first, then drop noise with `clustering.exclude`, so that a usable cluster (e.g.
+    eosinophils) is not deleted;
   - normalise again after every removal of cells (the normalisation step in 04);
   - cell filters are per project on purpose (organoids and FFPE tissue differ).
