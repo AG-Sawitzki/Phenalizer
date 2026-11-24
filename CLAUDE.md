@@ -3,39 +3,82 @@
 Pipeline: PhenoCycler qptiff -> SPACEc (Python) -> AnnData -> Seurat (R, for the R-based group).
 Python runs on two machines (HPC and WSL Ubuntu); everything is developed in this repo.
 Formal statistics happen in R; Python ends at tables and descriptive plots.
+Last updated 2026-11-24.
 
 ## Environment
 - Conda/micromamba env: `spacec`. Run everything in it (`micromamba run -n spacec python ...` on WSL).
 - Package is installed editable: `pip install -e . --no-deps` (dependencies are in envs/, not pyproject.toml).
 - Do not install or upgrade packages without asking; SPACEc/deepcell/TF versions are pinned on purpose.
+- Mesmer runs on CPU. The HPC compute nodes cannot download the Mesmer model: every project folder
+  needs `models/Mesmer_model/` (copy from `projects/test_run/models`, not tracked by git).
 
 ## Settings design (one settings.yaml per project)
 - `projects/<name>/settings.yaml` holds every project value (channels, cut-offs per slide,
-  membrane markers, filters, clustering, annotation). The code contains no project values.
+  membrane markers, filters, clustering, PDO finding, annotation). The code contains no project values.
 - `phenalizer/settings.py` reads it: `PHENALIZER_SETTINGS` env var, else `settings.yaml` in cwd.
   Every section has DEFAULTS; a missing key falls back to the default, an unknown section or
-  misspelled key raises `SettingsError`. A new section must be added to DEFAULTS with all its keys,
-  and its absence must leave results unchanged.
+  misspelled key raises `SettingsError`. A new section or key must be added to DEFAULTS, and its
+  absence must leave results unchanged (new options are off by default).
+- Sections: `project`, `asinh` (`cf`, cofactor 150), `tissue_extraction`, `segmentation` (named
+  versions, never edited; `active`), `preprocessing`, `clustering`, `pdo` (organoid projects),
+  `annotation` (not checked yet).
+- Order at the start of `04`: `clustering.subset` (keep cells by obs values) -> `clustering.exclude`
+  (drop cells) -> `clustering.normalisation` -> cluster.
+  - `normalisation.method: legacy` (also when the key is absent): X = per-region z-score from 03.1,
+    as before. Used when the data is not subset before clustering.
+  - `method: zscore`: z-score of `layers["asinh"]` over the cells left after subset/exclude;
+    `scope: all | unique_region | <obs column>`. `method: none`: cluster on asinh as is.
+  - `clustering.run_label` goes into the 04 output names, so several runs per project don't overwrite
+    each other; `settings.clustered_h5ad_name()` gives the file name.
+- PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
-  HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days).
+  HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days); final results go to work.
 - Notebooks 01-04 in `notebooks/` are the masters. The copies in `projects/*/` are made by
   `python3 tools/sync_notebooks.py` (`--check` reports drift). Never edit a pipeline notebook inside a
-  project folder. Project-specific analyses go to `projects/<name>/project_notebooks/`.
+  project folder. Project-specific analyses go to `projects/<name>/project_notebooks/` (not synced).
 - Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
-  every new cell gets an `id`.
+  every new cell gets an `id`. Edit a notebook on one machine at a time.
+
+## Data model (AnnData from 03.1 / 04, files made since 2026-11-24)
+- `layers["asinh"]`: arcsinh(raw / cf) of the kept cells, identical to the feature tables.
+  **All intensity levels (boxplots, organoid tables, region means) come from this layer.**
+- `X`: what was clustered (see normalisation). Never use it for levels between regions or conditions.
+- `layers["zscored_regions"]`: per-region z-score of asinh (with `zscore`/`none` made again over the
+  clustered cells; with `legacy` ≈ X from 03.1); `layers["scaled"]`: scanpy scale of X over the
+  clustered cells (heatmap).
+- 03.1 alone: X = per-region z-score of asinh computed before the noise filter; 04 replaces it unless
+  the method is `legacy`.
+- Cell names are unique: `<unique_region>_<Mesmer label>` (label = mask label in the segmentation).
+- `obs`: `DAPI` (asinh), `x`, `y` (TIFF pixel coordinates; not in obsm), `area`, `unique_region`,
+  `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns.
+- `uns`: `metadata_columns`, `cluster_subset`, `normalisation`.
+- Marker names use dots in the AnnData (`Tn.antigen`), spaces in CSVs and channelnames.txt.
+- Older files: no asinh layer (use `phenalizer.preprocessing.asinh_layer_from_features`), X = per-region
+  z-score taken before the noise filter, cell names repeat across regions (match by region and x/y).
+- Region TIFFs: page k = k-th channel column of the feature table.
+
+## Statistics
+- One value per test unit, never per cell. The test unit is chosen explicitly per analysis:
+  organoid, region, or sample (technical reps and repeated cores pooled into one sample), or a whole
+  condition pooled into one group.
+- Python: descriptive plots and simple tests (Mann-Whitney / Kruskal-Wallis, BH across readouts).
+  Formal models (mixed models with sample, passage, region) in R from exported CSVs.
 
 ## Verification routine
-- `projects/test_run` is the frozen reference. Never change its settings.yaml.
+- `projects/test_run` is the frozen reference. Never change its settings.yaml (no new keys).
 - After any change to shared code or master notebooks: run the pipeline on test_run and compare
   with the earlier results. `python tools/compare_runs.py --new <new> --old <old>` (plus
   `--new-h5ad/--old-h5ad` for cluster labels) must end with `RESULT: IDENTICAL` whenever the new
-  option is absent from settings.yaml. Report `DIFFERENCES FOUND` output verbatim.
+  option is absent from settings.yaml. For PDO changes also check that the PDO ids are unchanged.
+  Report `DIFFERENCES FOUND` output verbatim.
+- Check result file dates as well: the comparison can't tell a fresh file from an old one.
 - Report what breaks before changing anything on a first run.
 
 ## Git rules
 - Branches: `feature/<topic>` for new functionality, `fix/<topic>` for bug fixes,
-  `project/<name>` for project work. Never commit to main directly; merge from a branch.
+  `project/<name>` for project work, `docs/<topic>` for notes. Never commit to main directly;
+  merge from a branch.
 - Commit in small steps on the branch. Do not push without asking.
 - Never commit data, models, outputs or config.yaml (see .gitignore).
 - Notebook outputs are stripped by the `stripnb` git filter. If a notebook diff looks huge,
@@ -43,20 +86,15 @@ Formal statistics happen in R; Python ends at tables and descriptive plots.
 - The HPC uses the same repo via editable install, so a branch checked out there affects all projects.
 
 ## Working style
-- Read docs/MIGRATION.md before changing structure; old project folders must not be deleted until the first-run checklist passes.
-- Colours: use the BIH palette if the repo provides one; otherwise matplotlib's tab20 as the notebooks do.
-- Decisions so far: no spillover compensation; DAPI percentile trim for Mesmer input;
-  bright cells are currently REMOVED in 03.1 (per region, cells above `preprocessing.noise_quantile` of the
-  summed z-score). To-do: flag them instead, cluster them, and remove noise only afterwards, so that a
-  usable cluster (e.g. eosinophils) is not deleted;
-  03.1 writes adata.X = per-region z-scores of arcsinh(raw / asinh.cf), computed before the noise filter,
-  and layers["asinh"] = arcsinh(raw / asinh.cf) of the kept cells (layers: zscored_regions ≈ X;
-  obs["DAPI"] is asinh). 04 sets X from `clustering.normalisation` after subset and exclude
-  (legacy = X from 03.1 unchanged, the default; zscore over all / unique_region / an obs column; none = asinh),
-  recorded in uns["normalisation"]; with zscore/none zscored_regions is made again from asinh per region
-  over the clustered cells; scaled = scanpy scale of that X over the clustered cells.
-  Anything that needs intensity levels (organoid table, boxplots) uses an asinh layer, never X
-  (`phenalizer.preprocessing.asinh_layer_from_features` for files from before layers["asinh"]).
-  Marker names use dots (Tn.antigen). Cell names are `<unique_region>_<Mesmer label>` from 03.1 on
-  (files written before 2026-11-24 have names that repeat across regions: match those by region and position).
-  `clustering.run_label` goes into the 04 file names (`settings.clustered_h5ad_name()`).
+- Open items: `docs/TODO.md`. Read docs/MIGRATION.md before changing structure; old project folders
+  must not be deleted until their project runs from the repo.
+- Colours: the BIH palette (Blau #003754, Mineral #009AA9, Gold #9D7220, Lavendel #7876B6,
+  Korall #EA5451, Dunkelrot #AF1821, Hellrosa #FFB0AC); otherwise matplotlib's tab20.
+- Decisions so far:
+  - no spillover compensation;
+  - DAPI percentile trim for Mesmer input: planned, diagnosis first;
+  - bright cells: removed in 03.1 (`noise_quantile`, per region); a `flag` option is planned for TopGut,
+    after which flagged cells are clustered separately and noise is dropped with `clustering.exclude`
+    only afterwards, so that a usable cluster (e.g. eosinophils) is not deleted;
+  - normalise again after every removal of cells (the normalisation step in 04);
+  - cell filters are per project on purpose (organoids and FFPE tissue differ).
