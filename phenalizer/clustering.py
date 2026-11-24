@@ -12,6 +12,17 @@ def _get_marker_values(adata, primary, fallbacks=()):
     raise KeyError(f"None of these markers found in adata.var_names: {candidates}")
 
 
+def _zscore_by(values, groups):
+    """Per-marker z-score within each group (SD with ddof=0; SD 0 gives 0)."""
+    out = np.zeros_like(values)
+    for g in np.unique(groups):
+        rows = groups == g
+        block = values[rows]
+        sd = block.std(axis=0)
+        out[rows] = np.divide(block - block.mean(axis=0), sd, out=np.zeros_like(block), where=sd > 0)
+    return out
+
+
 def normalise(adata, method, scope="all", layer="asinh", exclude=None):
     """Make adata.X for clustering from layers[layer] of the cells in adata (settings clustering.normalisation).
 
@@ -27,6 +38,8 @@ def normalise(adata, method, scope="all", layer="asinh", exclude=None):
         zscore only: ``all`` (all cells together), ``unique_region`` or any other obs column
         (per value of that column).
 
+    With zscore and none, layers["zscored_regions"] is made again: per-region z-score of
+    layers[layer] over the cells in adata (with legacy it stays as 03.1 wrote it, ≈ X).
     Records method, scope, layer, the number of cells and ``exclude`` in adata.uns["normalisation"].
     Changes adata in place and returns it.
     """
@@ -49,14 +62,12 @@ def normalise(adata, method, scope="all", layer="asinh", exclude=None):
                     f"normalisation scope '{scope}' is not 'all' and not an obs column. "
                     f"Columns: {list(adata.obs.columns)}"
                 )
-            out = np.zeros_like(values)
-            for g in np.unique(groups):
-                rows = groups == g
-                block = values[rows]
-                sd = block.std(axis=0)
-                out[rows] = np.divide(block - block.mean(axis=0), sd, out=np.zeros_like(block), where=sd > 0)
-            values = out
+            values = _zscore_by(values, groups)
         adata.X = values   # float64, as X from 03.1 (pyFlowSOM needs float64)
+        # per-region view of the same cells (replaces the 03.1 layer, which was taken from the 03.1 X)
+        adata.layers["zscored_regions"] = _zscore_by(
+            np.asarray(adata.layers[layer], dtype=np.float64), adata.obs["unique_region"].astype(str).to_numpy()
+        )
     adata.uns["normalisation"] = {
         "method": method,
         "scope": scope if method == "zscore" else "",

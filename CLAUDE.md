@@ -53,7 +53,8 @@ Formal statistics happen in R; Python ends at tables and descriptive plots.
   and layers["asinh"] = arcsinh(raw / asinh.cf) of the kept cells (layers: zscored_regions ≈ X;
   obs["DAPI"] is asinh). 04 sets X from `clustering.normalisation` after subset and exclude
   (legacy = X from 03.1 unchanged, the default; zscore over all / unique_region / an obs column; none = asinh),
-  recorded in uns["normalisation"]; scaled = scanpy scale of that X over the clustered cells.
+  recorded in uns["normalisation"]; with zscore/none zscored_regions is made again from asinh per region
+  over the clustered cells; scaled = scanpy scale of that X over the clustered cells.
   Anything that needs intensity levels (organoid table, boxplots) uses an asinh layer, never X
   (`phenalizer.preprocessing.asinh_layer_from_features` for files from before layers["asinh"]).
   Marker names use dots (Tn.antigen). Cell names are `<unique_region>_<Mesmer label>` from 03.1 on
