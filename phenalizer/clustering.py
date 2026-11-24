@@ -56,7 +56,7 @@ def normalise(adata, method, scope="all", layer="asinh", exclude=None):
                 sd = block.std(axis=0)
                 out[rows] = np.divide(block - block.mean(axis=0), sd, out=np.zeros_like(block), where=sd > 0)
             values = out
-        adata.X = values.astype(np.float32)
+        adata.X = values   # float64, as X from 03.1 (pyFlowSOM needs float64)
     adata.uns["normalisation"] = {
         "method": method,
         "scope": scope if method == "zscore" else "",
