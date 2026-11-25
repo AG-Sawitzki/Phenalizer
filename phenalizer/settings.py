@@ -40,6 +40,12 @@ DEFAULTS = {
         "padding": 0,
         "region_col": "region1",
         "slides": {},
+        # Extractor v2 (phenalizer/extract.py); the defaults are the old behaviour.
+        "reader": "page",                # page: decode whole pages; tiles: only the tiles of each region,
+                                         #   an unreadable tile is filled with 0 and logged (not the page)
+        "numbering": "y_then_x",         # y_then_x: old order; rows: left to right, top to bottom
+        "row_gap": 0.5,                  # rows: new row where centroid y jumps > row_gap x median height
+        "region_map": False,             # write <slide>_region_map.png and <slide>_region_offsets.csv
     },
     # asinh transform of raw intensities: arcsinh(raw / cf). Used by SPACEc's ArcSin in 03.1
     # (adata.X before z-scoring), the DAPI plots in 03.1/04 and asinh_layer_from_features.
@@ -168,6 +174,17 @@ def _check_and_merge(raw, path):
             raise SettingsError(f"{path}: slide '{name}' has unknown key(s) {bad}. Known: {sorted(_SLIDE_KEYS)}")
         slides[name] = entry
     merged["tissue_extraction"]["slides"] = slides
+
+    te = merged["tissue_extraction"]
+    if te["reader"] not in ("page", "tiles"):
+        raise SettingsError(f"{path}: tissue_extraction 'reader: {te['reader']}' must be page or tiles.")
+    if te["numbering"] not in ("y_then_x", "rows"):
+        raise SettingsError(f"{path}: tissue_extraction 'numbering: {te['numbering']}' must be y_then_x or rows.")
+    gap = te["row_gap"]
+    if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not 0 < gap < 2:
+        raise SettingsError(f"{path}: tissue_extraction 'row_gap: {gap}' must be a number between 0 and 2 (e.g. 0.5).")
+    if not isinstance(te["region_map"], bool):
+        raise SettingsError(f"{path}: tissue_extraction 'region_map: {te['region_map']}' must be true or false.")
 
     seg = merged["segmentation"]
     versions = seg["versions"] or {}
