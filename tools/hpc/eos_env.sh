@@ -7,13 +7,18 @@ OUT_DIR=/data/cephfs-1/work/projects/sawitzki-topgut-pcf/eosinophil_scan_v1   # 
 mkdir -p "$OUT_DIR"
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 
-# spacec environment (adjust if your login activates it differently)
-source ~/.bashrc
-if command -v micromamba >/dev/null 2>&1; then
-    eval "$(micromamba shell hook -s bash)"; micromamba activate spacec
-else
-    conda activate spacec
-fi
+# spacec environment
+source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
 
-# qptiff of a TMA tag, e.g. qptiff_of TMA2
-qptiff_of() { ls "$QPTIFF_DIR"/*_"$1"_*.qptiff 2>/dev/null | head -1; }
+# qptiff of a TMA tag, e.g.  q=$(qptiff_of TMA2) || exit 1
+# Prints an error and returns 1 when no file or more than one file matches *_TMA<n>_*.qptiff.
+qptiff_of() {
+    local m=( "$QPTIFF_DIR"/*_"$1"_*.qptiff )
+    if [ ! -e "${m[0]}" ]; then
+        echo "ERROR: no qptiff for $1 in $QPTIFF_DIR (pattern *_$1_*.qptiff)" >&2; return 1
+    fi
+    if [ "${#m[@]}" -gt 1 ]; then
+        echo "ERROR: ${#m[@]} qptiffs match $1: ${m[*]}" >&2; return 1
+    fi
+    echo "${m[0]}"
+}

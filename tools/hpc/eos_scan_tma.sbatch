@@ -11,8 +11,9 @@
 source "$SLURM_SUBMIT_DIR/tools/hpc/eos_env.sh"   # submit from the worktree root
 tma=$1; shift
 [ -z "$tma" ] && { echo "usage: sbatch eos_scan_tma.sbatch TMA<n> [extra scan options]"; exit 1; }
-q=$(qptiff_of "$tma"); stem=$(basename "$q" .qptiff)
-[ -z "$q" ] && { echo "no qptiff for $tma in $QPTIFF_DIR"; exit 1; }
+q=$(qptiff_of "$tma") || exit 1
+stem=$(basename "$q" .qptiff)
+ls "$EXTRACT_DIR"/"$stem"_reg*.tif >/dev/null 2>&1 || { echo "ERROR: no region TIFFs ${stem}_reg*.tif in $EXTRACT_DIR"; exit 1; }
 cd "$WT"
 off="$OUT_DIR/$tma/region_map/region_offsets.csv"
 python tools/eosinophil_scan.py "$EXTRACT_DIR"/"$stem"_reg*.tif --out "$OUT_DIR/$tma" --skip-existing \

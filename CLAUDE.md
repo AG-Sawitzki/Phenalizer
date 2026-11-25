@@ -76,9 +76,11 @@ Last updated 2026-11-25.
 - Report what breaks before changing anything on a first run.
 
 ## Known data issues (TopGut)
-- Extraction (01): TMA2 fails on the HPC at page 4 but works on WSL; TMA5 fails at page 91 (0-based) on WSL
-  and on the HPC (`ImcdError ... IMCD_LZW_TABLE_TOO_SMALL`). TMA5: one corrupt LZW tile (tile 3247);
-  find such tiles with `tools/check_qptiff_tiles.py`. 01 reads whole pages, so one tile loses the page.
+- Extraction (01): one corrupt LZW tile each (`ImcdError ... IMCD_LZW_TABLE_TOO_SMALL`): TMA5 page 91
+  tile 3247 (damaged at the source, also on D:), TMA2 page 4 tile 5455 (only the HPC copy; the D: copy
+  decodes, so the HPC copy was altered in transfer: compare checksums). Find such tiles with
+  `tools/check_qptiff_tiles.py`, zeroed channels in region TIFFs with `tools/check_region_pages.py`.
+  01 (reader: page) reads whole pages, so one tile loses the page in every region. Details: docs/TODO.md.
 - On the HPC, 01 writes region TIFFs to `data_path/01_tissue_extract`
   (/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff/01_tissue_extract).
 - qptiff page order: DAPI, then cycles 1-42 in order (within a cycle ATTO550, AF750, Cy5); the blanks

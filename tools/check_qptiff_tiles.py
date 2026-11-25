@@ -10,10 +10,11 @@ Usage
 
 Pages are 0-based (page 0 = DAPI). Without --pages, every page is checked (about 40 s per page
 on WSL at full resolution). Prints and optionally writes: page, tile, row, col, y0, x0 (full-resolution
-pixels), file offset, byte count, error.
+pixels), file offset, byte count, md5 of the tile bytes (compare with another copy of the file), error.
 """
 import argparse
 import csv
+import hashlib
 import sys
 import time
 
@@ -23,6 +24,7 @@ def check_page(tf, page, level=0):
     ntx = -(-p.shape[1] // p.tilewidth)
     bad = []
     for i, (off, n) in enumerate(zip(p.dataoffsets, p.databytecounts)):
+        data = b""
         try:
             tf.filehandle.seek(off)
             data = tf.filehandle.read(n)
@@ -33,7 +35,8 @@ def check_page(tf, page, level=0):
         except Exception as e:
             r, c = divmod(i, ntx)
             bad.append(dict(page=page, tile=i, row=r, col=c, y0=r * p.tilelength, x0=c * p.tilewidth,
-                            offset=int(off), bytes=int(n), error=f"{type(e).__name__}: {e}"))
+                            offset=int(off), bytes=int(n), md5=hashlib.md5(data).hexdigest(),
+                            error=f"{type(e).__name__}: {e}"))
     return len(p.dataoffsets), bad
 
 
@@ -57,10 +60,10 @@ def main():
             all_bad += bad
             print(f"page {pg}: {n} tiles, {len(bad)} failed ({time.time() - t0:.0f} s)", flush=True)
             for b in bad[:10]:
-                print(f"  tile {b['tile']} row {b['row']} col {b['col']} (y {b['y0']}, x {b['x0']}): {b['error']}")
+                print(f"  tile {b['tile']} row {b['row']} col {b['col']} (y {b['y0']}, x {b['x0']}) md5 {b['md5']}: {b['error']}")
     if a.out:
         with open(a.out, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=["page", "tile", "row", "col", "y0", "x0", "offset", "bytes", "error"])
+            w = csv.DictWriter(f, fieldnames=["page", "tile", "row", "col", "y0", "x0", "offset", "bytes", "md5", "error"])
             w.writeheader()
             w.writerows(all_bad)
     return 1 if all_bad else 0

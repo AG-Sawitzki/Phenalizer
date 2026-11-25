@@ -4,12 +4,25 @@
 
 - TMA2 extraction fails on the HPC at page 4 and works on WSL; TMA5 fails at page 91 (0-based) on both.
   Same error in both: `ImcdError: imcd_lzw_decode returned IMCD_LZW_TABLE_TOO_SMALL`.
-  - TMA5 page 91 (CD117): exactly **one** corrupt LZW tile of 9576 (tile 3247, row 45, col 7, pixels
-    y 23040-23551, x 3584-4095, inside a core in the left column). Page 90 is clean.
-    Found with `tools/check_qptiff_tiles.py`.
-  - TMA2 pages 3-5 decode cleanly on the WSL copy (D:). So the HPC copy is probably damaged at one tile, or
-    the HPC imagecodecs differs: run `tools/hpc/eos_tile_check.sbatch`, then compare the file size and the
-    bytes of the failing tile with the D: copy (336896078511 bytes).
+  HPC tile check of 2026-11-25 (`tools/hpc/eos_tile_check.sbatch`, imagecodecs 2025.3.30, tifffile 2025.5.10,
+  same versions as WSL): exactly **one** failing tile per slide, neighbouring pages clean.
+  - TMA5 page 91 (CD117): tile 3247 of 9576 (row 45, col 7, pixels y 23040-23551, x 3584-4095), inside
+    region reg018 (left column). Fails on the HPC **and** on the D: copy (tile md5 on D:
+    9f57390bee4e4ed3ad1732912fcdaf3c): damaged at the source, not in the copy.
+  - TMA2 page 4: tile 5455 (row 75, col 55, y 38400-38911, x 28160-28671), outside every region. Fails on
+    the HPC, **decodes on the D: copy** (same offset 17162427153, same 110396 bytes, same file size
+    336896078511; tile md5 on D: 98b1cbeb4415aa9ae94a958d198cd827). So the HPC copy of TMA2 was altered in
+    transfer. A changed LZW tile only fails when the change breaks the decoder; otherwise it decodes to wrong
+    pixels without an error. To do: compare whole-file checksums of the HPC copies with the originals
+    (all 10 TMAs; at least TMA2 and TMA5 against D:), and re-copy TMA2.
+  - The TMA2 region TIFFs on D: (WSL_backup/projects/TopGut/01_tissue_extract, cropped from the D: copy)
+    have normal signal on page 4 in all 46 regions. Not yet checked: the TMA2 and TMA5 region TIFFs on the
+    HPC (old page reader: page 91 may be 0 in all 44 TMA5 regions, which would also distort the dimple image
+    and the old feature tables). Run `tools/hpc/eos_zero_pages.sbatch` (`tools/check_region_pages.py`).
+- Region maps of the 10 TMAs (HPC, 2026-11-25): all regions found, most exact. Flags worth a look:
+  TMA4 reg003/reg004 overlap (both not_exact), TMA8 reg023/reg027 overlap; not_exact with score > 1 and
+  0 blobs are small crops (debris or edge pieces, e.g. TMA3 reg001, TMA9 reg026): the score is meaningless
+  on a near-empty patch. multi_blob = a core in two pieces (or two punches), e.g. TMA8 reg023/024/030/031.
 
 ## Rewrite the tissue extractor (01) -- for the master planner
 
