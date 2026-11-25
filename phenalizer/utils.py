@@ -212,10 +212,13 @@ def tissue_finding_overview_all_files(
 
         print(f"Processing: {os.path.basename(active_file_path)}")
 
+        # running maximum: the same image as np.max(np.stack(pages)), with one page in memory instead of all
+        combined = None
         with tifffile.TiffFile(active_file_path) as tif:
-            pages = [tif.pages[i].asarray() for i in slice_indices]
-
-        combined = np.max(np.stack(pages, axis=0), axis=0)
+            for i in slice_indices:
+                page = tif.pages[i].asarray()
+                combined = page if combined is None else np.maximum(combined, page, out=combined)
+                del page
 
         dna_small = downscale_local_mean(combined, (downscale_factor, downscale_factor))
         dna_filtered = gaussian(dna_small, sigma=sigma)
