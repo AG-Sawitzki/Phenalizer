@@ -9,13 +9,17 @@ Usage
     python tools/check_region_map.py <qptiff> <region folder> --out <dir> [--pattern TEXT] [--level-factor 16]
 
 Writes to --out:
-    region_offsets.csv     region, x, y, w, h (full-resolution slide px), score, n_blobs, overlaps, flags
+    region_offsets.csv     region, x, y, w, h (full-resolution slide px), score, exact, n_blobs, overlaps, flags
     region_map.png         the 16x slide (DAPI, log) with every region box and number; flagged boxes in red
+
+The 16x position (+-8 px) is refined at full resolution on a central 512 px DAPI patch (a few LZW tiles);
+exact = the patch equals the qptiff pixels at that position.
 
 Flags:
     low_score   template score < 0.9 (region not found reliably)
     overlap     box overlaps another region's box
     large       width, height or area > 1.5 x the median
+    not_exact   the refined position does not reproduce the pixels exactly
     multi_blob  more than one tissue blob inside the box (possibly two cores extracted as one region)
 
 The region name is the TIFF file name without .tif, as in tools/eosinophil_scan.py (--offsets).
@@ -42,6 +46,44 @@ def read_level(qptiff, factor):
     return img, (H / img.shape[0], W / img.shape[1]), (H, W)
 
 
+class FullRes:
+    """Crops of page 0 at full resolution, decoding only the tiles needed (no zarr)."""
+
+    def __init__(self, qptiff):
+        import tifffile
+        self.tf = tifffile.TiffFile(qptiff)
+        self.p = self.tf.series[0].levels[0].pages[0]
+        self.ntx = -(-self.p.shape[1] // self.p.tilewidth)
+
+    def crop(self, y0, y1, x0, x1):
+        p, tw, tl = self.p, self.p.tilewidth, self.p.tilelength
+        H, W = p.shape
+        out = np.zeros((y1 - y0, x1 - x0), p.dtype)
+        for ty in range(max(0, y0) // tl, (min(H, y1) - 1) // tl + 1):
+            for tx in range(max(0, x0) // tw, (min(W, x1) - 1) // tw + 1):
+                i = ty * self.ntx + tx
+                self.tf.filehandle.seek(p.dataoffsets[i])
+                seg = np.squeeze(p.decode(self.tf.filehandle.read(p.databytecounts[i]), i)[0])
+                Y0, X0 = ty * tl, tx * tw
+                ya, yb, xa, xb = max(y0, Y0), min(y1, Y0 + tl), max(x0, X0), min(x1, X0 + tw)
+                out[ya - y0: yb - y0, xa - x0: xb - x0] = seg[ya - Y0: yb - Y0, xa - X0: xb - X0]
+        return out
+
+
+def refine(full, dapi, x, y, search=24, size=512):
+    """Shift (dx, dy) within +-search px that makes a central patch match the slide; and whether it is exact."""
+    h, w = dapi.shape
+    cy, cx = max(0, h // 2 - size // 2), max(0, w // 2 - size // 2)
+    a = np.asarray(dapi[cy: cy + size, cx: cx + size]).astype(np.float32)
+    b = full.crop(y + cy - search, y + cy + a.shape[0] + search, x + cx - search, x + cx + a.shape[1] + search)
+    from skimage.feature import match_template
+    r = match_template(b.astype(np.float32), a)
+    iy, ix = np.unravel_index(np.argmax(r), r.shape)
+    dy, dx = int(iy) - search, int(ix) - search
+    exact = bool(np.array_equal(a, b[iy: iy + a.shape[0], ix: ix + a.shape[1]].astype(np.float32)))
+    return dx, dy, float(r[iy, ix]), exact
+
+
 def bin_image(a, f):
     h, w = a.shape[0] // f, a.shape[1] // f
     return a[: h * f, : w * f].astype(np.float32).reshape(h, f, w, f).mean((1, 3))
@@ -66,6 +108,7 @@ def main():
     ap.add_argument("--pattern", default="", help="only region TIFFs whose name contains this text")
     ap.add_argument("--level-factor", type=int, default=16)
     ap.add_argument("--min-score", type=float, default=0.9)
+    ap.add_argument("--no-refine", action="store_true", help="keep the 16x position (+-8 px)")
     ap.add_argument("--blob-frac", type=float, default=0.05,
                     help="a tissue blob counts if it covers at least this share of the box")
     a = ap.parse_args()
@@ -80,6 +123,7 @@ def main():
     f = int(round(fx))
     slide_log = np.log1p(slide.astype(np.float32))
     slide_blobs = blob_mask(slide_log)
+    full = None if a.no_refine else FullRes(a.qptiff)
     print(f"slide {W} x {H}, level {slide.shape[1]} x {slide.shape[0]} (factor {fx:.2f} / {fy:.2f})")
 
     rows = []
@@ -91,14 +135,19 @@ def main():
         iy, ix = np.unravel_index(np.argmax(res), res.shape)
         score = float(res[iy, ix])
         x, y = int(round(ix * fx)), int(round(iy * fy))
+        exact = None
+        if full is not None:
+            dx, dy, _, exact = refine(full, dapi, x, y)
+            x, y = x + dx, y + dy
         box = slide_blobs[iy: iy + tmpl.shape[0], ix: ix + tmpl.shape[1]]
         lab, n = ndi.label(box)
         sizes = ndi.sum(box, lab, range(1, n + 1)) if n else np.array([])
         n_blobs = int((sizes >= a.blob_frac * box.size).sum())
         m = re.search(r"reg\d+", tif.stem)
         rows.append(dict(region=tif.stem, reg=m.group(0) if m else tif.stem, x=x, y=y, w=w_full, h=h_full,
-                         score=round(score, 3), n_blobs=n_blobs))
-        print(f"  {rows[-1]['reg']}: x={x} y={y} w={w_full} h={h_full} score={score:.3f} blobs={n_blobs}", flush=True)
+                         score=round(score, 3), exact=exact, n_blobs=n_blobs))
+        print(f"  {rows[-1]['reg']}: x={x} y={y} w={w_full} h={h_full} score={score:.3f} exact={exact} "
+              f"blobs={n_blobs}", flush=True)
 
     df = pd.DataFrame(rows)
     med_w, med_h, med_a = df.w.median(), df.h.median(), (df.w * df.h).median()
@@ -117,6 +166,8 @@ def main():
             fl.append("overlap")
         if r.w > 1.5 * med_w or r.h > 1.5 * med_h or r.w * r.h > 1.5 * med_a:
             fl.append("large")
+        if r.exact is False:
+            fl.append("not_exact")
         if r.n_blobs > 1:
             fl.append("multi_blob")
         flags.append(" ".join(fl))
