@@ -2,8 +2,28 @@
 
 ## Known data issues (TopGut)
 
-- TMA2 extraction fails on the HPC at page 4 and works on WSL. Cause unknown.
-- TMA5 extraction fails at page 91 on WSL and on the HPC. Cause unknown (read the page tile by tile).
+- TMA2 extraction fails on the HPC at page 4 and works on WSL; TMA5 fails at page 91 (0-based) on both.
+  Same error in both: `ImcdError: imcd_lzw_decode returned IMCD_LZW_TABLE_TOO_SMALL`.
+  - TMA5 page 91 (CD117): exactly **one** corrupt LZW tile of 9576 (tile 3247, row 45, col 7, pixels
+    y 23040-23551, x 3584-4095, inside a core in the left column). Page 90 is clean.
+    Found with `tools/check_qptiff_tiles.py`.
+  - TMA2 pages 3-5 decode cleanly on the WSL copy (D:). So the HPC copy is probably damaged at one tile, or
+    the HPC imagecodecs differs: run `tools/hpc/eos_tile_check.sbatch`, then compare the file size and the
+    bytes of the failing tile with the D: copy (336896078511 bytes).
+
+## Rewrite the tissue extractor (01) -- for the master planner
+
+- **Corrupt tiles:** read pages tile by tile; a tile that fails to decode is filled (0, as now for the whole
+  page, or a marker value) and logged (slide, page, tile, pixel box, error), instead of losing the page.
+  Write the log next to the region TIFFs, and mark affected regions/channels so they can be masked later.
+- **Region numbers left to right, top to bottom:** group the cores into rows (by y of the centre, gap
+  larger than about half a core), then sort by x within each row. The current code sorts the watershed
+  labels by y and x and picks the highest in each row, which mixes rows 5-8 on TMA2.
+- **region_map.png and region_offsets.csv from the extractor itself** (as `tools/check_region_map.py`
+  writes them): slide x/y/w/h per region, so results can be put back into QuPath, and the numbering can
+  be checked against the punch map before metadata are attached.
+- Then re-run the extraction of all 10 TopGut TMAs with the new code (new numbering: metadata mapping and
+  downstream folders change).
 - TMA2 region numbers are shifted against the QuPath core order (QuPath reg014 / reg021 = extraction
   reg013 / reg020; see `tools/check_region_map.py`, region_map.png). Metadata follow the TMA punch map
   and region numbers are attached afterwards, so check the mapping for every TMA before that.
@@ -14,8 +34,11 @@
 
 - Done: module, scan tool, region map with exact offsets, GeoJSON export for QuPath. Regression on
   TMA2 reg014 / reg021 reproduces the feasibility counts exactly.
-- Run on more TMAs on the HPC once Adrian names cores/TMAs (rich in eosinophils or aggregates).
-- Check the GeoJSON import in QuPath 0.5.1 on the qptiff, and have Adrian judge candidates.
+- Run on more TMAs on the HPC once Adrian names cores/TMAs (rich in eosinophils or aggregates):
+  `tools/hpc/eos_region_maps.sbatch`, then `tools/hpc/eos_scan_tma.sbatch TMA<n>`.
+- GeoJSON import works in QuPath 0.7 (reg014, 2026-11-25); points were slightly off because they sat on the
+  rim centroid. Now at the bright cell beside the rims (`cell_x`, `cell_y`) + 0.5 px; check again.
+  Have Adrian judge candidates.
 - The bright cut (60000, sum of 101 channels) is absolute and slide-specific; check it per TMA
   (summary.csv has the tissue P99 / P99.9 of the total).
 - Controls (bright spots without a rim) are bright in nearly all markers, so the control shares are high
