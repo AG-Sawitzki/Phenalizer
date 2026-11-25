@@ -3,7 +3,7 @@
 Pipeline: PhenoCycler qptiff -> SPACEc (Python) -> AnnData -> Seurat (R, for the R-based group).
 Python runs on two machines (HPC and WSL Ubuntu); everything is developed in this repo.
 Formal statistics happen in R; Python ends at tables and descriptive plots.
-Last updated 2026-11-24.
+Last updated 2026-11-25.
 
 ## Environment
 - Conda/micromamba env: `spacec`. Run everything in it (`micromamba run -n spacec python ...` on WSL).
@@ -74,6 +74,22 @@ Last updated 2026-11-24.
   Report `DIFFERENCES FOUND` output verbatim.
 - Check result file dates as well: the comparison can't tell a fresh file from an old one.
 - Report what breaks before changing anything on a first run.
+
+## Known data issues (TopGut)
+- Extraction (01): TMA2 fails on the HPC at page 4 but works on WSL; TMA5 fails at page 91 on WSL and on
+  the HPC.
+- qptiff page order: DAPI, then cycles 1-42 in order (within a cycle ATTO550, AF750, Cy5); the blanks
+  are H1 (before cycle 1) and H2 (after cycle 42).
+- Region TIFFs carry no slide coordinates. `tools/check_region_map.py` finds them on the qptiff (exact to
+  the pixel). For TMA2 the region numbers are shifted against the QuPath core order: the cores exported from
+  QuPath as reg014 / reg021 are extraction regions reg013 / reg020. The extraction numbers are also not
+  row by row (rows 5-8 run e.g. 024 026 023 025 027). Metadata follow the TMA punch map, and region numbers
+  are attached afterwards, so check the mapping (region_map.png) before attaching them.
+- 3x3 px "specks": exactly 0 in 30-101 of the 101 marker channels while DAPI is normal, ~1000 per core,
+  on tissue and glass. An instrument/processing artifact; `phenalizer/eosinophil.py` classifies them
+  separately.
+- Eosinophils show a thin rim where most channels are exactly 0 (failed background subtraction):
+  `phenalizer/eosinophil.py`, `tools/eosinophil_scan.py`.
 
 ## Git rules
 - Branches: `feature/<topic>` for new functionality, `fix/<topic>` for bug fixes,
