@@ -1,0 +1,35 @@
+# DRAFT for the re-extraction of the 10 TopGut TMAs with extractor v2 (01_tissue_extractor, master notebook).
+# Rename to settings.yaml when the project switches to the master notebooks (tools/sync_notebooks.py then
+# copies the master notebooks into this folder, replacing the project's own 01-04).
+#
+# Values taken from this project's own 01_tissue_extractor.ipynb (HPC run of 2026-09-02/08).
+
+project:
+  sample_type: tissue (FFPE TMA cores)
+  run_tag: "20261125"
+
+# ---------------------------------------------------------------- 01 tissue extractor
+tissue_extraction:
+  channels: [DAPI, Pan-Cytokeratin, E-cadherin, Podoplanin, CD147, SMA, Siglec1, Beta-actin]
+  sigma: 5
+  histogram_bins: 150
+  histogram_clip_percentile: 60
+  padding: 0
+  # extractor v2
+  reader: tiles        # only the tiles inside each region; a corrupt tile is zeroed and logged, not the page
+  numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
+  row_gap: 0.5
+  region_map: true     # <slide>_region_map.png / _region_offsets.csv next to the region TIFFs
+  # One entry per slide, by file name (the notebook lists the files with their idx).
+  # Cutoffs of the old run, by idx in the sorted file list of data_path:
+  #   idx 0-1: lower 0.003, upper 0.03
+  #   idx 2:   lower 0.003, upper 0.045   (TMA4: region 9 splits into two punches at upper 0.03)
+  #   idx 3:   lower 0.003, upper 0.03
+  #   idx 4-8: lower 0.002, upper 0.03
+  #   idx 9:   TMA2, not run on the HPC (extraction failed at page 4), cropped on WSL
+  # regions: leave out until the region-number plot / region_map.png was checked with the NEW numbering;
+  # the old specs ("1-42", "1-46", ...) refer to the old numbers. A slide without regions is only detected.
+  slides: {}
+    # <file name of idx 0>.qptiff:
+    #   lower_cutoff: 0.003
+    #   upper_cutoff: 0.03

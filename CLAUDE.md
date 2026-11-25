@@ -30,6 +30,11 @@ Last updated 2026-11-24.
     `scope: all | unique_region | <obs column>`. `method: none`: cluster on asinh as is.
   - `clustering.run_label` goes into the 04 output names, so several runs per project don't overwrite
     each other; `settings.clustered_h5ad_name()` gives the file name.
+- Extractor v2 (`phenalizer/extract.py`, notebook 01), off by default: `tissue_extraction.reader: tiles`
+  (decode only the tiles of each region; an unreadable tile is zeroed and listed in
+  `<slide>_corrupt_tiles.csv`, instead of zeroing the page in every region), `numbering: rows` (left to
+  right, top to bottom; `row_gap`), `region_map: true` (`<slide>_region_map.png`, `<slide>_region_offsets.csv`).
+  Region numbers in `slides: regions:` belong to the numbering in use.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.

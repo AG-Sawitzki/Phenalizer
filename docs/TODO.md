@@ -37,3 +37,16 @@
   smaller organoids (more lumens closed), in sparse regions it merges neighbouring rings. Idea:
   `close_px: [10, 15]`, and per region keep the largest value at which the organoid count does not
   drop and the largest organoid does not grow; record the chosen value in the summary.
+
+## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
+
+- Done (branch feature/extractor-v2): tile-wise reader with per-tile error log, row numbering, region map
+  and offsets from the extractor. Off by default; test_run unchanged.
+- TopGut re-extraction: `projects/TopGut_PCF_analysis/settings.draft.yaml` -> settings.yaml with the 10 slide
+  names and cutoffs; check region_map.png per TMA, then set `regions:` with the new numbers; then re-run 02 ff.
+  Writes ~2 TB of region TIFFs to cephfs-2 (46 x ~4.7 GB per TMA).
+- TMA2 on the HPC: first run tools/check_qptiff_tiles.py on the HPC copy (pages 3-5); if the copy is damaged,
+  copy the file again rather than living with a zeroed tile.
+- `tools/check_region_map.py` (branch topgut/eosinophil) duplicates the region-map drawing; let it use
+  phenalizer/extract.py once both branches are merged.
+
