@@ -134,7 +134,8 @@ def classify_objects(labels, total, zero_count, edge, bright_cut=60000, bright_p
         if area <= noise_max_area and not (bh == bw == 3):
             continue
         half_width = float(ndi.distance_transform_edt(np.pad(o, 1))[1:-1, 1:-1].max())
-        near_max = int(total[y0:y1, x0:x1][ndi.binary_dilation(o, iterations=b)].max())
+        near = ndi.binary_dilation(o, iterations=b)
+        near_max = int(total[y0:y1, x0:x1][near].max())
         if area <= speck_max_area and max(bh, bw) <= speck_max_box:
             cls = "speck"
         elif area > rim_max_area or half_width > rim_max_half_width:
@@ -146,22 +147,29 @@ def classify_objects(labels, total, zero_count, edge, bright_cut=60000, bright_p
         yy, xx = np.nonzero(o)
         cy, cx = float(yy.mean() + y0), float(xx.mean() + x0)
         d = float(edge[int(cy), int(cx)])
+        # the bright cell next to the rim: bright pixels within bright_px (the rim is a crescent beside it)
+        by, bx = np.nonzero(near & ~o & (total[y0:y1, x0:x1] >= bright_cut))
         rows.append(dict(object=k + 1, x=round(cx, 1), y=round(cy, 1), area=area, bbox_h=bh, bbox_w=bw,
                          half_width=half_width, max_zc=int(zero_count[y0:y1, x0:x1][o].max()),
                          near_max_total=near_max, edge_dist=round(d), zone="nogo" if d < nogo_px else "inner",
-                         cls=cls))
+                         cls=cls, n_bright=len(by),
+                         bright_x=round(float(bx.mean() + x0), 1) if len(bx) else np.nan,
+                         bright_y=round(float(by.mean() + y0), 1) if len(by) else np.nan))
     cols = ["object", "x", "y", "area", "bbox_h", "bbox_w", "half_width", "max_zc", "near_max_total",
-            "edge_dist", "zone", "cls"]
+            "edge_dist", "zone", "cls", "n_bright", "bright_x", "bright_y"]
     return pd.DataFrame(rows, columns=cols)
 
 
 def merge_rims(objects, link_px=20, nogo_px=150):
     """Merge rims into candidate cells (single linkage at ``link_px``). Centroid weighted by rim area; the
-    zone is no-go if the smallest edge distance among the rims is < ``nogo_px``."""
+    zone is no-go if the smallest edge distance among the rims is < ``nogo_px``. ``cell_x``, ``cell_y``: centroid
+    of the bright pixels (>= bright cut) within reach of the rims, i.e. the cell beside the crescent-shaped rims;
+    this is the point exported to QuPath."""
     import pandas as pd
     from scipy.cluster.hierarchy import fcluster, linkage
 
-    cols = ["candidate", "x", "y", "n_rims", "rim_area", "max_zc", "near_max_total", "edge_dist", "zone"]
+    cols = ["candidate", "x", "y", "cell_x", "cell_y", "n_rims", "rim_area", "max_zc", "near_max_total",
+            "edge_dist", "zone"]
     rims = objects[objects["cls"] == "rim"].reset_index(drop=True)
     if rims.empty:
         return pd.DataFrame(columns=cols)
@@ -172,8 +180,11 @@ def merge_rims(objects, link_px=20, nogo_px=150):
         r = rims[group == g]
         a = r["area"].to_numpy(float)
         ed = float(r["edge_dist"].min())
+        nb = r["n_bright"].to_numpy(float)
+        cell_x = float((r["bright_x"].fillna(0) * nb).sum() / nb.sum()) if nb.sum() else np.nan
+        cell_y = float((r["bright_y"].fillna(0) * nb).sum() / nb.sum()) if nb.sum() else np.nan
         rows.append(dict(x=round(float((r["x"] * a).sum() / a.sum()), 1), y=round(float((r["y"] * a).sum() / a.sum()), 1),
-                         n_rims=len(r), rim_area=int(a.sum()), max_zc=int(r["max_zc"].max()),
+                         cell_x=round(cell_x, 1), cell_y=round(cell_y, 1), n_rims=len(r), rim_area=int(a.sum()), max_zc=int(r["max_zc"].max()),
                          near_max_total=int(r["near_max_total"].max()), edge_dist=ed,
                          zone="nogo" if ed < nogo_px else "inner"))
     out = pd.DataFrame(rows).sort_values(["y", "x"]).reset_index(drop=True)

@@ -10,7 +10,8 @@ Usage
     --masks         folder with <region>_masks.npz (phenalizer.pdo.export_masks); adds the Mesmer label
                     under each candidate and the label with the largest overlap within 10 px
     --offsets       region_offsets.csv from tools/check_region_map.py; adds <region>_candidates.geojson
-                    in qptiff coordinates (QuPath: File > Import objects)
+                    in qptiff coordinates (QuPath: File > Import objects), one point per candidate at
+                    cell_x / cell_y (the bright cell beside the rims), and qptiff_x / qptiff_y columns
     --skip-existing skip regions that already have <region>_candidates.csv
     --no-pictures   no overview / gallery PNGs
 
@@ -123,8 +124,10 @@ def write_geojson(path, cand, dx, dy):
     feats = []
     for q in cand.itertuples():
         name, color = GEO_CLASS[q.zone]
+        # the cell beside the rims; +0.5 because QuPath puts pixel i's centre at i + 0.5
+        px, py = (q.cell_x, q.cell_y) if q.cell_x == q.cell_x else (q.x, q.y)
         feats.append({"type": "Feature",
-                      "geometry": {"type": "Point", "coordinates": [float(q.x + dx), float(q.y + dy)]},
+                      "geometry": {"type": "Point", "coordinates": [float(px + dx + 0.5), float(py + dy + 0.5)]},
                       "properties": {"objectType": "annotation", "name": f"eos {int(q.candidate)}",
                                      "classification": {"name": name, "color": color}}})
     with open(path, "w") as f:
@@ -185,7 +188,7 @@ def scan(tif, out, a, offsets):
     if offsets is not None:
         if region in offsets.index:
             dx, dy = offsets.loc[region, ["x", "y"]]
-            cand["qptiff_x"], cand["qptiff_y"] = cx + dx, cy + dy
+            cand["qptiff_x"], cand["qptiff_y"] = cand["cell_x"] + dx + 0.5, cand["cell_y"] + dy + 0.5
             write_geojson(out / f"{region}_candidates.geojson", cand, dx, dy)
         else:
             print(f"  {region} not in --offsets; no geojson")
