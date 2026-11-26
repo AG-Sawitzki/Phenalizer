@@ -15,10 +15,13 @@
     transfer. A changed LZW tile only fails when the change breaks the decoder; otherwise it decodes to wrong
     pixels without an error. To do: compare whole-file checksums of the HPC copies with the originals
     (all 10 TMAs; at least TMA2 and TMA5 against D:), and re-copy TMA2.
-  - The TMA2 region TIFFs on D: (WSL_backup/projects/TopGut/01_tissue_extract, cropped from the D: copy)
-    have normal signal on page 4 in all 46 regions. Not yet checked: the TMA2 and TMA5 region TIFFs on the
-    HPC (old page reader: page 91 may be 0 in all 44 TMA5 regions, which would also distort the dimple image
-    and the old feature tables). Run `tools/hpc/eos_zero_pages.sbatch` (`tools/check_region_pages.py`).
+  - Region TIFFs on the HPC (`tools/hpc/eos_zero_pages.sbatch`, 2026-11-26): TMA2 page 4 has normal signal
+    in all 46 regions (same values as the D: crops; the damaged tile 5455 lies outside every region).
+    **TMA5 page 91 (CD117) is entirely 0 in all 44 regions** (pages 90 and 92 normal). Everything built on
+    the TMA5 crops is affected: the dimple image, the old feature tables, CD117 in the eosinophil scan.
+    Fix: re-extract TMA5 with extractor v2 (reader: tiles); then only tile 3247 (in reg018) is 0.
+  - Whole-file sha256 of the HPC copies (2026-11-26): TMA2 44eccfe29af2435cb08b0e48d684f9586c77a3c7bf15eeefd681478971235b0c,
+    TMA5 fbe6bed5157d2e7dace4f8814073d59176aa58279d7ddd48598ba1576920704b. To compare with the D: copies.
 - Region maps of the 10 TMAs (HPC, 2026-11-25): all regions found, most exact. Flags worth a look:
   TMA4 reg003/reg004 overlap (both not_exact), TMA8 reg023/reg027 overlap; not_exact with score > 1 and
   0 blobs are small crops (debris or edge pieces, e.g. TMA3 reg001, TMA9 reg026): the score is meaningless
