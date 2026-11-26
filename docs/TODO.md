@@ -50,3 +50,11 @@
 - `tools/check_region_map.py` (branch topgut/eosinophil) duplicates the region-map drawing; let it use
   phenalizer/extract.py once both branches are merged.
 
+
+### TopGut re-extraction with extractor v2 (2026-11-26)
+- Pass 1 (detection, `tools/hpc/x2_detect.sbatch`): 10 slides, same region counts as the old run, rows OK.
+  Peak memory 64G (the limit): `downscale_local_mean` makes a float64 copy of the full slide. Pass 2 asks 96G.
+- Pass 2 (`tools/hpc/x2_extract.sbatch TMA<n>`, one job per slide): regions "1-N" (fragments later), crops
+  to scratch `/data/cephfs-1/scratch/projects/sawitzki-topgut-pcf/extractor_v2/<TMA>/01_tissue_extract`
+  (purged after 13 days!). cephfs-2 is full (14.8/15 TB): decide where the crops are stored before the purge.
+- TMA2: wait for the new copy (old one renamed to ...qptiff.damaged); check sha256 18ae770b... first.
