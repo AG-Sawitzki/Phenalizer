@@ -58,3 +58,11 @@
   to scratch `/data/cephfs-1/scratch/projects/sawitzki-topgut-pcf/extractor_v2/<TMA>/01_tissue_extract`
   (purged after 13 days!). cephfs-2 is full (14.8/15 TB): decide where the crops are stored before the purge.
 - TMA2: wait for the new copy (old one renamed to ...qptiff.damaged); check sha256 18ae770b... first.
+- Pass 2 done (2026-11-26), 9 slides, 1.6 TB on scratch. Checked against the old crops
+  (`tools/hpc/x2_compare.sbatch`, matched by slide position; the 10 tiny crops whose old position was only
+  estimated were matched by sha256): every old crop is reproduced byte for byte under its new number.
+  Exceptions, as expected: TMA5 page 91 (old: all 0 in all 44 regions; new: real signal, only tile 3247 in
+  reg016 zeroed) and TMA10 regions without an old crop (old run: 6 of 35).
+  Old -> new numbers per slide: `$RUN/compare_old_new.csv` on scratch (copy it before the purge).
+- Still to do: TMA2 (new copy, sha256 first); move the crops from scratch to storage (cephfs-2 is full);
+  the fragments (e.g. TMA4 4/5, TMA9 29/30); staging + verified move as part of the extractor.
