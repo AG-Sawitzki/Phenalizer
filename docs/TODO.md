@@ -20,8 +20,12 @@
     **TMA5 page 91 (CD117) is entirely 0 in all 44 regions** (pages 90 and 92 normal). Everything built on
     the TMA5 crops is affected: the dimple image, the old feature tables, CD117 in the eosinophil scan.
     Fix: re-extract TMA5 with extractor v2 (reader: tiles); then only tile 3247 (in reg018) is 0.
-  - Whole-file sha256 of the HPC copies (2026-11-26): TMA2 44eccfe29af2435cb08b0e48d684f9586c77a3c7bf15eeefd681478971235b0c,
-    TMA5 fbe6bed5157d2e7dace4f8814073d59176aa58279d7ddd48598ba1576920704b. To compare with the D: copies.
+  - Whole-file sha256 (2026-11-26):
+    TMA2 HPC 44eccfe29af2435cb08b0e48d684f9586c77a3c7bf15eeefd681478971235b0c,
+    TMA2 D:  18ae770b5c44e9723a3c3515b60c35879f3dbfad6cf64ef69128c5abcfd0807b  -> **differ**: HPC copy damaged;
+    TMA5 HPC = D: fbe6bed5157d2e7dace4f8814073d59176aa58279d7ddd48598ba1576920704b (identical; the damaged tile
+    3247 is in the original). To do: copy TMA2 from D: to the HPC again and check the sha256 before the v2
+    extraction. The other 8 TMAs: compare the HPC sha256 with their originals (where are they?).
 - Region maps of the 10 TMAs (HPC, 2026-11-25): all regions found, most exact. Flags worth a look:
   TMA4 reg003/reg004 overlap (both not_exact), TMA8 reg023/reg027 overlap; not_exact with score > 1 and
   0 blobs are small crops (debris or edge pieces, e.g. TMA3 reg001, TMA9 reg026): the score is meaningless
