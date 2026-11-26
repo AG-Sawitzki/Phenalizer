@@ -5,35 +5,9 @@ import numpy as np
 import pandas as pd
 
 
-def read_metadata_csv_auto(path):
-    def _clean(df):
-        df.columns = (
-            pd.Index(df.columns)
-            .astype(str)
-            .str.replace("\ufeff", "", regex=False)
-            .str.strip()
-        )
-        df = df.loc[:, ~df.columns.str.match(r"^Unnamed:\s*\d+$", na=False)]
-        df = df.dropna(axis=1, how="all")
-        return df
-
-    meta_comma = _clean(pd.read_csv(path))
-    meta_semicolon = _clean(pd.read_csv(path, sep=";"))
-
-    required = {"qptiff_file", "region"}
-
-    if required.issubset(set(meta_comma.columns)):
-        print("Loaded metadata as comma-separated CSV.")
-        return meta_comma
-
-    if required.issubset(set(meta_semicolon.columns)):
-        print("Loaded metadata as semicolon-separated CSV.")
-        return meta_semicolon
-
-    print("Could not find required columns after trying ',' and ';'.")
-    print("Columns with comma parsing:", list(meta_comma.columns))
-    print("Columns with semicolon parsing:", list(meta_semicolon.columns))
-    raise KeyError("Required columns 'qptiff_file' and/or 'region' not found in metadata.csv.")
+# Kept for older notebooks: the reader moved to phenalizer.metadata (it now also pads region
+# and adds unique_region; cleaning such a table again gives the same table).
+from phenalizer.metadata import read_metadata as read_metadata_csv_auto  # noqa: E402
 
 
 def prepare_overlay_for_spacec(overlay_data):

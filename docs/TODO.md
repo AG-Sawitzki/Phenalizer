@@ -37,3 +37,25 @@
   smaller organoids (more lumens closed), in sparse regions it merges neighbouring rings. Idea:
   `close_px: [10, 15]`, and per region keep the largest value at which the organoid count does not
   drop and the largest organoid does not grow; record the chosen value in the summary.
+
+## Metadata (phenalizer/metadata.py, 03.2_update_metadata)
+
+Done 2026-11-26: metadata can be re-mapped into an existing AnnData without rerunning 03.1
+(notebook 03.2 or `tools/remap_metadata.py`), logged in `uns["metadata_remap"]`. Open points:
+
+- **04 does not check empty subset values itself.** `clustering.subset` compares values as text,
+  so an empty value becomes "nan" and the cells drop out silently. 03.1 and 03.2 now stop in that
+  case, but a file from before 2026-11-26 or an edited AnnData can still reach 04 that way.
+  Idea: call `check_empty_values` at the start of 04 as well.
+- **Derived tables are not re-mapped.** A label change on a clustered/PDO file updates obs and
+  `uns["PDO_table"]`, but CSVs and plots already written by 04, PDO finding or the project
+  notebooks (e.g. glyco_by_condition) keep the old labels: run those again.
+- Files made before 2026-11-24 have no `uns["metadata_columns"]`: the diff then cannot tell
+  which columns were removed from metadata.csv.
+- Pim_mainrun: `metadata_20261126.csv` fills tissue_type (PDO) for TMA2 reg022 and TMA3 reg019,
+  so 04 (and PDO finding) must run again from the re-mapped 03.1 output. Checked in a scratch run
+  (2026-11-26): the 34 added cells change the z-score over all PDO cells and the SOM, so flowSOM_1.5
+  agrees in only 1899 and the metaclusters in 10811 of 78483 cells; MC numbers are permuted (e.g. old
+  MC03 -> new MC09 in 20877 cells). Any MC annotation and the glyco/marker tables must be redone. Also check with Pim
+  whether sample_origin "Thyroid" was removed on purpose for TMA3 reg001 and TMA4 reg003
+  (TMA1 reg002 keeps it).

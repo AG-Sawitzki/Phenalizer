@@ -22,6 +22,7 @@ CONVERTED = [
     "01_tissue_extractor.ipynb",
     "02.1_cell_segmentation_Mesmer.ipynb",
     "03.1_preprocessing.ipynb",
+    "03.2_update_metadata.ipynb",
     "04_clustering.ipynb",
 ]
 
