@@ -20,6 +20,7 @@ tissue_extraction:
   numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
   row_gap: 0.5
   region_map: true     # <slide>_region_map.png / _region_offsets.csv next to the region TIFFs
+  region_preview: true # after detection: <slide>_region_preview.png/.csv, crop boxes at `padding` (choose padding)
   # One entry per slide, by file name. Cutoffs from the old runs:
   #   HPC run 2026-09-02/08 (TMA2 was then named differently and sorted last; idx 0-8 = TMA1, TMA3-TMA10,
   #   confirmed by the region counts 42/46/44/44/41/46/47/47 of the region maps of 2026-11-25).

@@ -5,6 +5,7 @@
       numbering: rows        # y_then_x (default): old order; rows: left to right, top to bottom
       row_gap: 0.5           # rows: a new row starts where the centroid y jumps by > row_gap x median height
       region_map: true       # write <slide>_region_map.png and <slide>_region_offsets.csv
+      region_preview: true   # after detection: <slide>_region_preview.png/.csv, crop boxes at `padding`
 
 ``reader: tiles`` reads only the tiles that a region box touches, tile by tile. A tile that cannot be decoded
 (e.g. TMA5 page 91, tile 3247: ``IMCD_LZW_TABLE_TOO_SMALL``) is filled with 0 and logged; the rest of the
@@ -105,8 +106,8 @@ def region_boxes(tissueframe, region_ids, region_col, downscale_factor, padding,
 
 
 def flag_boxes(df, large=1.5):
-    """Flags per region: overlap (box overlaps another box), large (w, h or area > large x median),
-    multi_part (more than one tissue piece of >= 5% in the region)."""
+    """Flags per region: overlap (box overlaps another box), large (w, h or area > large x median;
+    ``large=None``: not checked), multi_part (more than one tissue piece of >= 5% in the region)."""
     med_w, med_h, med_a = df.w.median(), df.h.median(), (df.w * df.h).median()
     flags = []
     for i, r in df.iterrows():
@@ -115,7 +116,7 @@ def flag_boxes(df, large=1.5):
                 and r.y < q.y + q.h and q.y < r.y + r.h]
         if over:
             f.append("overlap:" + "/".join(map(str, over)))
-        if r.w > large * med_w or r.h > large * med_h or r.w * r.h > large * med_a:
+        if large is not None and (r.w > large * med_w or r.h > large * med_h or r.w * r.h > large * med_a):
             f.append("large")
         if r.n_parts > 1:
             f.append("multi_part")
@@ -136,22 +137,31 @@ def slide_overview(tif, factor=16):
     return g, W / g.shape[1], H / g.shape[0]
 
 
-def write_region_map(tif, boxes, file_tag, out_dir, title=None):
-    """Write <file_tag>_region_offsets.csv and <file_tag>_region_map.png (regions drawn on the slide)."""
-    from PIL import Image, ImageDraw, ImageFont
-
-    boxes = boxes.sort_values("region_id").copy()
-    boxes.insert(0, "region", [f"{file_tag}_reg{int(r):03d}" for r in boxes.region_id])
-    csv_path = os.path.join(out_dir, f"{file_tag}_region_offsets.csv")
-    boxes.to_csv(csv_path, index=False)
-    g, fx, fy = slide_overview(tif)
+def _fonts():
+    from PIL import ImageFont
     try:
-        F = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 28)
-        Fs = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22)
+        return (ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 28),
+                ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 22))
     except OSError:
-        F, Fs = ImageFont.load_default(size=28), ImageFont.load_default(size=22)
-    im = Image.fromarray(g).convert("RGB")
+        return ImageFont.load_default(size=28), ImageFont.load_default(size=22)
+
+
+def _draw_regions(g, fx, fy, boxes, header, inner=None, outline=None):
+    """Slide overview ``g`` (uint8) with the region boxes: thick box (cyan, red if flagged) with number and
+    flags; optional ``inner`` boxes (thin, grey: e.g. the tissue extent without padding) and ``outline``
+    (bool mask of the overview's size: e.g. the edges of the watershed mask, drawn yellow)."""
+    from PIL import Image, ImageDraw
+
+    F, Fs = _fonts()
+    rgb = np.dstack([g, g, g])
+    if outline is not None:
+        rgb[outline] = (255, 210, 0)
+    im = Image.fromarray(rgb)
     d = ImageDraw.Draw(im)
+    if inner is not None:
+        for r in inner.itertuples():
+            x0, y0 = r.x / fx, r.y / fy
+            d.rectangle([x0, y0, x0 + r.w / fx, y0 + r.h / fy], outline=(170, 170, 170), width=1)
     for r in boxes.itertuples():
         col = (255, 60, 60) if r.flags else (0, 220, 255)
         x0, y0 = r.x / fx, r.y / fy
@@ -159,11 +169,95 @@ def write_region_map(tif, boxes, file_tag, out_dir, title=None):
         d.text((x0 + 8, y0 + 6), f"{int(r.region_id):03d}", fill=col, font=F)
         if r.flags:
             d.text((x0 + 8, y0 + 38), r.flags, fill=col, font=Fs)
-    cv = Image.new("RGB", (max(im.width, 1200), im.height + 50), "white")
-    cv.paste(im, (0, 50))
+    top = 50 if "\n" not in header else 50 + 28 * header.count("\n")
+    cv = Image.new("RGB", (max(im.width, 1200), im.height + top), "white")
+    cv.paste(im, (0, top))
+    if "\n" in header:
+        ImageDraw.Draw(cv).multiline_text((10, 12), header, fill=(0, 55, 84), font=Fs, spacing=6)
+    else:
+        ImageDraw.Draw(cv).text((10, 12), header, fill=(0, 55, 84), font=Fs)
+    return cv
+
+
+def write_region_map(tif, boxes, file_tag, out_dir, title=None):
+    """Write <file_tag>_region_offsets.csv and <file_tag>_region_map.png (regions drawn on the slide)."""
+    boxes = boxes.sort_values("region_id").copy()
+    boxes.insert(0, "region", [f"{file_tag}_reg{int(r):03d}" for r in boxes.region_id])
+    csv_path = os.path.join(out_dir, f"{file_tag}_region_offsets.csv")
+    boxes.to_csv(csv_path, index=False)
+    g, fx, fy = slide_overview(tif)
     n_flag = int((boxes["flags"] != "").sum())
-    ImageDraw.Draw(cv).text((10, 12), f"{title or file_tag}: {len(boxes)} regions; red = flagged ({n_flag})",
-                            fill=(0, 55, 84), font=Fs)
+    cv = _draw_regions(g, fx, fy, boxes, f"{title or file_tag}: {len(boxes)} regions; red = flagged ({n_flag})")
     png_path = os.path.join(out_dir, f"{file_tag}_region_map.png")
     cv.save(png_path)
     return csv_path, png_path
+
+
+def mask_edges(tissueframe, region_col, downscale_factor, full_h, full_w, out_shape):
+    """Edges of the watershed regions (tissueframe pixels, downscaled grid) at the size ``out_shape``
+    of the slide overview: True where a pixel's region differs from its right or lower neighbour."""
+    from PIL import Image
+
+    gh, gw = -(-full_h // downscale_factor), -(-full_w // downscale_factor)
+    lab = np.zeros((gh, gw), np.int32)
+    t = tissueframe
+    lab[t["y"].astype(int).clip(0, gh - 1), t["x"].astype(int).clip(0, gw - 1)] = t[region_col].astype(np.int32)
+    big = np.asarray(Image.fromarray(lab).resize((out_shape[1], out_shape[0]), Image.NEAREST))
+    e = np.zeros(big.shape, bool)
+    e[:, :-1] |= big[:, :-1] != big[:, 1:]
+    e[:-1, :] |= big[:-1, :] != big[1:, :]
+    e[1:, :] |= e[:-1, :].copy()          # 2 px wide, visible when the PNG is scaled down
+    e[:, 1:] |= e[:, :-1].copy()
+    return e
+
+
+def write_region_preview(tif, tissueframe, region_col, downscale_factor, padding, file_tag, out_dir, title=None):
+    """Before extraction: <file_tag>_region_preview.png and .csv with the crop boxes at ``padding``.
+
+    Thick box = what will be cropped (padding included; red if it overlaps another box, is unusually
+    large or holds more than one tissue piece), thin grey box = the tissue extent (padding 0), yellow =
+    edges of the watershed mask. Use it to choose ``padding``: too wide and boxes run into neighbours,
+    and tight enough to keep close tissue pieces in separate crops.
+    """
+    s = tif.series[0]
+    H, W = s.levels[0].shape[-2:]
+    ids = sorted(int(r) for r in tissueframe[region_col].unique())
+    # no 'large' flag: all detected pieces are shown, specks included, so the median size means little
+    boxes = flag_boxes(region_boxes(tissueframe, ids, region_col, downscale_factor, padding, H, W), large=None)
+    tight = region_boxes(tissueframe, ids, region_col, downscale_factor, 0, H, W)
+    g, fx, fy = slide_overview(tif)
+    edges = mask_edges(tissueframe, region_col, downscale_factor, H, W, g.shape)
+    n_flag = int((boxes["flags"] != "").sum())
+    header = (f"{title or file_tag}: {len(boxes)} regions, padding {padding} px\n"
+              f"thick = crop box (red = overlap / more than one piece: {n_flag}), "
+              f"thin grey = tissue extent, yellow = watershed mask")
+    cv = _draw_regions(g, fx, fy, boxes, header, inner=tight, outline=edges)
+    out = boxes.copy()
+    out.insert(0, "region", [f"{file_tag}_reg{int(r):03d}" for r in out.region_id])
+    out.insert(len(out.columns) - 1, "padding", padding)
+    csv_path = os.path.join(out_dir, f"{file_tag}_region_preview.csv")
+    out.to_csv(csv_path, index=False)
+    png_path = os.path.join(out_dir, f"{file_tag}_region_preview.png")
+    cv.save(png_path)
+    return csv_path, png_path
+
+
+def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, downscale_factor, padding):
+    """write_region_preview for every detected slide; prints the flagged regions per slide."""
+    import tifffile
+
+    paths = []
+    for idx in sorted(tissueframes_sorted_by_idx):
+        fp = file_path[idx]
+        file_tag = os.path.splitext(os.path.basename(fp))[0]
+        with tifffile.TiffFile(fp) as tif:
+            csv_path, png_path = write_region_preview(tif, tissueframes_sorted_by_idx[idx], region_col,
+                                                      downscale_factor, padding, file_tag, out_dir,
+                                                      title=f"[{idx}] {os.path.basename(fp)}")
+        flagged = pd.read_csv(csv_path).fillna("")
+        flagged = flagged[flagged["flags"] != ""]
+        print(f"[{idx}] {png_path}")
+        for r in flagged.itertuples():
+            print(f"     reg{int(r.region_id):03d}: {r.flags}")
+        paths.append(png_path)
+    return paths
