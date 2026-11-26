@@ -818,7 +818,8 @@ def extract_regions_from_spec_table(
             }
         )
 
-    return pd.DataFrame(extraction_summary).sort_values("idx")
+    summary = pd.DataFrame(extraction_summary)
+    return summary.sort_values("idx") if len(summary) else summary   # empty: no slide had regions
 
 
 
@@ -981,7 +982,8 @@ def save_labelled_tissue_v2(
             }
         )
 
-    return pd.DataFrame(extraction_summary).sort_values("idx")
+    summary = pd.DataFrame(extraction_summary)
+    return summary.sort_values("idx") if len(summary) else summary   # empty: no slide had regions
 
 
 
