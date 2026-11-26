@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=x2_detect
 #SBATCH --time=12:00:00
-#SBATCH --mem=64G
+#SBATCH --mem=96G   # 64G was the exact peak of the first run (float64 copy of a slide in downscale_local_mean)
 #SBATCH --cpus-per-task=2
 #SBATCH --output=x2_detect_%j.log
 # Extractor v2, pass 1: tissue finding + region detection of all TopGut slides, NO extraction
