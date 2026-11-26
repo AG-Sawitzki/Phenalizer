@@ -450,6 +450,41 @@ def clustering_conflicts(adata, diff, meta=None, settings=None):
     return conflicts
 
 
+def preview_remap(adata, path, settings=None):
+    """Dry run of ``remap_metadata``: print the diff and what applying it would do. Changes nothing.
+
+    Returns (diff, stop), where ``stop`` lists the reasons ``remap_metadata`` would refuse
+    (empty value in a clustering.subset column; clustered AnnData with a change the clustering
+    depends on). Without ``settings`` only what a clustered file recorded can be checked.
+    """
+    meta = read_metadata(path)
+    diff = diff_metadata(adata, meta)
+    print(diff)
+    clustered = is_clustered(adata)
+    print(f"\nAnnData type: {'clustered (04 / PDO): label-only changes allowed' if clustered else '03.1 output'}")
+    if settings is None:
+        print("No settings given: clustering.subset/exclude/normalisation.scope of settings.yaml not checked.")
+    stop = []
+    conflicts = clustering_conflicts(adata, diff, meta, settings)
+    if conflicts:
+        if clustered:
+            stop.append(f"changes touch what the clustering depends on: {conflicts}; "
+                        "rerun 04 from the re-mapped 03.1 output")
+        else:
+            print(f"\n*** WARNING: changed column(s) used by the clustering: {conflicts}\n"
+                  "    After re-mapping, rerun 04 (its results from the old metadata are out of date).")
+    subset_cols = _subset_columns(settings, adata if clustered else None)
+    blocking = {r: [c for c in cols if c in subset_cols] for r, cols in diff.empty_after.items()}
+    blocking = {r: cols for r, cols in blocking.items() if cols}
+    if blocking:
+        stop.append(f"clustering.subset column(s) empty after re-mapping: {blocking}; fill them in the metadata file")
+    if stop:
+        print("\n*** Applying would STOP:\n" + "\n".join(f"    - {s}" for s in stop))
+    elif diff.has_changes:
+        print("\nApplying is possible.")
+    return diff, stop
+
+
 def _md5(path):
     h = hashlib.md5()
     with open(path, "rb") as f:
