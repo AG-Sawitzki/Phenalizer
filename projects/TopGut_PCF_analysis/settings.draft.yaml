@@ -20,16 +20,41 @@ tissue_extraction:
   numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
   row_gap: 0.5
   region_map: true     # <slide>_region_map.png / _region_offsets.csv next to the region TIFFs
-  # One entry per slide, by file name (the notebook lists the files with their idx).
-  # Cutoffs of the old run, by idx in the sorted file list of data_path:
-  #   idx 0-1: lower 0.003, upper 0.03
-  #   idx 2:   lower 0.003, upper 0.045   (TMA4: region 9 splits into two punches at upper 0.03)
-  #   idx 3:   lower 0.003, upper 0.03
-  #   idx 4-8: lower 0.002, upper 0.03
-  #   idx 9:   TMA2, not run on the HPC (extraction failed at page 4), cropped on WSL
-  # regions: leave out until the region-number plot / region_map.png was checked with the NEW numbering;
-  # the old specs ("1-42", "1-46", ...) refer to the old numbers. A slide without regions is only detected.
-  slides: {}
-    # <file name of idx 0>.qptiff:
-    #   lower_cutoff: 0.003
-    #   upper_cutoff: 0.03
+  # One entry per slide, by file name. Cutoffs from the old runs:
+  #   HPC run 2026-09-02/08 (TMA2 was then named differently and sorted last; idx 0-8 = TMA1, TMA3-TMA10,
+  #   confirmed by the region counts 42/46/44/44/41/46/47/47 of the region maps of 2026-11-25).
+  #   TMA2: WSL run (local_wsl/01_tissue_extractor.ipynb): 0.004 / 0.02, regions 1-46, padding 1.
+  # regions: leave out until the region-number plot was checked with the NEW numbering; the old specs
+  # (in the comments) refer to the old numbers. A slide without regions is only detected.
+  # TMA10: the old run planned 1-35, but only 6 region TIFFs exist on the HPC (kernel died 2026-09-08).
+  slides:
+    20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:   # old idx 0, old regions 1-42
+      lower_cutoff: 0.003
+      upper_cutoff: 0.03
+    20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                     # WSL run, old regions 1-46
+      lower_cutoff: 0.004
+      upper_cutoff: 0.02
+    20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff:                     # old idx 1, old regions 1-46
+      lower_cutoff: 0.003
+      upper_cutoff: 0.03
+    20260731_101X_ABC_HMB_bleach45minx2_TMA4_Scan1.er.qptiff:                     # old idx 2, old regions 1-44
+      lower_cutoff: 0.003
+      upper_cutoff: 0.045    # region 9 splits into two punches at 0.03
+    20260803_101X_ABC_HMB_bleach45minx2_TMA5_Scan1.er.qptiff:                     # old idx 3, old regions 1-44
+      lower_cutoff: 0.003
+      upper_cutoff: 0.03
+    20260808_101X_ABC_HMB_bleach45minx2_TMA6_Scan1.er.qptiff:                     # old idx 4, old regions 1-41
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+    20260812_101X_ABC_HMB_bleach45minx2_TMA7_Scan1.er.qptiff:                     # old idx 5, old regions 1-46
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+    20260817_101X_ABC_HMB_bleach45minx2_TMA8_Scan1.er.qptiff:                     # old idx 6, old regions 1-47
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+    20260821_101X_ABC_HMB_bleach45minx2_TMA9_Scan1.er.qptiff:                     # old idx 7, old regions 1-47
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+    20260825_101X_ABC_HMB_bleach45minx2_TMA10_Scan1.er.qptiff:                    # old idx 8, old regions 1-35
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
