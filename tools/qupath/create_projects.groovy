@@ -31,17 +31,26 @@ String IMAGES_DIR = ''      // e.g. 'D:/topgut/ome'   (forward slashes or double
 String PROJECTS_DIR = ''    // e.g. 'D:/topgut/qupath'; empty: next to IMAGES_DIR, named <IMAGES_DIR>_qupath
 
 // Annotation classes, "<layer>: <label>" (exported as "<layer>:<label>"). Colours as RGB.
-// integrity (layer 0): intact tissue pieces, numbered; break = torn/folded/missing tissue.
-// architecture (layer 1): lumen (wand tool), mucosa, submucosa.
+// integrity: tear = a LINE (polyline tool) along a tear, drawn past the tissue edge on both ends; the
+//   importer cuts the tissue along the tears and numbers the pieces itself (no piece areas to draw).
+// architecture: lumen (wand tool), mucosa, submucosa, lymphoid (follicles/aggregates), muscularis.
+// pathology: tissue state; adjacent_healthy, intestinal_metaplasia, dysplasia, carcinoma.
+// niche: niches around structures (own layer, may overlap architecture): perivascular.
 // exclude: areas to drop from the analysis (debris, antibody aggregates, out of focus).
+// A project made with an older version keeps its old classes (classes are only added): start a new
+// project folder for the new list.
 def CLASSES = []
-def pieceColors = [[230, 25, 75], [60, 180, 75], [255, 225, 25], [0, 130, 200], [245, 130, 48], [145, 30, 180],
-                   [70, 240, 240], [240, 50, 230], [210, 245, 60], [250, 190, 212], [0, 128, 128], [170, 110, 40]]
-pieceColors.eachWithIndex { c, i -> CLASSES << [String.format('integrity: piece_%02d', i + 1), c] }
-CLASSES << ['integrity: break', [255, 255, 255]]
+CLASSES << ['integrity: tear', [255, 255, 255]]
 CLASSES << ['architecture: lumen', [0, 200, 255]]
 CLASSES << ['architecture: mucosa', [255, 120, 0]]
 CLASSES << ['architecture: submucosa', [160, 80, 255]]
+CLASSES << ['architecture: lymphoid', [255, 176, 172]]           // BIH Hellrosa
+CLASSES << ['architecture: muscularis', [140, 86, 75]]           // tab20 brown
+CLASSES << ['pathology: adjacent_healthy', [0, 154, 169]]        // BIH Mineral
+CLASSES << ['pathology: intestinal_metaplasia', [157, 114, 32]]  // BIH Gold
+CLASSES << ['pathology: dysplasia', [234, 84, 81]]               // BIH Korall
+CLASSES << ['pathology: carcinoma', [175, 24, 33]]               // BIH Dunkelrot
+CLASSES << ['niche: perivascular', [120, 118, 182]]             // BIH Lavendel
 CLASSES << ['exclude: artifact', [128, 128, 128]]
 // ------------------------------------------------------------------
 
