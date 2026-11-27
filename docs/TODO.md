@@ -44,9 +44,8 @@
   and offsets from the extractor. Off by default; test_run unchanged.
 - TopGut re-extraction: `projects/TopGut_PCF_analysis/settings.draft.yaml` -> settings.yaml with the 10 slide
   names and cutoffs; check region_map.png per TMA, then set `regions:` with the new numbers; then re-run 02 ff.
-  ~1.6 TB of region TIFFs for 9 slides; staged on scratch, handed over to cephfs-2 (see below).
-- TMA2 on the HPC: first run tools/check_qptiff_tiles.py on the HPC copy (pages 3-5); if the copy is damaged,
-  copy the file again rather than living with a zeroed tile.
+  ~1.8 TB (1.94 TB decimal) of region TIFFs for the 10 slides; staged on scratch, handed over to cephfs-2 (see below).
+- TMA2 on the HPC: done, see "TopGut re-extraction" below (copy replaced, whole-file sha256 checked).
 - `tools/check_region_map.py` (branch topgut/eosinophil) duplicates the region-map drawing; let it use
   phenalizer/extract.py once both branches are merged.
 
@@ -64,8 +63,7 @@
   Exceptions, as expected: TMA5 page 91 (old: all 0 in all 44 regions; new: real signal, only tile 3247 in
   reg016 zeroed) and TMA10 regions without an old crop (old run: 6 of 35).
   Old -> new numbers per slide: `$RUN/compare_old_new.csv` on scratch (copy it before the purge).
-- Still to do: TMA2 (new copy, sha256 first); move the crops from scratch to storage (cephfs-2 is full);
-  the fragments (e.g. TMA4 4/5, TMA9 29/30); staging + verified move as part of the extractor.
+- Still to do: the fragments (e.g. TMA4 4/5, TMA9 29/30). (TMA2, staging + verified handover: done, below.)
 - Overlapping crops (region preview, padding 0, 2026-11-27): TMA8 027/028 (027 = haze artefact, no tissue),
   TMA9 029/030 (speck), TMA10 022/023 (broken-off piece of 022, real tissue). Kept separate on purpose (no
   merge: distances across the tear). But the overlapping stripe is in both crops, so its cells are segmented
@@ -74,8 +72,23 @@
 - Handover (2026-11-27): crops stay on scratch (staging) until checked, then `tools/hpc/x2_handover.sbatch
   TMA<n>` copies them to `qptiff/01_tissue_extract` (cephfs-2) with sha256 per file. The old crops of a slide
   must be removed there first (same names, old numbering; cephfs-2 is full anyway): the user's decision.
-- TMA2: new copy from D: on the HPC (2026-11-27), damaged one renamed to `...qptiff.damaged`. Check sha256,
-  then `x2_extract TMA2`, then `x2_compare TMA2 --old-padding 1` (old crops: WSL run, padding 1).
+- TMA2 (2026-11-27): new copy from D: on the HPC, the damaged one renamed to `...qptiff.damaged`. sha256 of the
+  WHOLE file = the D: copy (18ae770b5c44e9723a3c3515b60c35879f3dbfad6cf64ef69128c5abcfd0807b; damaged copy
+  44eccfe2...), so page 4 tile 5455 is byte for byte the D: version, which decodes. (That tile lies outside
+  every region, so the extraction never read it; no direct decode test on the HPC.)
+  `x2_extract TMA2`: 46 region TIFFs, 197G, no corrupt tiles. `x2_compare TMA2 --old-padding 1` (old crops: WSL
+  run, padding 1): 45 of 46 identical. The exception was a fault in the OLD crop: reg009 page 18, row 835,
+  columns 1727-4094 (2368 px, slide tiles 1420-1425) all 0 in the old crop; the source qptiff (read with plain
+  tifffile) has real values there (69-95) and equals the new crop exactly. The old reader lost part of a row
+  without any message; the tile reader would have logged it. Old TMA2 crops deleted afterwards.
+- Old crops: all 409 removed from `qptiff/01_tissue_extract` (the 6 small files kept). Old -> new numbers of
+  all 10 slides: `/data/cephfs-1/work/projects/sawitzki-topgut-pcf/extractor_v2_run/compare/`.
+- Handover of all 10 slides started 2026-11-27 (jobs 32227329-32227338, chained with afterok): ~1.94 TB into a
+  quota with ~2.38 TB free (handover_crops.py checks file-system free space, not the CephFS quota: check
+  `getfattr -n ceph.quota.max_bytes` / `ceph.dir.rbytes` on the project dir by hand).
+- Region previews: TMA2's was written by its extraction (code e778772) and goes over with the handover. The
+  other 9 slides were extracted before the preview existed: their previews are in
+  `extractor_v2_run/01_tissue_extract/` (detect run, work) and on D: `extractor_v2_test/previews/`.
 
 ## Metadata (phenalizer/metadata.py, 03.2_update_metadata)
 
