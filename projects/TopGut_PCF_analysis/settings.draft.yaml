@@ -27,8 +27,8 @@ tissue_extraction:
   #   confirmed by the region counts 42/46/44/44/41/46/47/47 of the region maps of 2026-11-25).
   #   TMA2: WSL run (local_wsl/01_tissue_extractor.ipynb): 0.004 / 0.02, regions 1-46, padding 1.
   # regions: in the NEW numbering (v2 detection of 2026-11-26: same counts as the old run). Small fragments
-  # (e.g. TMA4 4/5, TMA9 29/30) are extracted too and sorted out later. TMA2: no regions until the new copy
-  # is on the HPC and checked (the old one is ...qptiff.damaged).
+  # (e.g. TMA4 4/5, TMA9 29/30) are extracted too and sorted out later. TMA2: the new copy from D: (2026-11-27;
+  # the damaged one is ...qptiff.damaged); check its sha256 (18ae770b...) before extracting.
   # TMA10: the old run planned 1-35, but only 6 region TIFFs exist on the HPC (kernel died 2026-09-08).
   slides:
     20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:   # old idx 0, old regions 1-42
@@ -38,6 +38,7 @@ tissue_extraction:
     20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                     # WSL run, old regions 1-46
       lower_cutoff: 0.004
       upper_cutoff: 0.02
+      regions: "1-46"    # v2 detection 2026-11-26 (46 regions); new copy of the qptiff from D: (2026-11-27)
     20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff:                     # old idx 1, old regions 1-46
       lower_cutoff: 0.003
       upper_cutoff: 0.03

@@ -71,3 +71,8 @@
   merge: distances across the tear). But the overlapping stripe is in both crops, so its cells are segmented
   twice. To do (02/03): keep a cell only in the region whose watershed mask contains it (region offsets +
   the detection's region mask), or drop cells inside the other region's box.
+- Handover (2026-11-27): crops stay on scratch (staging) until checked, then `tools/hpc/x2_handover.sbatch
+  TMA<n>` copies them to `qptiff/01_tissue_extract` (cephfs-2) with sha256 per file. The old crops of a slide
+  must be removed there first (same names, old numbering; cephfs-2 is full anyway): the user's decision.
+- TMA2: new copy from D: on the HPC (2026-11-27), damaged one renamed to `...qptiff.damaged`. Check sha256,
+  then `x2_extract TMA2`, then `x2_compare TMA2 --old-padding 1` (old crops: WSL run, padding 1).

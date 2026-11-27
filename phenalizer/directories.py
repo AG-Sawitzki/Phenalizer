@@ -8,7 +8,7 @@ Which config file is used (first match wins):
    (detected by the existence of /data/cephfs-1), otherwise ``config.wsl.yaml``
 
 Required keys: ``root_path``, ``data_path``.
-Optional key: ``scratch_path``.
+Optional keys: ``scratch_path``, ``extract_stage_path``.
 
 Folder layout
 -------------
@@ -17,6 +17,13 @@ Folder layout
 * Without ``scratch_path`` (local layout): everything goes under ``root_path``.
 
 Both layouts are exactly what the per-project ``directories.py`` files did before.
+
+Staging (optional ``extract_stage_path``)
+-----------------------------------------
+Notebook 01 writes into ``tissue_extract_write_dir_01``: the staging folder if ``extract_stage_path`` is set
+(e.g. on scratch: fast, and a broken run never leaves half-written crops in storage), else
+``tissue_extract_dir_01``. All later notebooks read from ``tissue_extract_dir_01``. The checked crops are
+handed over with ``tools/handover_crops.py`` (copy, sha256 check, then optionally delete the staging copy).
 """
 import os
 from pathlib import Path
@@ -71,8 +78,13 @@ else:
     output_dir = root_path / "output"
     pickle_dir = segmentation_dir_02 / "04_Mesmer_segmentation_results"
 
+# Notebook 01 writes here (staging folder if extract_stage_path is set); later notebooks read tissue_extract_dir_01
+extract_stage_path = Path(conf["extract_stage_path"]) if conf.get("extract_stage_path") else None
+tissue_extract_write_dir_01 = extract_stage_path if extract_stage_path is not None else tissue_extract_dir_01
+
 # Create directories if they don't exist
 for directory in (
+    tissue_extract_write_dir_01,
     tissue_extract_dir_01,
     segmentation_dir_02,
     preprocessing_dir_03,

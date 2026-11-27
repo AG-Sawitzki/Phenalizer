@@ -39,6 +39,11 @@ Last updated 2026-11-24.
   `merge_overlapping: true` merges regions with overlapping boxes into one (lowest number). Off by default
   and keep it off unless the pieces belong together: merged pieces cannot be told apart in the data, and
   cell-cell distances would include distances across the tear (bias in the direction of the tear).
+- Staging of the crops: config key `extract_stage_path` (optional). Notebook 01 then writes to it
+  (`tissue_extract_write_dir_01`), all later notebooks read `tissue_extract_dir_01`. Hand over the checked
+  crops with `tools/handover_crops.py` (copy, sha256 per file, manifest; stops if old files of the slide are
+  still in the final folder). TopGut: staging on scratch (`/data/cephfs-1/scratch/...`, 10 TB, purged after
+  13 days; work has only 1 TB), handover to `qptiff/01_tissue_extract` on cephfs-2: there, not on work.
   Region numbers in `slides: regions:` belong to the numbering in use.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
