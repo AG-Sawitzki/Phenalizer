@@ -36,6 +36,9 @@ Last updated 2026-11-24.
   right, top to bottom; `row_gap`), `region_map: true` (`<slide>_region_map.png`, `<slide>_region_offsets.csv`).
   `region_preview: true`: right after detection (before extraction) `<slide>_region_preview.png/.csv`: crop boxes at
   `padding` on the slide, tissue extent and watershed mask edges, overlapping boxes red: for choosing `padding`.
+  `merge_overlapping: true` merges regions with overlapping boxes into one (lowest number). Off by default
+  and keep it off unless the pieces belong together: merged pieces cannot be told apart in the data, and
+  cell-cell distances would include distances across the tear (bias in the direction of the tear).
   Region numbers in `slides: regions:` belong to the numbering in use.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml

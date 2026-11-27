@@ -66,3 +66,8 @@
   Old -> new numbers per slide: `$RUN/compare_old_new.csv` on scratch (copy it before the purge).
 - Still to do: TMA2 (new copy, sha256 first); move the crops from scratch to storage (cephfs-2 is full);
   the fragments (e.g. TMA4 4/5, TMA9 29/30); staging + verified move as part of the extractor.
+- Overlapping crops (region preview, padding 0, 2026-11-27): TMA8 027/028 (027 = haze artefact, no tissue),
+  TMA9 029/030 (speck), TMA10 022/023 (broken-off piece of 022, real tissue). Kept separate on purpose (no
+  merge: distances across the tear). But the overlapping stripe is in both crops, so its cells are segmented
+  twice. To do (02/03): keep a cell only in the region whose watershed mask contains it (region offsets +
+  the detection's region mask), or drop cells inside the other region's box.

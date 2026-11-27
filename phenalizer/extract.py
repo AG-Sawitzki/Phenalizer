@@ -6,6 +6,7 @@
       row_gap: 0.5           # rows: a new row starts where the centroid y jumps by > row_gap x median height
       region_map: true       # write <slide>_region_map.png and <slide>_region_offsets.csv
       region_preview: true   # after detection: <slide>_region_preview.png/.csv, crop boxes at `padding`
+      merge_overlapping: false  # default: overlapping regions stay separate (shown red in the preview)
 
 ``reader: tiles`` reads only the tiles that a region box touches, tile by tile. A tile that cannot be decoded
 (e.g. TMA5 page 91, tile 3247: ``IMCD_LZW_TABLE_TOO_SMALL``) is filled with 0 and logged; the rest of the
@@ -240,6 +241,48 @@ def write_region_preview(tif, tissueframe, region_col, downscale_factor, padding
     png_path = os.path.join(out_dir, f"{file_tag}_region_preview.png")
     cv.save(png_path)
     return csv_path, png_path
+
+
+def merge_overlapping(file_path, tissueframes_sorted_by_idx, region_col, downscale_factor, padding):
+    """Merge regions whose crop boxes (at ``padding``) overlap into one region (the lowest number keeps
+    its number; the others disappear, so numbering gets gaps). Off by default (``merge_overlapping``):
+    merged pieces cannot be told apart later, e.g. a broken-off piece next to its core then adds distances
+    across the tear to every distance measurement. Returns (new dict of tissueframes, list of merges)."""
+    import tifffile
+
+    out, merges = {}, []
+    for idx in sorted(tissueframes_sorted_by_idx):
+        tf = tissueframes_sorted_by_idx[idx].copy()
+        with tifffile.TiffFile(file_path[idx]) as tif:
+            H, W = tif.series[0].levels[0].shape[-2:]
+        ids = sorted(int(r) for r in tf[region_col].unique())
+        b = region_boxes(tf, ids, region_col, downscale_factor, padding, H, W).set_index("region_id")
+        parent = {i: i for i in ids}
+
+        def find(i):
+            while parent[i] != i:
+                i = parent[i]
+            return i
+        for i in ids:
+            for j in ids:
+                if i < j:
+                    p, q = b.loc[i], b.loc[j]
+                    if p.x < q.x + q.w and q.x < p.x + p.w and p.y < q.y + q.h and q.y < p.y + p.h:
+                        a, c = find(i), find(j)
+                        parent[max(a, c)] = min(a, c)
+        mapping = {i: find(i) for i in ids}
+        groups = {}
+        for i, r in mapping.items():
+            groups.setdefault(r, []).append(i)
+        for r, g in groups.items():
+            if len(g) > 1:
+                merges.append(dict(idx=idx, file=os.path.basename(file_path[idx]), into=r, merged=g))
+                print(f"[{idx}] merged {g} -> {r} (crop boxes overlap at padding {padding})")
+        tf[region_col] = tf[region_col].astype(int).map(mapping)
+        out[idx] = tf
+    if not merges:
+        print("no overlapping crop boxes, nothing merged")
+    return out, merges
 
 
 def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, downscale_factor, padding):

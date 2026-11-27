@@ -47,6 +47,7 @@ DEFAULTS = {
         "row_gap": 0.5,                  # rows: new row where centroid y jumps > row_gap x median height
         "region_map": False,             # write <slide>_region_map.png and <slide>_region_offsets.csv
         "region_preview": False,         # after detection: <slide>_region_preview.png/.csv (boxes at padding)
+        "merge_overlapping": False,      # merge regions whose crop boxes overlap (off: pieces stay apart)
     },
     # asinh transform of raw intensities: arcsinh(raw / cf). Used by SPACEc's ArcSin in 03.1
     # (adata.X before z-scoring), the DAPI plots in 03.1/04 and asinh_layer_from_features.
@@ -186,6 +187,8 @@ def _check_and_merge(raw, path):
         raise SettingsError(f"{path}: tissue_extraction 'row_gap: {gap}' must be a number between 0 and 2 (e.g. 0.5).")
     if not isinstance(te["region_map"], bool):
         raise SettingsError(f"{path}: tissue_extraction 'region_map: {te['region_map']}' must be true or false.")
+    if not isinstance(te["merge_overlapping"], bool):
+        raise SettingsError(f"{path}: tissue_extraction 'merge_overlapping: {te['merge_overlapping']}' must be true or false.")
     if not isinstance(te["region_preview"], bool):
         raise SettingsError(f"{path}: tissue_extraction 'region_preview: {te['region_preview']}' must be true or false.")
 
