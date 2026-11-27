@@ -57,6 +57,15 @@ def out_dir(args, region):
     return os.path.join(args.out_root, ome.region_slide_stem(region))
 
 
+_colors = {}
+
+
+def colors_table(args):
+    if args.colors and "t" not in _colors:
+        _colors["t"] = ome.read_channel_colors(args.colors)
+    return _colors.get("t")
+
+
 def convert(args, region):
     stem = ome.region_slide_stem(region)
     src = os.path.join(args.crops, region + ".tif")
@@ -65,13 +74,13 @@ def convert(args, region):
         print(f"{region}: done, skipped")
         return "skipped"
     # not done (or --force): convert_region writes .part files and replaces .ome.tif / .json only at the end
-    offsets = os.path.join(args.crops, f"{stem}_region_offsets.csv")
+    offsets = args.offsets or os.path.join(args.crops, f"{stem}_region_offsets.csv")
     ome.convert_region(
         src, odir,
         qptiff_path=os.path.join(args.qptiff_dir, f"{stem}.qptiff"),
         channelnames_path=os.path.join(args.qptiff_dir, "channelnames.txt"),
         offsets_csv=offsets if os.path.isfile(offsets) else None,
-        names_source=args.names, maxworkers=args.workers, verify_pixels=not args.no_verify,
+        names_source=args.names, colors_table=colors_table(args), maxworkers=args.workers, verify_pixels=not args.no_verify,
         overwrite=True)
     if not os.path.isfile(offsets):
         print(f"WARNING: {offsets} missing: no slide offset in the metadata")
@@ -107,6 +116,9 @@ def main():
     ap.add_argument("--crops", required=True, help="folder with <slide>_regNNN.tif and <slide>_region_offsets.csv")
     ap.add_argument("--qptiff-dir", required=True, help="folder with <slide>.qptiff and channelnames.txt")
     ap.add_argument("--out-root", required=True, help="output root; files go to <out-root>/<slide>/")
+    ap.add_argument("--colors", help="colour table (marker, color_rgb_hex), e.g. projects/TopGut_PCF_analysis/channel_colors.csv; "
+                    "without it every channel is white except DAPI (blue)")
+    ap.add_argument("--offsets", help="region offsets csv (default: <crops>/<slide>_region_offsets.csv)")
     ap.add_argument("--regions", nargs="+")
     ap.add_argument("--region-list", action="append")
     ap.add_argument("--slide", nargs="+")

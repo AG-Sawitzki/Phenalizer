@@ -6,6 +6,8 @@ open as one multichannel image:
 
 * OME-XML, axes CYX (channels, not z or t), channel names from channelnames.txt, checked against the
   ``<Biomarker>`` of every full-resolution qptiff page;
+* channel display colours from a colour table (``read_channel_colors``; DAPI always blue, markers missing
+  from the table white); display metadata only, the pixel values are unchanged;
 * physical pixel size read from the source qptiff (XResolution/YResolution tag), never hard-coded;
 * tiled (512 px), lossless deflate, pyramid levels (2x2 mean, uint16) as SubIFDs down to <= 512 px;
 * written one channel at a time (peak memory ~ one channel plus encoder buffer);
@@ -113,6 +115,47 @@ def channel_names(n_pages, channelnames_path=None, qptiff_path=None, source="che
     return names
 
 
+DAPI_COLOR = "0000FF"   # DAPI is always shown blue, whatever the colour table says
+FALLBACK_COLOR = "FFFFFF"
+
+
+def read_channel_colors(path):
+    """``marker -> RRGGBB`` from a colour table (columns marker, color_rgb_hex; ``#`` lines are comments)."""
+    import pandas as pd
+    df = pd.read_csv(path, comment="#", dtype=str, skipinitialspace=True)
+    if not {"marker", "color_rgb_hex"} <= set(df.columns):
+        raise ConversionError(f"{path}: needs columns marker, color_rgb_hex")
+    if df.marker.duplicated().any():
+        raise ConversionError(f"{path}: duplicate markers {df.marker[df.marker.duplicated()].tolist()}")
+    colors = {}
+    for m, c in zip(df.marker.str.strip(), df.color_rgb_hex.str.strip().str.lstrip("#").str.upper()):
+        if not re.fullmatch(r"[0-9A-F]{6}", c):
+            raise ConversionError(f"{path}: {m}: colour {c!r} is not RRGGBB")
+        colors[m] = c
+    return colors
+
+
+def channel_colors(names, table=None):
+    """One RRGGBB per channel: from the table, DAPI always blue, missing markers white. Returns (colors, missing)."""
+    table = table or {}
+    out, missing = [], []
+    for n in names:
+        if n.upper() == "DAPI":
+            out.append(DAPI_COLOR)
+        elif n in table:
+            out.append(table[n])
+        else:
+            out.append(FALLBACK_COLOR)
+            missing.append(n)
+    return out, missing
+
+
+def ome_color(rrggbb):
+    """RRGGBB -> OME Channel Color (RGBA packed into a signed 32-bit int, alpha 255)."""
+    v = (int(rrggbb, 16) << 8) | 0xFF
+    return v - (1 << 32) if v >= 1 << 31 else v
+
+
 def region_offset(offsets_csv, unique_region):
     """Row of ``<slide>_region_offsets.csv`` for this region: dict with x, y, w, h (slide px)."""
     import pandas as pd
@@ -181,7 +224,7 @@ def is_done(out_dir, unique_region):
 
 
 def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_csv=None,
-                   names_source="check", maxworkers=None, verify_pixels=True, overwrite=False, log=print):
+                   names_source="check", colors_table=None, maxworkers=None, verify_pixels=True, overwrite=False, log=print):
     """Convert one region crop to ``<out_dir>/<unique_region>.ome.tif`` (+ ``.json``). Returns the sidecar dict."""
     import tifffile
 
@@ -218,6 +261,9 @@ def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_cs
         if offset and (offset["w"], offset["h"]) != (w, h):
             raise ConversionError(f"{src}: crop is {w}x{h}, offsets csv says {offset['w']}x{offset['h']}")
         names = channel_names(n, channelnames_path, qptiff_path, names_source)
+        colors, no_color = channel_colors(names, colors_table)
+        if colors_table is not None and no_color:
+            log(f"WARNING: no colour for {no_color} in the colour table: shown white")
         shapes = level_shapes(h, w)
 
         desc = f"{unique_region}: region of {slide}.qptiff, converted from {os.path.basename(src)}."
@@ -230,7 +276,7 @@ def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_cs
             "axes": "CYX",
             "Name": unique_region,
             "Description": desc,
-            "Channel": {"Name": names},
+            "Channel": {"Name": names, "Color": [ome_color(c) for c in colors]},
             "PhysicalSizeX": pixel_size[0], "PhysicalSizeXUnit": "µm",
             "PhysicalSizeY": pixel_size[1], "PhysicalSizeYUnit": "µm",
             "MapAnnotation": annot,
@@ -256,7 +302,7 @@ def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_cs
     verified = False
     if verify_pixels:
         try:
-            verify(src, part, names, pixel_size, shapes, log=log)
+            verify(src, part, names, pixel_size, shapes, colors=colors, log=log)
         except BaseException:
             os.remove(part)
             raise
@@ -277,6 +323,7 @@ def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_cs
         "pixel_size_um": list(pixel_size),
         "width": w, "height": h,
         "channels": names,
+        "channel_colors_rgb_hex": colors,
         "levels": [list(s[::-1]) for s in shapes],
         "tile": TILE,
         "compression": f"{COMPRESSION} level {COMPRESSION_LEVEL}",
@@ -292,7 +339,7 @@ def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_cs
     return meta
 
 
-def verify(src, ome, names, pixel_size, shapes, log=print):
+def verify(src, ome, names, pixel_size, shapes, colors=None, log=print):
     """Level 0 of ``ome`` equals the crop page by page; OME axes, names, pixel size and levels as written."""
     import tifffile
     with tifffile.TiffFile(src) as s, tifffile.TiffFile(ome) as o:
@@ -312,6 +359,10 @@ def verify(src, ome, names, pixel_size, shapes, log=print):
         got_names = [c.get("Name") for c in px.findall("ome:Channel", ns)]
         if got_names != names:
             raise ConversionError(f"{ome}: channel names differ from the ones written")
+        if colors is not None:
+            got = [int(c.get("Color")) for c in px.findall("ome:Channel", ns)]
+            if got != [ome_color(c) for c in colors]:
+                raise ConversionError(f"{ome}: channel colours differ from the ones written")
         for c, page in enumerate(s.pages):
             if not np.array_equal(ser.levels[0].pages[c].asarray(), page.asarray()):
                 raise ConversionError(f"{ome}: channel {c} ({names[c]}) differs from the crop")

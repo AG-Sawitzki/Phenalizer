@@ -1,0 +1,106 @@
+# Display colours per channel for the OME-TIFFs (tools/region_to_ome.py --colors). Display only: pixel values
+# are unchanged. Grouped by lineage; the markers viewed most get the strongest colours. DAPI is always blue
+# (0000FF, enforced by the converter); no other channel uses blue. Markers missing here are shown white.
+marker,group,color_rgb_hex
+DAPI,nuclei,0000FF
+Pan-Cytokeratin,epithelium,00FF00
+E-cadherin,epithelium,B0FF00
+b-Catenin1,epithelium,66CC33
+CD24,epithelium,33FF77
+CD44,epithelium,99FF66
+CD44v9,epithelium,4CAF50
+OLFM4,epithelium,00CC44
+SOX2,epithelium,88DD00
+TP63,epithelium,3CB371
+CHGA,epithelium,9ACD32
+DEFA5,epithelium,00E676
+ACE2,epithelium,76FF03
+MUC2,mucin_glycan,FFFF00
+MUC5AC,mucin_glycan,FFD700
+MUC6,mucin_glycan,E6C200
+MUC1,mucin_glycan,E6E600
+TFF2,mucin_glycan,FFEE88
+T antigen,mucin_glycan,F0E68C
+Tn antigen,mucin_glycan,DAA520
+STn antigen,mucin_glycan,EEDD44
+Lewis A,mucin_glycan,FFFF99
+Lewis B,mucin_glycan,CCCC00
+Lewis Y,mucin_glycan,FFE135
+SLeX,mucin_glycan,E8D27A
+SleA,mucin_glycan,E1C16E
+Sulfo-LeX,mucin_glycan,FADA5E
+TAG72,mucin_glycan,D4AF37
+H type 1,mucin_glycan,FFF44F
+SdisulfLacNac,mucin_glycan,C9B037
+CD45,immune,FF5050
+CD3e,t_nk,FF0000
+CD4,t_nk,FF8080
+CD8,t_nk,FF007F
+FOXP3,t_nk,DC143C
+CD45RO,t_nk,FF4D6A
+CD28,t_nk,FF6F91
+CD69,t_nk,E0115F
+CD127,t_nk,FF91A4
+CD161,t_nk,F26B8A
+CD57,t_nk,C41E3A
+CD56,t_nk,FF3355
+ncr1,t_nk,E34234
+tbet,t_nk,FF1A1A
+GATA3,t_nk,CC3344
+RORyt,t_nk,FF5C77
+Helios,t_nk,D9304F
+TOX,t_nk,B22222
+TCF-1,t_nk,FF7070
+TRG,t_nk,F75394
+ICOS,t_nk,E8476A
+CCR6,t_nk,FFA8B8
+CD103,t_nk,FF3B6B
+CD39,t_nk,D2506E
+CD107a,t_nk,FF6680
+CD19,b_plasma,FF00FF
+CD20,b_plasma,EE82EE
+CD79a,b_plasma,DA70D6
+CD38,b_plasma,C71585
+CD138,b_plasma,FF66FF
+CD40,b_plasma,BA55D3
+CD68,myeloid,FF8000
+CD163,myeloid,FFA040
+HLA-DR,myeloid,FFA500
+CD11b,myeloid,FF9933
+CD11c,myeloid,FFB366
+CD14,myeloid,E67300
+CD206,myeloid,FF6F00
+CD209,myeloid,F4A460
+MPO,myeloid,FF4500
+CD15,myeloid,FFAA00
+CD16,myeloid,E69500
+CD86,myeloid,CC7722
+CD117,myeloid,FF9F00
+FceRI,myeloid,FFB347
+clec9a,myeloid,F28500
+CD141,myeloid,E59400
+Galectin 10,myeloid,FF7518
+Siglec 8,myeloid,FF7F50
+Siglec1,myeloid,D2691E
+Siglec3,myeloid,FF8C69
+Siglec5/Siglec14,myeloid,E9967A
+Siglec7,myeloid,FFA07A
+Siglec9,myeloid,F08000
+Siglec 10,myeloid,CD853F
+CD31,stroma_vessel,00FFFF
+CD34,stroma_vessel,00CED1
+SMA,stroma_vessel,40E0D0
+Vimentin,stroma_vessel,7FFFD4
+Collagen IV,stroma_vessel,00BFBF
+Podoplanin,stroma_vessel,66FFFF
+Caveolin,stroma_vessel,20B2AA
+Galectin1,stroma_vessel,48D1CC
+ChAT,stroma_vessel,AFEEEE
+Ki67,state,FFFFFF
+PD-1,state,D9D9D9
+PD-L1,state,BFBFBF
+TIM3,state,E6E6E6
+HIF1A,state,A6A6A6
+CD147,state,C8C8C8
+Galectin9,state,DCDCDC
+Beta-actin,state,808080
