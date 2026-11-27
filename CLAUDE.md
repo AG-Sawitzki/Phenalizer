@@ -45,6 +45,11 @@ Last updated 2026-11-24.
   still in the final folder). TopGut: staging on scratch (`/data/cephfs-1/scratch/...`, 10 TB, purged after
   13 days; work has only 1 TB), handover to `qptiff/01_tissue_extract` on cephfs-2: there, not on work.
   Region numbers in `slides: regions:` belong to the numbering in use.
+- OME-TIFFs for QuPath/Fiji: `phenalizer/ome.py`, `tools/region_to_ome.py` (SLURM: `tools/hpc/ome_convert.sbatch`).
+  Crops are only read; output `<out-root>/<slide>/<unique_region>.ome.tif` + `.json` sidecar (slide offset,
+  pixel size, channels, verified). Colours: `projects/<name>/channel_colors.csv` (DAPI always blue).
+  QuPath scripts in `tools/qupath/`; classes `<layer>: <label>`, exported as `class: "<layer>:<label>"`.
+  See docs/EXTERNAL_TOOLS.md.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
