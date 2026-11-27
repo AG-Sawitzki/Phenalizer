@@ -3,7 +3,7 @@
 Pipeline: PhenoCycler qptiff -> SPACEc (Python) -> AnnData -> Seurat (R, for the R-based group).
 Python runs on two machines (HPC and WSL Ubuntu); everything is developed in this repo.
 Formal statistics happen in R; Python ends at tables and descriptive plots.
-Last updated 2026-11-24.
+Last updated 2026-11-26.
 
 ## Environment
 - Conda/micromamba env: `spacec`. Run everything in it (`micromamba run -n spacec python ...` on WSL).
@@ -49,9 +49,17 @@ Last updated 2026-11-24.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
   HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days); final results go to work.
-- Notebooks 01-04 in `notebooks/` are the masters. The copies in `projects/*/` are made by
+- Notebooks 01-04 (with 03.2) in `notebooks/` are the masters. The copies in `projects/*/` are made by
   `python3 tools/sync_notebooks.py` (`--check` reports drift). Never edit a pipeline notebook inside a
   project folder. Project-specific analyses go to `projects/<name>/project_notebooks/` (not synced).
+- Metadata (`phenalizer/metadata.py`): 03.1 reads `root_path/metadata.csv` (`read_metadata`) and maps it
+  by unique_region (`map_metadata`), and keeps a copy as `03_preprocessing/metadata_used_03_preprocessing.csv`.
+  Nothing numeric in 03.1 depends on it, so new metadata goes into the saved 03.1 output with
+  `03.2_update_metadata.ipynb` (diff first, then apply) or `tools/remap_metadata.py --h5ad --metadata [--apply]`;
+  no 03.1 rerun. The re-mapped file keeps its name (04 reads it unchanged); the old one becomes
+  `<name>.before_remap_<YYYYMMDD-HHMM>.h5ad`. A changed column used by `clustering.subset`, `.exclude` or
+  `.normalisation.scope` means: rerun 04. On a clustered/PDO AnnData only label changes are allowed
+  (otherwise refused: rerun 04 from the re-mapped 03.1 output). Self-test: `python tools/test_metadata.py`.
 - Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
   every new cell gets an `id`. Edit a notebook on one machine at a time.
 
@@ -67,7 +75,10 @@ Last updated 2026-11-24.
 - Cell names are unique: `<unique_region>_<Mesmer label>` (label = mask label in the segmentation).
 - `obs`: `DAPI` (asinh), `x`, `y` (TIFF pixel coordinates; not in obsm), `area`, `unique_region`,
   `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns.
-- `uns`: `metadata_columns`, `cluster_subset`, `normalisation`.
+  Metadata columns can be re-mapped later (03.2); the clustering may then be older than the metadata.
+- `uns`: `metadata_columns`, `cluster_subset`, `normalisation`, `metadata_remap` (only after a re-mapping:
+  `{"001": {date, path, md5 of the csv, changed_regions {column: [unique_region]}, added_columns,
+  removed_columns}, "002": ...}`; in a PDO file `PDO_table`'s metadata columns are re-mapped too).
 - Marker names use dots in the AnnData (`Tn.antigen`), spaces in CSVs and channelnames.txt.
 - Older files: no asinh layer (use `phenalizer.preprocessing.asinh_layer_from_features`), X = per-region
   z-score taken before the noise filter, cell names repeat across regions (match by region and x/y).
@@ -112,4 +123,6 @@ Last updated 2026-11-24.
     after which flagged cells are clustered separately and noise is dropped with `clustering.exclude`
     only afterwards, so that a usable cluster (e.g. eosinophils) is not deleted;
   - normalise again after every removal of cells (the normalisation step in 04);
+  - empty metadata values only warn (listed at the end of 03.1 and in 03.2); they stop 03.1/03.2 only
+    when the column is used by `clustering.subset`, because 04 would leave those cells out silently;
   - cell filters are per project on purpose (organoids and FFPE tissue differ).

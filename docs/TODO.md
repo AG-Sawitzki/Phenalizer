@@ -40,11 +40,11 @@
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 
-- Done (branch feature/extractor-v2): tile-wise reader with per-tile error log, row numbering, region map
+- Done, merged into main 2026-11-27: tile-wise reader with per-tile error log, row numbering, region map
   and offsets from the extractor. Off by default; test_run unchanged.
 - TopGut re-extraction: `projects/TopGut_PCF_analysis/settings.draft.yaml` -> settings.yaml with the 10 slide
   names and cutoffs; check region_map.png per TMA, then set `regions:` with the new numbers; then re-run 02 ff.
-  Writes ~2 TB of region TIFFs to cephfs-2 (46 x ~4.7 GB per TMA).
+  ~1.6 TB of region TIFFs for 9 slides; staged on scratch, handed over to cephfs-2 (see below).
 - TMA2 on the HPC: first run tools/check_qptiff_tiles.py on the HPC copy (pages 3-5); if the copy is damaged,
   copy the file again rather than living with a zeroed tile.
 - `tools/check_region_map.py` (branch topgut/eosinophil) duplicates the region-map drawing; let it use
@@ -76,3 +76,25 @@
   must be removed there first (same names, old numbering; cephfs-2 is full anyway): the user's decision.
 - TMA2: new copy from D: on the HPC (2026-11-27), damaged one renamed to `...qptiff.damaged`. Check sha256,
   then `x2_extract TMA2`, then `x2_compare TMA2 --old-padding 1` (old crops: WSL run, padding 1).
+
+## Metadata (phenalizer/metadata.py, 03.2_update_metadata)
+
+Done 2026-11-26: metadata can be re-mapped into an existing AnnData without rerunning 03.1
+(notebook 03.2 or `tools/remap_metadata.py`), logged in `uns["metadata_remap"]`. Open points:
+
+- **04 does not check empty subset values itself.** `clustering.subset` compares values as text,
+  so an empty value becomes "nan" and the cells drop out silently. 03.1 and 03.2 now stop in that
+  case, but a file from before 2026-11-26 or an edited AnnData can still reach 04 that way.
+  Idea: call `check_empty_values` at the start of 04 as well.
+- **Derived tables are not re-mapped.** A label change on a clustered/PDO file updates obs and
+  `uns["PDO_table"]`, but CSVs and plots already written by 04, PDO finding or the project
+  notebooks (e.g. glyco_by_condition) keep the old labels: run those again.
+- Files made before 2026-11-24 have no `uns["metadata_columns"]`: the diff then cannot tell
+  which columns were removed from metadata.csv.
+- Pim_mainrun: `metadata_20261126.csv` fills tissue_type (PDO) for TMA2 reg022 and TMA3 reg019,
+  so 04 (and PDO finding) must run again from the re-mapped 03.1 output. Checked in a scratch run
+  (2026-11-26): the 34 added cells change the z-score over all PDO cells and the SOM, so flowSOM_1.5
+  agrees in only 1899 and the metaclusters in 10811 of 78483 cells; MC numbers are permuted (e.g. old
+  MC03 -> new MC09 in 20877 cells). Any MC annotation and the glyco/marker tables must be redone. Also check with Pim
+  whether sample_origin "Thyroid" was removed on purpose for TMA3 reg001 and TMA4 reg003
+  (TMA1 reg002 keeps it).
