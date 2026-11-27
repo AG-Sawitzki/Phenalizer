@@ -212,10 +212,13 @@ def tissue_finding_overview_all_files(
 
         print(f"Processing: {os.path.basename(active_file_path)}")
 
+        # running maximum: the same image as np.max(np.stack(pages)), with one page in memory instead of all
+        combined = None
         with tifffile.TiffFile(active_file_path) as tif:
-            pages = [tif.pages[i].asarray() for i in slice_indices]
-
-        combined = np.max(np.stack(pages, axis=0), axis=0)
+            for i in slice_indices:
+                page = tif.pages[i].asarray()
+                combined = page if combined is None else np.maximum(combined, page, out=combined)
+                del page
 
         dna_small = downscale_local_mean(combined, (downscale_factor, downscale_factor))
         dna_filtered = gaussian(dna_small, sigma=sigma)
@@ -305,6 +308,8 @@ def detect_tissue_ROIs(
     cutoff_table,
     default_cutoffs=None,
     output_filename="TMA_layout_all_qptiff_side_by_side_v2.png",
+    numbering="y_then_x",
+    row_gap=0.5,
 ):
     """
     Run tissue detection on one or more qptiff files, sort ROI labels, and save a
@@ -324,6 +329,12 @@ def detect_tissue_ROIs(
         Fallback cutoffs for indices not explicitly listed in cutoff_table.
     output_filename : str
         Name of the combined ROIs layout image saved in tissue_extract_dir_01.
+    numbering : str
+        "y_then_x" (default): regions sorted by centroid y, then x (the old order, rows can mix).
+        "rows": left to right within rows, rows top to bottom (phenalizer.extract.number_by_rows).
+    row_gap : float
+        "rows" only: a new row starts where the centroid y jumps by more than row_gap x the median
+        region height.
 
     Returns
     -------
@@ -439,17 +450,25 @@ def detect_tissue_ROIs(
     for ax, idx in zip(axes, idx_list):
         tissueframe = tissueframes_by_idx[idx].copy()
 
-        centroids = (
-            tissueframe.groupby("region1")[["x", "y"]].mean().reset_index()
-        )
-        centroids_sorted = (
-            centroids.sort_values(["y", "x"], ascending=[True, True]).reset_index(drop=True)
-        )
-        centroids_sorted["region1_new"] = np.arange(1, len(centroids_sorted) + 1)
+        if numbering == "rows":
+            from .extract import number_by_rows
+            region_map, rows_df = number_by_rows(tissueframe, "region1", row_gap)
+            print(f"[{idx}] numbering by rows: {rows_df['row'].nunique()} rows, "
+                  f"cores per row {rows_df.groupby('row').size().tolist()}")
+        elif numbering == "y_then_x":
+            centroids = (
+                tissueframe.groupby("region1")[["x", "y"]].mean().reset_index()
+            )
+            centroids_sorted = (
+                centroids.sort_values(["y", "x"], ascending=[True, True]).reset_index(drop=True)
+            )
+            centroids_sorted["region1_new"] = np.arange(1, len(centroids_sorted) + 1)
 
-        region_map = dict(
-            zip(centroids_sorted["region1"], centroids_sorted["region1_new"])
-        )
+            region_map = dict(
+                zip(centroids_sorted["region1"], centroids_sorted["region1_new"])
+            )
+        else:
+            raise ValueError(f"numbering must be 'y_then_x' or 'rows', not {numbering!r}")
         tissueframe["region1"] = tissueframe["region1"].map(region_map).astype(int)
         tissueframes_sorted_by_idx[idx] = tissueframe
 
@@ -541,6 +560,8 @@ def extract_regions_from_spec_table(
     padding=50,
     downscale_factor=64,
     default_region_spec=None,
+    reader="page",
+    region_map=False,
 ):
     """
     Extract selected region crops from one or more qptiff files.
@@ -563,6 +584,12 @@ def extract_regions_from_spec_table(
         Downscale factor used to create tissueframe coordinates.
     default_region_spec : str | None
         Optional fallback spec for indices missing from region_spec_table.
+    reader : str
+        "page" (default): decode each full page; a page that fails is written as zeros.
+        "tiles": decode only the tiles inside the region box; a tile that fails is written as zeros
+        and logged in <slide>_corrupt_tiles.csv (phenalizer.extract.TileReader). Same pixels otherwise.
+    region_map : bool
+        Also write <slide>_region_offsets.csv and <slide>_region_map.png (positions on the slide, flags).
 
     Returns
     -------
@@ -570,7 +597,10 @@ def extract_regions_from_spec_table(
         Extraction summary with one row per processed file index.
     """
     from tqdm.notebook import tqdm
+    from . import extract as ex
 
+    if reader not in ex.READERS:
+        raise ValueError(f"reader must be one of {ex.READERS}, not {reader!r}")
     n_files = len(file_path)
     bad_idx = region_spec_table.loc[
         ~region_spec_table["idx"].between(0, n_files - 1), "idx"
@@ -644,6 +674,18 @@ def extract_regions_from_spec_table(
 
         all_corrupted_pages = set()  # Track all corrupted pages for this file
         failed_regions = []
+        bad_tiles = []               # reader="tiles": one row per tile that could not be decoded
+
+        if region_map:
+            boxes = ex.flag_boxes(ex.region_boxes(tissueframe, selected_region_ids, region_col,
+                                                  downscale_factor, padding, full_h, full_w))
+            with tifffile.TiffFile(active_file_path) as tif:
+                csv_path, png_path = ex.write_region_map(tif, boxes, file_tag, tissue_extract_dir_01,
+                                                         title=active_file)
+            print(f"  region map: {png_path}")
+            flagged = boxes[boxes["flags"] != ""]
+            if len(flagged):
+                print("  flagged regions:\n" + flagged[["region_id", "w", "h", "n_parts", "flags"]].to_string(index=False))
 
         for region_num, (region_id, row) in enumerate(tissueframe2_sel.iterrows(), start=1):
             ymin = int(max(0, int(row["y"]["min"]) * downscale_factor - padding))
@@ -668,6 +710,7 @@ def extract_regions_from_spec_table(
 
             try:
                 with tifffile.TiffFile(active_file_path) as tif:
+                    tile_reader = ex.TileReader(tif) if reader == "tiles" else None
                     with tifffile.TiffWriter(out_path, bigtiff=needs_bigtiff) as writer:
                         for page_idx in tqdm(
                             full_res_page_indices,
@@ -675,18 +718,27 @@ def extract_regions_from_spec_table(
                             unit="ch",
                             leave=False,
                         ):
-                            try:
-                                page = _read_tiff_page_safe(tif, page_idx)
-                                crop = page[ymin:ymax, xmin:xmax]
-                            except Exception as e:
-                                # Handle corrupted/wrongly compressed pages by filling with zeros
-                                # Keep the page in output to maintain consistent page count
-                                crop_h_local = ymax - ymin
-                                crop_w_local = xmax - xmin
-                                crop = np.zeros((crop_h_local, crop_w_local), dtype=sample_dtype)
-                                corrupted_pages.append(page_idx)
-                                all_corrupted_pages.add(page_idx)
-                                print(f"  WARNING: Page {page_idx} corrupted (filled with zeros): {type(e).__name__}: {str(e)[:100]}")
+                            if tile_reader is not None:
+                                crop, failed = tile_reader.crop(page_idx, ymin, ymax, xmin, xmax)
+                                for f in failed:
+                                    f.update(region_id=int(region_id), region_y0=f["slide_y0"] - ymin,
+                                             region_x0=f["slide_x0"] - xmin)
+                                    print(f"  WARNING: page {page_idx}, tile {f['tile']} unreadable "
+                                          f"(filled with zeros): {f['error'][:100]}")
+                                bad_tiles += failed
+                            else:
+                                try:
+                                    page = _read_tiff_page_safe(tif, page_idx)
+                                    crop = page[ymin:ymax, xmin:xmax]
+                                except Exception as e:
+                                    # Handle corrupted/wrongly compressed pages by filling with zeros
+                                    # Keep the page in output to maintain consistent page count
+                                    crop_h_local = ymax - ymin
+                                    crop_w_local = xmax - xmin
+                                    crop = np.zeros((crop_h_local, crop_w_local), dtype=sample_dtype)
+                                    corrupted_pages.append(page_idx)
+                                    all_corrupted_pages.add(page_idx)
+                                    print(f"  WARNING: Page {page_idx} corrupted (filled with zeros): {type(e).__name__}: {str(e)[:100]}")
 
                             try:
                                 writer.write(
@@ -741,8 +793,19 @@ def extract_regions_from_spec_table(
                     f"id={region_id} [{ymin}:{ymax}, {xmin}:{xmax}]"
                 )
 
+        tiles_note = {}
+        if reader == "tiles":
+            log_path = os.path.join(tissue_extract_dir_01, f"{file_tag}_corrupt_tiles.csv")
+            if bad_tiles:
+                pd.DataFrame(bad_tiles).to_csv(log_path, index=False)
+                print(f"  {len(bad_tiles)} unreadable tile(s) filled with zeros, listed in {log_path}")
+            elif os.path.exists(log_path):
+                os.remove(log_path)   # from an earlier run
+            tiles_note = {"corrupt_tiles": len(bad_tiles)}
+
         extraction_summary.append(
             {
+                **tiles_note,
                 "idx": idx,
                 "file": active_file,
                 "region_spec": region_spec,
@@ -755,7 +818,8 @@ def extract_regions_from_spec_table(
             }
         )
 
-    return pd.DataFrame(extraction_summary).sort_values("idx")
+    summary = pd.DataFrame(extraction_summary)
+    return summary.sort_values("idx") if len(summary) else summary   # empty: no slide had regions
 
 
 
@@ -918,7 +982,8 @@ def save_labelled_tissue_v2(
             }
         )
 
-    return pd.DataFrame(extraction_summary).sort_values("idx")
+    summary = pd.DataFrame(extraction_summary)
+    return summary.sort_values("idx") if len(summary) else summary   # empty: no slide had regions
 
 
 

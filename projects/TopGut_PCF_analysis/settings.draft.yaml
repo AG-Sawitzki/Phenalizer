@@ -1,0 +1,73 @@
+# DRAFT for the re-extraction of the 10 TopGut TMAs with extractor v2 (01_tissue_extractor, master notebook).
+# Rename to settings.yaml when the project switches to the master notebooks (tools/sync_notebooks.py then
+# copies the master notebooks into this folder, replacing the project's own 01-04).
+#
+# Values taken from this project's own 01_tissue_extractor.ipynb (HPC run of 2026-09-02/08).
+
+project:
+  sample_type: tissue (FFPE TMA cores)
+  run_tag: "20261125"
+
+# ---------------------------------------------------------------- 01 tissue extractor
+tissue_extraction:
+  channels: [DAPI, Pan-Cytokeratin, E-cadherin, Podoplanin, CD147, SMA, Siglec1, Beta-actin]
+  sigma: 5
+  histogram_bins: 150
+  histogram_clip_percentile: 60
+  padding: 0
+  # extractor v2
+  reader: tiles        # only the tiles inside each region; a corrupt tile is zeroed and logged, not the page
+  numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
+  row_gap: 0.5
+  region_map: true     # <slide>_region_map.png / _region_offsets.csv next to the region TIFFs
+  region_preview: true # after detection: <slide>_region_preview.png/.csv, crop boxes at `padding` (choose padding)
+  merge_overlapping: false  # default: overlapping regions (broken-off pieces) stay separate, shown red in the preview
+  # One entry per slide, by file name. Cutoffs from the old runs:
+  #   HPC run 2026-09-02/08 (TMA2 was then named differently and sorted last; idx 0-8 = TMA1, TMA3-TMA10,
+  #   confirmed by the region counts 42/46/44/44/41/46/47/47 of the region maps of 2026-11-25).
+  #   TMA2: WSL run (local_wsl/01_tissue_extractor.ipynb): 0.004 / 0.02, regions 1-46, padding 1.
+  # regions: in the NEW numbering (v2 detection of 2026-11-26: same counts as the old run). Small fragments
+  # (e.g. TMA4 4/5, TMA9 29/30) are extracted too and sorted out later. TMA2: the new copy from D: (2026-11-27;
+  # the damaged one is ...qptiff.damaged); check its sha256 (18ae770b...) before extracting.
+  # TMA10: the old run planned 1-35, but only 6 region TIFFs exist on the HPC (kernel died 2026-09-08).
+  slides:
+    20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:   # old idx 0, old regions 1-42
+      lower_cutoff: 0.003
+      upper_cutoff: 0.03
+      regions: "1-42"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                     # WSL run, old regions 1-46
+      lower_cutoff: 0.004
+      upper_cutoff: 0.02
+      regions: "1-46"    # v2 detection 2026-11-26 (46 regions); new copy of the qptiff from D: (2026-11-27)
+    20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff:                     # old idx 1, old regions 1-46
+      lower_cutoff: 0.003
+      upper_cutoff: 0.03
+      regions: "1-46"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260731_101X_ABC_HMB_bleach45minx2_TMA4_Scan1.er.qptiff:                     # old idx 2, old regions 1-44
+      lower_cutoff: 0.003
+      upper_cutoff: 0.045    # region 9 splits into two punches at 0.03
+      regions: "1-44"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260803_101X_ABC_HMB_bleach45minx2_TMA5_Scan1.er.qptiff:                     # old idx 3, old regions 1-44
+      lower_cutoff: 0.003
+      upper_cutoff: 0.03
+      regions: "1-44"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260808_101X_ABC_HMB_bleach45minx2_TMA6_Scan1.er.qptiff:                     # old idx 4, old regions 1-41
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+      regions: "1-41"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260812_101X_ABC_HMB_bleach45minx2_TMA7_Scan1.er.qptiff:                     # old idx 5, old regions 1-46
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+      regions: "1-46"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260817_101X_ABC_HMB_bleach45minx2_TMA8_Scan1.er.qptiff:                     # old idx 6, old regions 1-47
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+      regions: "1-47"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260821_101X_ABC_HMB_bleach45minx2_TMA9_Scan1.er.qptiff:                     # old idx 7, old regions 1-47
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+      regions: "1-47"    # all regions of the v2 detection (2026-11-26), fragments checked later
+    20260825_101X_ABC_HMB_bleach45minx2_TMA10_Scan1.er.qptiff:                    # old idx 8, old regions 1-35
+      lower_cutoff: 0.002
+      upper_cutoff: 0.03
+      regions: "1-35"    # all regions of the v2 detection (2026-11-26), fragments checked later

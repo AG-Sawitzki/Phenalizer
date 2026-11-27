@@ -30,6 +30,21 @@ Last updated 2026-11-24.
     `scope: all | unique_region | <obs column>`. `method: none`: cluster on asinh as is.
   - `clustering.run_label` goes into the 04 output names, so several runs per project don't overwrite
     each other; `settings.clustered_h5ad_name()` gives the file name.
+- Extractor v2 (`phenalizer/extract.py`, notebook 01), off by default: `tissue_extraction.reader: tiles`
+  (decode only the tiles of each region; an unreadable tile is zeroed and listed in
+  `<slide>_corrupt_tiles.csv`, instead of zeroing the page in every region), `numbering: rows` (left to
+  right, top to bottom; `row_gap`), `region_map: true` (`<slide>_region_map.png`, `<slide>_region_offsets.csv`).
+  `region_preview: true`: right after detection (before extraction) `<slide>_region_preview.png/.csv`: crop boxes at
+  `padding` on the slide, tissue extent and watershed mask edges, overlapping boxes red: for choosing `padding`.
+  `merge_overlapping: true` merges regions with overlapping boxes into one (lowest number). Off by default
+  and keep it off unless the pieces belong together: merged pieces cannot be told apart in the data, and
+  cell-cell distances would include distances across the tear (bias in the direction of the tear).
+- Staging of the crops: config key `extract_stage_path` (optional). Notebook 01 then writes to it
+  (`tissue_extract_write_dir_01`), all later notebooks read `tissue_extract_dir_01`. Hand over the checked
+  crops with `tools/handover_crops.py` (copy, sha256 per file, manifest; stops if old files of the slide are
+  still in the final folder). TopGut: staging on scratch (`/data/cephfs-1/scratch/...`, 10 TB, purged after
+  13 days; work has only 1 TB), handover to `qptiff/01_tissue_extract` on cephfs-2: there, not on work.
+  Region numbers in `slides: regions:` belong to the numbering in use.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
