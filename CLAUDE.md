@@ -50,6 +50,9 @@ Last updated 2026-11-24.
   pixel size, channels, verified). Colours: `projects/<name>/channel_colors.csv` (DAPI always blue).
   QuPath scripts in `tools/qupath/`; classes `<layer>: <label>`, exported as `class: "<layer>:<label>"`.
   See docs/EXTERNAL_TOOLS.md.
+- QuPath annotations -> cells: `phenalizer/annotations.py`, `tools/import_annotations.py` (writes an h5ad copy
+  with `ann_*` obs columns, `uns["annotations"]`, CSVs, QC PNGs). Tears are lines; pieces come from splitting
+  the cells along them (no tear = one piece). Tests: `python -m unittest tests.test_annotations`.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
