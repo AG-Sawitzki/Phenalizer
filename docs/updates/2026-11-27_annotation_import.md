@@ -42,7 +42,7 @@ settings or outputs, so no test_run re-verification. Label masks (step 3) are no
 - Delaunay on cell centres per region; an edge is cut where its segment meets a lumen interior
   (STRtree + DE-9IM). Optional, off by default: cut edges across tear lines (`--cut-tears`), cut edges
   longer than `--max-edge-px`. Every edge keeps its cut reason (edge CSV).
-- Multi-source BFS: `hops_to_<target>` (int, -1 = unreachable); `dist_to_<target>_px` = Euclidean distance
+- Multi-source BFS: `hops_to_<target>` (int, -1 = unreachable, -2 = cell in an `exclude` area: left out of the graph, the area cuts edges like a lumen); `dist_to_<target>_px` = Euclidean distance
   to the nearest target within the same `ann_integrity_piece` (NaN across pieces).
 - Targets for now: lining cells (centroid within N px of a lumen edge), marker-positive (asinh > threshold
   or quantile). Ring test: opposite cells of a 40-cell ring around a lumen are 20 hops apart, 2 without it.
