@@ -68,6 +68,9 @@ the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop 
   overlap; where they do, the cell gets the label that ranks first
   (architecture: lumen > lymphoid > mucosa > submucosa > muscularis; pathology: carcinoma > dysplasia >
   intestinal metaplasia > adjacent healthy).
+* `background: auto` (if present) is computed, not drawn: glass and air with no signal in any channel. Correct it
+  where it is wrong (brush with Alt removes, brush adds), but don't redraw it; lumens with blood or mucus are
+  not in it and still need `architecture` areas.
 * Draw only what you are sure of. Cells outside every area of a layer get no label for that layer.
 * Lumen with the **wand tool**: pick a channel combination where the
   lumen stands out (e.g. DAPI + Pan-Cytokeratin + E-cadherin).
