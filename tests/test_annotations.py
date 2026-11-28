@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import LineString, MultiPolygon, Polygon
 
 from phenalizer import annotations as ann
 
@@ -591,6 +591,38 @@ class TestTearsAndPieces(TmpDir):
                                      feature("z", zig, "integrity:tear")])
         self.assertTrue(any("cross 3 times" in w for w in rep["warnings"]))
         self.assertGreater(rep["per_region"][0]["n_pieces"], 2)          # slivers between the lines
+
+    def test_t_junction_on_a_slanted_tear_closes(self):
+        # an extension meeting a slanted line: the meeting point is computed in floating point and can miss the
+        # line by rounding; without the overshoot about half of these T-junctions stayed open (2 pieces, not 3)
+        xs, ys = np.meshgrid(np.arange(0, 201, 8), np.arange(0, 97, 8))
+        px, py = xs.ravel() + 0.5, ys.ravel() + 0.5
+        rng = np.random.default_rng(1)
+        for _ in range(40):
+            a, b, xv = rng.uniform(20, 40), rng.uniform(60, 80), rng.uniform(60, 140)
+            slanted = LineString([(-20, a), (230, b)])
+            from_below = LineString([(xv, 120), (xv, 90)])            # ends below the slanted line
+            _, info = ann.tear_pieces(px, py, [slanted, from_below])
+            self.assertEqual(info["n_pieces"], 3, (a, b, xv))
+
+    def test_end_at_the_frame_is_not_extended_along_it(self):
+        # the line reaches the frame (bottom = y 111) and its last 40 px run along it: joined to the frame,
+        # not extended 340 px along the edge past the cell at (450, 105)
+        hook = {"type": "LineString", "coordinates": [[250, -10], [250, 110], [290, 110]]}
+        col, rep, _ = self.run_with([feature("t", hook, "integrity:tear")], points=self.pts + [(450, 105)])
+        self.assertEqual(self.counts(col), {"piece_01": 338, "piece_02": 149})
+        t = rep["tears"][0]
+        self.assertIn("(290, 110) +1 px", t["extensions"])
+        self.assertEqual(t["extension_cells_passed"], 0)
+        self.assertFalse(any("passes" in w for w in rep["warnings"]))
+
+    def test_tear_crossing_itself_warned(self):
+        loop = {"type": "LineString", "coordinates": [[100, -50], [100, 60], [150, 60], [150, 30], [50, 30]]}
+        col, rep, _ = self.run_with([feature("t", loop, "integrity:tear")])
+        self.assertTrue(any("crosses itself" in w for w in rep["warnings"]))
+        self.assertTrue(rep["tears"][0]["crosses_itself"])
+        _, rep2, _ = self.run_with([feature("t", vline(100, -50, 150), "integrity:tear")])
+        self.assertFalse(rep2["tears"][0]["crosses_itself"])
 
     def test_tear_outside_all_cells(self):
         _, rep, _ = self.run_with([feature("t", vline(700, -50, 150), "integrity:tear")])

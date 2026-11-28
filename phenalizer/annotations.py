@@ -627,13 +627,17 @@ def _line_parts(geom):
 
 
 EXTENSION_DIRECTION_PX = 20  # direction of an extension: over the last 20 px of the line (not the last vertex step)
+EXTENSION_OVERSHOOT_PX = 0.5  # the cut runs this far past the line it meets (an end computed exactly on the
+                              # line may miss it by rounding and leave the tear open); the overshoot cuts nothing
+FRAME_SNAP_PX = 2.0          # a line end this close to the frame already reaches it: joined straight to the frame
 
 
 def _extend_end(part, at_start, obstacles, frame, back=EXTENSION_DIRECTION_PX):
     """Straight extension of a line end, up to the first obstacle (or None).
 
     The direction is taken from the point ``back`` px before the end (along the line) to the end, so a
-    tiny last mouse step does not decide it.
+    tiny last mouse step does not decide it. An end within ``FRAME_SNAP_PX`` of the frame is joined to the
+    nearest frame point instead (it reaches the frame; a ray from there could run along the frame edge).
     """
     L0 = part.length
     if L0 <= 1e-9:
@@ -646,6 +650,11 @@ def _extend_end(part, at_start, obstacles, frame, back=EXTENSION_DIRECTION_PX):
         prev = np.asarray(part.interpolate(max(L0 - back, 0.0)).coords[0], float)
     if np.hypot(*(end - prev)) <= 1e-9:
         return None
+    edge = frame.boundary
+    pe = shapely.Point(end)
+    if edge.distance(pe) <= FRAME_SNAP_PX:
+        q = edge.interpolate(edge.project(pe))
+        return LineString([end, (q.x, q.y)]) if q.distance(pe) > 1e-9 else None
     d = (end - prev) / np.hypot(*(end - prev))
     L = 2.0 * np.hypot(frame.bounds[2] - frame.bounds[0], frame.bounds[3] - frame.bounds[1]) + 10.0
     ray = LineString([end, end + d * L])
@@ -695,7 +704,7 @@ def tear_pieces(px, py, tears, extend=EXTEND_TEARS, extension_cell_px=EXTENSION_
             ys += [b[1], b[3]]
         frame = shapely.box(min(xs) - 1, min(ys) - 1, max(xs) + 1, max(ys) + 1)
 
-    ext_all, ext_rows = [], []
+    ext_all, ext_cut, ext_rows = [], [], []
     for i, t in enumerate(tears):
         others = [g for j, g in enumerate(tears) if j != i]
         for k, part in enumerate(_line_parts(t)):
@@ -707,13 +716,16 @@ def tear_pieces(px, py, tears, extend=EXTEND_TEARS, extension_cell_px=EXTENSION_
                     continue
                 passed = int((shapely.distance(e, shapely.points(px, py)) < extension_cell_px).sum()) if n else 0
                 x0, y0 = e.coords[0]
+                (ax, ay), (bx, by) = e.coords[0], e.coords[-1]
+                f = (e.length + EXTENSION_OVERSHOOT_PX) / e.length
+                ext_cut.append((i, LineString([(ax, ay), (ax + (bx - ax) * f, ay + (by - ay) * f)])))
                 ext_all.append((i, e))
                 ext_rows.append({"index": i, "end": f"({x0:.0f}, {y0:.0f})", "length_px": float(e.length),
                                  "cells_passed": passed})
 
     def faces_of(keep):
         lines = [frame.boundary] + [t for j, t in enumerate(tears) if j in keep] \
-            + [e for j, e in ext_all if j in keep]
+            + [e for j, e in ext_cut if j in keep]
         faces = [f for f in polygonize(shapely.union_all(lines)) if f.area > 1e-6]
         return faces
 
@@ -890,7 +902,10 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
                     "unique_region": reg, "feature_id": fid, "separates": t["separates"],
                     "n_pieces_without": t["n_pieces_without"],
                     "extensions": "; ".join(f"{e['end']} +{e['length_px']:.0f} px" for e in ext),
-                    "extension_cells_passed": passed})
+                    "extension_cells_passed": passed, "crosses_itself": not tears[t["index"]].is_simple})
+                if not tears[t["index"]].is_simple:
+                    warnings.append(f"{reg}: tear {fid} crosses itself: the loops become pieces of their own; "
+                                    f"draw a tear as one line without loops")
                 if not t["separates"]:
                     warnings.append(f"{reg}: tear {fid} does not separate any cells (all cells on one side)")
                 for e in ext:
