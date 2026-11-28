@@ -48,6 +48,18 @@ Metric that matters: Delaunay edges shorter than 15 µm (neighbouring cells) cut
 - Delaunay on the 5105 Mesmer cells: 3.4 % of edges cut (median 56 µm, chords across glass), 0 of 11072 short
   edges (< 15 µm).
 
+## Multi-cancer TMA (20241017_MultiCancer_TMA_Papke, 17 channels, 36 cores; read from D:)
+- Cores detected on the 1/16 DAPI overview (Otsu, grouping within ~0.1 mm; one haze blob dropped, reg015 box widened
+  by hand: dim left half). Crops, rough DAPI-only cells and masks in D:/weekend/multicancer (25 GB).
+- Threshold z 6.6-13.7 (median 7.7), 91-99 % of the glass reference background (reg015: lace tissue far from nuclei).
+- Inside the tissue almost nothing is background (most cores <= 0.02 mm²): gland lumens (reg026, reg029, reg033),
+  clefts and tears (reg003, reg005, reg022, reg024, reg036) stay tissue. Larger background only in real holes:
+  the open tear of reg023 (0.24 mm²), the lace of reg015, holes in reg006, reg008, reg033.
+
+## ITCAIM hops with the layer (v5)
+- 0 of 876827 short edges (< 15 µm) cut by the background; background cuts median 36 µm; isolated cells
+  2635 -> 2763. Hops to the airway/vessel lining: median 12 -> 14, max 54 -> 107 (paths follow the alveolar walls).
+
 ## Open
 - Test on the multi-cancer TMA (different tissues) and on PDO cores (not on the home PC).
 - Mesmer masks are in the 02.1 pickles; the tool reads label masks as .npy/.npz/.tif only.
