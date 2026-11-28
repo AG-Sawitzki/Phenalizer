@@ -607,13 +607,19 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
     reach = hm >= 0
     xm, ym = x[m], y[m]
     unreach, excluded = hm == UNREACHABLE, hm == EXCLUDED
-    sca = ax.scatter(xm[reach], ym[reach], s=2, c=hm[reach], cmap="viridis", lw=0)
+    # hops are whole numbers: one colour band per value (BoundaryNorm), ticks on the integers
+    from matplotlib.colors import BoundaryNorm
+    hmax = int(hm[reach].max()) if reach.any() else 0
+    cmap = plt.get_cmap("viridis", hmax + 1)
+    norm = BoundaryNorm(np.arange(-0.5, hmax + 1.5), cmap.N)
+    sca = ax.scatter(xm[reach], ym[reach], s=2, c=hm[reach], cmap=cmap, norm=norm, lw=0)
     ax.scatter(xm[unreach], ym[unreach], s=2, color="black", lw=0)
     ax.scatter(xm[excluded], ym[excluded], s=4, marker="x", color=(0.45, 0.45, 0.45), lw=0.4)
     tcol = f"hops_to_{target}"
     is_t = hm == 0
     ax.scatter(xm[is_t], ym[is_t], s=6, facecolors="none", edgecolors="#EA5451", lw=0.4)
-    fig.colorbar(sca, ax=ax, shrink=0.6, label="hops")
+    step = max(1, int(np.ceil((hmax + 1) / 25)))              # at most ~25 labels
+    fig.colorbar(sca, ax=ax, shrink=0.6, label="hops", ticks=np.arange(0, hmax + 1, step))
     ax.legend(handles=[Line2D([], [], marker="o", ls="", markerfacecolor="none", markeredgecolor="#EA5451",
                               label=f"targets ({is_t.sum()})"),
                        Line2D([], [], marker="o", ls="", color="black", label=f"unreachable ({unreach.sum()})")]

@@ -89,7 +89,7 @@ def main(argv=None):
     tables["issues"].to_csv(stem + "_annotation_issues.csv", index=False)
     pd.DataFrame(report["per_region"]).to_csv(stem + "_annotation_regions.csv", index=False)
     pd.DataFrame(report["tears"], columns=["unique_region", "feature_id", "separates", "n_pieces_without",
-                                           "extensions", "extension_cells_passed"]).to_csv(stem + "_annotation_tears.csv", index=False)
+                                           "extensions", "extension_cells_passed", "crosses_itself"]).to_csv(stem + "_annotation_tears.csv", index=False)
     rows = [{"column": c, "value": v, "n_cells": k} for c, d in report["counts"].items() for v, k in d.items()]
     pd.DataFrame(rows, columns=["column", "value", "n_cells"]).to_csv(stem + "_annotation_counts.csv", index=False)
 
