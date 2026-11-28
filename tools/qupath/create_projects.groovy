@@ -12,6 +12,8 @@
  *     (projects/<name>/qupath_classes.csv: layer,label,color_rgb_hex,...; # lines are comments),
  *     else the built-in list below (the TopGut gut scheme);
  *   - the slide offset from the sidecar is stored as image metadata (offset_x_px, offset_y_px);
+ *   - channel display ranges from <unique_region>.display.json (tools/display_ranges.py), if present, are set
+ *     for new images (existing images: tools/qupath/apply_display_ranges.groovy);
  *   - running it again adds only images that are not in the project yet; nothing is removed.
  *
  * GUI: set IMAGES_DIR (and PROJECTS_DIR) below, open in Automate > Script editor, Run.
@@ -20,6 +22,7 @@
  *   "QuPath-0.7.0 (console).exe" script create_projects.groovy -a "D:\topgut\ome" -a "D:\topgut\qupath" [-a "<classes.csv>"]
  */
 import com.google.gson.JsonParser
+import qupath.lib.display.ImageDisplay
 import java.awt.image.BufferedImage
 import qupath.lib.common.ColorTools
 import qupath.lib.images.ImageData
@@ -138,6 +141,25 @@ bySlide.each { slide, files ->
         }
         def imageData = entry.readImageData()
         imageData.setImageType(ImageData.ImageType.FLUORESCENCE)
+        def dispFile = new File(f.getParentFile(), region + '.display.json')
+        def dispNote = ''
+        if (dispFile.isFile()) {
+            def ranges = JsonParser.parseString(dispFile.getText('UTF-8')).getAsJsonObject().getAsJsonArray('channels')
+            def display = ImageDisplay.create(imageData)
+            def chans = display.availableChannels()
+            def namesOk = chans.size() == ranges.size() && (0..<chans.size()).every { i ->
+                chans[i].getName().replaceAll(/ \(C\d+\)$/, '') == ranges.get(i).getAsJsonObject().get('name').getAsString() }
+            if (namesOk) {
+                chans.eachWithIndex { ch, i ->
+                    def r = ranges.get(i).getAsJsonObject()
+                    display.setMinMaxDisplay(ch, r.get('min').getAsFloat(), r.get('max').getAsFloat())
+                }
+                imageData.setProperty(ImageDisplay.class.getName(), display.toJSON(false))
+                dispNote = ', display ranges set'
+            } else {
+                println "  WARNING ${region}: ${dispFile.getName()} does not match the channels; display ranges not set"
+            }
+        }
         entry.saveImageData(imageData)
         try {
             entry.setThumbnail(qupath.lib.gui.commands.ProjectCommands.getThumbnailRGB(imageData.getServer()))
@@ -147,7 +169,7 @@ bySlide.each { slide, files ->
         imageData.getServer().close()
         def s = imageData.getServer()
         println "  ${region}: added (${s.nChannels()} channels, ${s.getWidth()}x${s.getHeight()} px, " +
-                "${String.format('%.4f', s.getPixelCalibration().getAveragedPixelSizeMicrons())} µm)"
+                "${String.format('%.4f', s.getPixelCalibration().getAveragedPixelSizeMicrons())} µm${dispNote})"
     }
     project.syncChanges()
 }
