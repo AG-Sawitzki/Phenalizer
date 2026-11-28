@@ -49,6 +49,8 @@ Last updated 2026-11-24.
   Crops are only read; output `<out-root>/<slide>/<unique_region>.ome.tif` + `.json` sidecar (slide offset,
   pixel size, channels, verified). Colours: `projects/<name>/channel_colors.csv` (DAPI always blue).
   QuPath scripts in `tools/qupath/`; classes `<layer>: <label>`, exported as `class: "<layer>:<label>"`.
+  Classes per project: `projects/<name>/qupath_classes.csv` (layer, label, colour, draw area|line, cut_graph,
+  row order = overlap rule); no file = built-in scheme = the TopGut file. `--classes` in the import and hop tools.
   See docs/EXTERNAL_TOOLS.md.
 - QuPath annotations -> cells: `phenalizer/annotations.py`, `tools/import_annotations.py` (writes an h5ad copy
   with `ann_*` obs columns, `uns["annotations"]`, CSVs, QC PNGs). Tears are lines; pieces come from splitting

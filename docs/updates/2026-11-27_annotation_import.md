@@ -53,6 +53,18 @@ settings or outputs, so no test_run re-verification. Label masks (step 3) are no
   default is open (the user's call; off for now). Across a tear, pieces stay joined by these edges
   unless `--cut-tears`.
 
+## Per-project classes and type-pair hops (2026-11-28)
+
+- `projects/<name>/qupath_classes.csv` drives QuPath (create_projects.groovy `CLASSES_FILE`), the importer and
+  the hop tool (`--classes`): known classes, line class (tear), overlap order (row order), colours, and
+  `cut_graph` (areas the hop graph does not cross). Area layers become `ann_<layer>`. No file = built-in =
+  `projects/TopGut_PCF_analysis/qupath_classes.csv` (tested identical), so existing results do not change.
+  `projects/ITCAIM/qupath_classes.csv`: architecture airway/vessel (lumens, cut) / bronchus / alveolar; lymphoid BALT / lymphoid.
+- Type pairs (`--types COL [--n-perm N]`): one multi-source search per target type; per region and (A, B):
+  mean/median/quartiles of hops from A to the nearest B, share reachable; label shuffles within the region
+  compare mean hops (p closer / farther). ITCAIM test slide (18 punches, 381k cells, rough DAPI watershed,
+  gated types): all pairs 15 s, 20 shuffles 2.5 min.
+
 ## Open
 
 1. Label masks per region and layer + cross-check against Mesmer masks (step 3); doc section on the columns.
