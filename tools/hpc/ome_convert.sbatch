@@ -20,6 +20,7 @@
 #
 # Resubmitting the same list is safe: regions already done (OME-TIFF + verified sidecar) are skipped. To retry
 # only failures, write a new list with --todo. Output: $Q/01_tissue_extract_ome/<slide>/<unique_region>.ome.tif + .json;
+# + <unique_region>.display.json (QuPath display ranges; regions done before get it when the list is run again);
 # the crops in 01_tissue_extract are only read.
 set -euo pipefail
 list=${1:-}
