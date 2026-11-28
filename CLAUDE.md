@@ -54,6 +54,9 @@ Last updated 2026-11-24.
   Classes per project: `projects/<name>/qupath_classes.csv` (layer, label, colour, draw area|line, cut_graph,
   row order = overlap rule); no file = built-in scheme = the TopGut file. `--classes` in the import and hop tools.
   See docs/EXTERNAL_TOOLS.md.
+- Background mask (glass/air): `phenalizer/background.py`, `tools/background_mask.py` -> `<unique_region>.background.geojson`,
+  imported as layer `background: auto` by `tools/qupath/import_objects.groovy`; max channel z < glass median + 6 MAD,
+  > 4 µm from cell masks. Tests: `tests.test_background`. See docs/updates/2026-11-28_background_mask.md.
 - QuPath annotations -> cells: `phenalizer/annotations.py`, `tools/import_annotations.py` (writes an h5ad copy
   with `ann_*` obs columns, `uns["annotations"]`, CSVs, QC PNGs). Tears are lines; pieces come from splitting
   the cells along them (no tear = one piece). Tests: `python -m unittest tests.test_annotations`.

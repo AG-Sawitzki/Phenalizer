@@ -89,6 +89,14 @@ class TestMask(unittest.TestCase):
         m, _ = bg.background_mask(st, self.cells, px_um=1.0)
         self.assertLess(m[:, 160:].mean(), 0.05)
 
+    def test_threshold_robust_to_anucleate_tissue(self):
+        st = self.stack.copy()
+        st[:, 20:80, 20:120] += 200                                               # bright, no cells (e.g. red cells)
+        m, info = bg.background_mask(st, self.cells, px_um=1.0)
+        self.assertLess(info["threshold"], 15)                                    # a q99 would jump to tissue level
+        self.assertLess(m[25:75, 25:115].mean(), 0.05)                            # the bright patch stays tissue
+        self.assertGreater(m[150:, :60].mean(), 0.95)                             # the glass is still background
+
     def test_no_glass_raises(self):
         with self.assertRaises(ValueError):
             bg.background_mask(self.stack, np.ones(self.shp, bool), px_um=1.0)

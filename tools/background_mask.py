@@ -57,7 +57,7 @@ def main(argv=None):
     ap.add_argument("--ds", type=int, default=2, help="downsampling factor for the mask (default 2)")
     d = bg.DEFAULTS
     ap.add_argument("--score", choices=["max", "3rd"], default=d["score"])
-    ap.add_argument("--q", type=float, default=d["q"], help=f"glass quantile of the score (default {d['q']})")
+    ap.add_argument("--k", type=float, default=d["k"], help=f"threshold = glass median + k MAD of the score (default {d['k']:g})")
     ap.add_argument("--cell-um", type=float, default=d["cell_um"], help=f"min distance to a cell pixel (default {d['cell_um']})")
     ap.add_argument("--open-um", type=float, default=d["open_um"], help=f"opening radius (default {d['open_um']})")
     ap.add_argument("--min-area-um2", type=float, default=d["min_area_um2"])
@@ -97,7 +97,7 @@ def main(argv=None):
             stack = np.stack([bg.downsample_mean(p.asarray(), a.ds) for p in t.pages])
         cm = bg.downsample_any(np.asarray(cells), a.ds)
         try:
-            m, info = bg.background_mask(stack, cm, px * a.ds, score=a.score, q=a.q, cell_um=a.cell_um,
+            m, info = bg.background_mask(stack, cm, px * a.ds, score=a.score, k=a.k, cell_um=a.cell_um,
                                          open_um=a.open_um, min_area_um2=a.min_area_um2, far_um=a.far_um)
         except ValueError as e:
             print(f"ERROR {region}: {e}"); continue
@@ -111,7 +111,8 @@ def main(argv=None):
         if not a.no_qc:
             qc_figure(out + ".png", stack[0], m, cm, region, info)
         print(f"{region}: background {100 * info['background_fraction']:.1f}% of the image, "
-              f"{info['n_polygons']} pieces, threshold {info['threshold']:.3g} ({time.time() - t0:.0f} s)", flush=True)
+              f"{info['n_polygons']} pieces, threshold z {info['threshold']:.3g}, glass called background "
+              f"{100 * info['glass_called_background']:.1f}% ({time.time() - t0:.0f} s)", flush=True)
 
 
 def qc_figure(path, dapi, m, cm, region, info):
@@ -126,7 +127,7 @@ def qc_figure(path, dapi, m, cm, region, info):
     fig, ax = plt.subplots(figsize=(10, 10 * m.shape[0] / m.shape[1]))
     ax.imshow(rgb, interpolation="nearest"); ax.set_axis_off()
     ax.set_title(f"{region}\nbackground (teal) {100 * info['background_fraction']:.1f}%, cells gold; "
-                 f"{info['score']} z < glass q{info['q']:g}, > {info['cell_um']:g} µm from cells", fontsize=9)
+                 f"{info['score']} z < glass median + {info['k']:g} MAD, > {info['cell_um']:g} µm from cells", fontsize=9)
     fig.tight_layout(); fig.savefig(path, dpi=150); plt.close(fig)
 
 

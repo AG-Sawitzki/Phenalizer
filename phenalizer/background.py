@@ -3,9 +3,13 @@
 Background = pixels where every channel stays at the level of the glass. The glass reference is taken from
 the pixels far from any cell (``far_um``); per channel the image is smoothed, then expressed as a robust z
 against that reference (median, 1.4826 MAD). A pixel is background when the largest channel z (``score``
-"max") is below the ``q`` quantile of the same score over the glass reference, it is more than ``cell_um``
-from any cell-mask pixel, it survives an opening with a disk of ``open_um`` (removes narrow gaps between
-cells) and its piece is at least ``min_area_um2``.
+"max": one channel with signal keeps it tissue) is below median + ``k`` MAD of the same score over the glass
+reference, it is more than ``cell_um`` from any cell-mask pixel, it survives an opening with a disk of
+``open_um`` (removes narrow gaps between cells) and its piece is at least ``min_area_um2``.
+
+Median and MAD, not a quantile: the reference also holds tissue without nuclei (red blood cells, matrix,
+debris), which moved a q99 threshold up to tissue level in 4 of 18 ITCAIM punches; median + 6 MAD stayed at
+z 6.6-10.8 in all of them (docs/updates/2026-11-28_background_mask.md).
 
 Works on a downsampled stack (``ds``: the factor relative to the full-resolution image); the polygons are
 returned in full-resolution pixel coordinates (pixel i spans [i, i+1)), like QuPath and the cell x/y.
@@ -16,7 +20,7 @@ import json
 import numpy as np
 from scipy import ndimage as ndi
 
-DEFAULTS = dict(score="max", q=0.99, cell_um=4.0, open_um=2.0, min_area_um2=25.0, far_um=40.0, smooth_um=1.0)
+DEFAULTS = dict(score="max", k=6.0, cell_um=4.0, open_um=2.0, min_area_um2=25.0, far_um=40.0, smooth_um=1.0)
 
 
 def downsample_mean(img, ds):
@@ -55,7 +59,7 @@ def channel_scores(stack, glass, smooth_px=1.0, score="max"):
     raise ValueError(f"score must be 'max' or '3rd', not {score!r}")
 
 
-def background_mask(stack, cell_mask, px_um, score="max", q=0.99, cell_um=4.0, open_um=2.0, min_area_um2=25.0,
+def background_mask(stack, cell_mask, px_um, score="max", k=6.0, cell_um=4.0, open_um=2.0, min_area_um2=25.0,
                     far_um=40.0, smooth_um=1.0):
     """Background mask of a (channels, y, x) stack; ``cell_mask`` True on cell pixels (same y, x); ``px_um`` the
     pixel size of the stack. Returns (mask, info)."""
@@ -66,13 +70,17 @@ def background_mask(stack, cell_mask, px_um, score="max", q=0.99, cell_um=4.0, o
     if glass.sum() < 1000:
         raise ValueError(f"only {int(glass.sum())} pixels farther than {far_um} µm from any cell: no glass reference")
     S = channel_scores(stack, glass, smooth_um / px_um, score)
-    thr = float(np.quantile(S[glass], q))
+    g = S[glass]
+    med = float(np.median(g))
+    mad = float(1.4826 * np.median(np.abs(g - med)))
+    thr = med + k * mad
     m = (S < thr) & (dist_um > cell_um)
     r = int(round(open_um / px_um))
     if r:
         m = morphology.binary_opening(m, morphology.disk(r))
     m = morphology.remove_small_objects(m, max(1, int(round(min_area_um2 / px_um ** 2))))
-    info = dict(score=score, q=q, threshold=thr, cell_um=cell_um, open_um=open_um, min_area_um2=min_area_um2,
+    info = dict(score=score, k=k, threshold=thr, glass_score_median=med, glass_score_mad=mad,
+                glass_called_background=float(m[glass].mean()), cell_um=cell_um, open_um=open_um, min_area_um2=min_area_um2,
                 far_um=far_um, smooth_um=smooth_um, px_um=px_um, n_glass_px=int(glass.sum()),
                 background_fraction=float(m.mean()))
     return m, info
