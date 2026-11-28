@@ -4,10 +4,14 @@
 Input: an h5ad (best: the output of tools/import_annotations.py, so ``ann_integrity_piece`` exists for the
 within-piece Euclidean distance) and the GeoJSON folder with the lumens (and tears). The input is only read.
 
-Targets (at least one):
+Targets (at least one target or --types):
     --lining-px N                  cells within N px of a lumen edge -> hops_to_lining
     --marker NAME --threshold T    asinh level of NAME > T -> hops_to_<NAME>_pos
     --marker NAME --quantile Q     same, threshold = Q-quantile of NAME over the cells of the file
+Cell types:
+    --types COL [--n-perm N]       hops from every cell of type A to the nearest cell of type B, all pairs,
+                                   per region -> <out stem>_type_pairs.csv + heatmap per region; with
+                                   --n-perm: labels shuffled within the region N times (graph fixed)
 Marker levels come from layers["asinh"]; older files without it need --features-dir (folder with
 <unique_region>_features.csv) and --cf (asinh cofactor, settings asinh.cf).
 
@@ -46,6 +50,9 @@ def main(argv=None):
     g.add_argument("--quantile", type=float, help="threshold = this quantile of --marker over all cells")
     ap.add_argument("--features-dir", help="old files without layers['asinh']: folder with <region>_features.csv")
     ap.add_argument("--cf", type=float, help="asinh cofactor for --features-dir (settings asinh.cf)")
+    ap.add_argument("--types", help="obs column with cell types: type-pair hop table")
+    ap.add_argument("--n-perm", type=int, default=0, help="label shuffles per region for --types (default 0)")
+    ap.add_argument("--min-type-cells", type=int, default=1, help="types with fewer cells in a region are skipped")
     ap.add_argument("--cut-tears", action="store_true", help="also cut edges that cross a tear line (default: kept)")
     ap.add_argument("--max-edge-px", type=float, help="also cut edges longer than this (default: off)")
     ap.add_argument("--images", help="folder with <unique_region>.ome.tif: DAPI behind the QC figures")
@@ -61,8 +68,8 @@ def main(argv=None):
         sys.exit("ERROR: --out is the input file; the input is never overwritten")
     if os.path.exists(a.out) and not a.overwrite:
         sys.exit(f"ERROR: {a.out} exists (use --overwrite)")
-    if a.lining_px is None and a.marker is None:
-        sys.exit("ERROR: give at least one target: --lining-px and/or --marker")
+    if a.lining_px is None and a.marker is None and a.types is None:
+        sys.exit("ERROR: give at least one target (--lining-px, --marker) or --types")
     if a.marker and a.threshold is None and a.quantile is None:
         sys.exit("ERROR: --marker needs --threshold or --quantile")
 
@@ -97,7 +104,17 @@ def main(argv=None):
         targets[name] = hops.marker_positive(v, thr)
         info[name] = f"asinh {a.marker} > {thr:.4g}" + (f" (quantile {a.quantile:g})" if a.quantile is not None else "")
 
+    if a.types and a.types not in obs:
+        sys.exit(f"ERROR: obs has no column {a.types!r}")
     cols, edges, report = hops.compute_hops(obs, polygons, targets, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px)
+    pairs = None
+    if a.types:
+        import time
+        t0 = time.time()
+        pairs = hops.type_pairs_by_region(obs, polygons, a.types, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px,
+                                          n_perm=a.n_perm, min_cells=a.min_type_cells)
+        print(f"type pairs: {a.types}, {pairs.type_a.nunique()} types, {len(pairs)} rows, "
+              f"{a.n_perm} shuffles, {time.time() - t0:.1f} s")
     out = adata.copy()
     for c in cols:
         out.obs[c] = cols[c].to_numpy()
@@ -110,6 +127,8 @@ def main(argv=None):
     os.replace(a.out + ".part", a.out)
     edges.to_csv(stem + "_hop_edges.csv", index=False)
     pd.DataFrame(report["per_region"]).to_csv(stem + "_hop_regions.csv", index=False)
+    if pairs is not None:
+        pairs.to_csv(stem + "_type_pairs.csv", index=False)
 
     for k, d in info.items():
         h = cols[f"hops_to_{k}"]
@@ -121,6 +140,11 @@ def main(argv=None):
     for w in report["warnings"]:
         print("WARNING:", w)
 
+    if not a.no_qc and pairs is not None:
+        for r in pd.unique(reg):
+            png = hops.type_pair_figure(pairs, r, os.path.join(stem + "_hops_qc", f"{r}_type_pairs.png"),
+                                        title=f"{r}: median hops A -> nearest B")
+            print("QC figure", png)
     if not a.no_qc:
         images = {}
         if a.images:

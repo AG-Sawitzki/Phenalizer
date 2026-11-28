@@ -188,6 +188,58 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestTypePairs(unittest.TestCase):
+    """Cells on a line (the graph is a chain): A A B A B B C."""
+
+    def setUp(self):
+        self.x = np.arange(7) * 10.0
+        self.y = np.zeros(7)
+        self.lab = np.array(["A", "A", "B", "A", "B", "B", "C"], dtype=object)
+        self.e, _, r = hops.region_graph(self.x, self.y)
+        self.keep = r == ""
+
+    def table(self, **kw):
+        return hops.type_pair_hops(7, self.e, self.keep, self.lab, **kw).set_index(["type_a", "type_b"])
+
+    def test_chain_is_a_chain(self):
+        self.assertEqual(sorted(map(tuple, self.e)), [(i, i + 1) for i in range(6)])
+
+    def test_a_to_b(self):
+        t = self.table()
+        # A cells at 0, 1, 3: nearest B at 2 -> 2, 1, 1 hops
+        self.assertEqual(t.loc[("A", "B"), "median_hops"], 1.0)
+        self.assertAlmostEqual(t.loc[("A", "B"), "mean_hops"], 4 / 3)
+        # B cells at 2, 4, 5: nearest A 1, 1, 2
+        self.assertAlmostEqual(t.loc[("B", "A"), "mean_hops"], 4 / 3)
+        self.assertEqual(t.loc[("A", "C"), "median_hops"], 5.0)          # 6, 5, 3 hops
+
+    def test_same_type_excludes_itself(self):
+        t = self.table()
+        # B at 2, 4, 5: nearest other B = 2, 1, 1 hops
+        self.assertAlmostEqual(t.loc[("B", "B"), "mean_hops"], 4 / 3)
+        # C is alone: no other C
+        self.assertEqual(t.loc[("C", "C"), "n_reachable"], 0)
+        self.assertTrue(np.isnan(t.loc[("C", "C"), "median_hops"]))
+
+    def test_cut_edge_makes_unreachable(self):
+        keep = self.keep.copy()
+        keep[list(map(tuple, self.e)).index((5, 6))] = False
+        t = hops.type_pair_hops(7, self.e, keep, self.lab).set_index(["type_a", "type_b"])
+        self.assertEqual(t.loc[("A", "C"), "n_reachable"], 0)
+        self.assertEqual(t.loc[("A", "C"), "frac_reachable"], 0.0)
+
+    def test_permutation_columns(self):
+        t = self.table(n_perm=20, seed=3)
+        self.assertIn("perm_p_closer", t.columns)
+        self.assertTrue(((t["perm_p_closer"] >= 0) & (t["perm_p_closer"] <= 1) | t["perm_p_closer"].isna()).all())
+
+    def test_paths(self):
+        tb = self.lab == "C"
+        h, pred = hops.hops_and_paths(7, self.e, self.keep, tb)
+        self.assertEqual(h.tolist(), [6, 5, 4, 3, 2, 1, 0])
+        self.assertEqual(hops.walk_path(pred, 0), [0, 1, 2, 3, 4, 5, 6])
+
+
 class TestTool(unittest.TestCase):
     def test_cli_on_synthetic_ring(self):
         import json
@@ -199,6 +251,7 @@ class TestTool(unittest.TestCase):
             o = obs_of(x, y, region="SLIDE_A_reg001")
             a = ad.AnnData(X=np.c_[np.where(np.arange(len(x)) == 0, 5.0, 0.0)].astype(np.float32), obs=o)
             a.var_names = ["MUC1"]
+            a.obs["celltype"] = np.where(np.arange(len(x)) % 2 == 0, "A", "B")
             a.layers["asinh"] = a.X.copy()
             src = os.path.join(d, "in.h5ad")
             a.write_h5ad(src)
@@ -212,7 +265,8 @@ class TestTool(unittest.TestCase):
             tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "compute_hops.py")
             out = os.path.join(d, "res", "out.h5ad")
             r = subprocess.run([sys.executable, tool, "--h5ad", src, "--annotations", os.path.join(d, "ann"),
-                                "--marker", "MUC1", "--threshold", "1", "--lining-px", "25", "--out", out],
+                                "--marker", "MUC1", "--threshold", "1", "--lining-px", "25", "--types", "celltype",
+                                "--n-perm", "3", "--out", out],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             b = ad.read_h5ad(out)
@@ -220,6 +274,10 @@ class TestTool(unittest.TestCase):
             self.assertEqual(int(b.obs["hops_to_lining"].iloc[3]), 0)
             self.assertTrue(os.path.exists(out[:-5] + "_hop_edges.csv"))
             self.assertTrue(os.path.exists(os.path.join(d, "res", "out_hops_qc", "SLIDE_A_reg001_lining.png")))
+            pairs = pd.read_csv(out[:-5] + "_type_pairs.csv").set_index(["type_a", "type_b"])
+            self.assertEqual(pairs.loc[("A", "B"), "median_hops"], 1.0)    # alternating ring: neighbours
+            self.assertEqual(pairs.loc[("A", "A"), "median_hops"], 2.0)
+            self.assertTrue(os.path.exists(os.path.join(d, "res", "out_hops_qc", "SLIDE_A_reg001_type_pairs.png")))
             r = subprocess.run([sys.executable, tool, "--h5ad", src, "--annotations", os.path.join(d, "ann"),
                                 "--lining-px", "25", "--out", src, "--overwrite"], capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)

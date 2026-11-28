@@ -155,6 +155,143 @@ def euclidean_within_piece(x, y, targets, piece):
     return out
 
 
+def _search_graph(n, edges, keep, targets):
+    """Adjacency (n + 1 nodes, node n joined to all targets) for the multi-source search."""
+    e = edges[keep]
+    t = np.flatnonzero(targets)
+    rows = np.concatenate([e[:, 0], e[:, 1], np.full(len(t), n), t])
+    cols = np.concatenate([e[:, 1], e[:, 0], t, np.full(len(t), n)])
+    return sparse.csr_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n + 1, n + 1))
+
+
+def hops_and_paths(n, edges, keep, targets):
+    """Like ``hops_to_targets``, plus the predecessor of every node on its shortest path to the nearest
+    target (``-1`` at a target or for unreachable nodes). Follow ``pred`` from a cell to walk the path."""
+    targets = np.asarray(targets, dtype=bool)
+    hops = np.full(n, UNREACHABLE, dtype=np.int64)
+    pred = np.full(n, -1, dtype=np.int64)
+    if n == 0 or not targets.any():
+        return hops, pred
+    d, p = csgraph.shortest_path(_search_graph(n, edges, keep, targets), method="D", unweighted=True,
+                                 directed=False, indices=n, return_predecessors=True)
+    d, p = d[:n], p[:n]
+    ok = np.isfinite(d)
+    hops[ok] = (d[ok] - 1).astype(np.int64)
+    p = p.astype(np.int64)
+    p[(p == n) | (p < 0)] = -1
+    pred[ok] = p[ok]
+    return hops, pred
+
+
+def walk_path(pred, start, max_len=100000):
+    """Node indices from ``start`` to its nearest target, following ``pred``."""
+    path = [int(start)]
+    while pred[path[-1]] >= 0 and len(path) < max_len:
+        path.append(int(pred[path[-1]]))
+    return path
+
+
+def type_pair_hops(n, edges, keep, labels, types=None, n_perm=0, seed=0, min_cells=1):
+    """Hops from every cell of type A to the nearest cell of type B, for all pairs (A, B), in one region.
+
+    One multi-source search per target type B (cost: number of types x one graph traversal). Within a type
+    (A = B) the cell itself is excluded: hops to the nearest *other* cell of the type.
+    With ``n_perm`` > 0 the labels are shuffled within the region (graph fixed) ``n_perm`` times; the
+    observed median is compared with the shuffled medians (``perm_median_mean``, ``perm_p_closer``: share of
+    shuffles with a median <= observed, small = A closer to B than chance).
+
+    Returns a DataFrame: type_a, type_b, n_a, n_b, n_reachable, frac_reachable, median_hops, mean_hops,
+    q25_hops, q75_hops (stats over the reachable A cells), plus the permutation columns.
+    """
+    labels = pd.Series(labels).astype(object).where(pd.Series(labels).notna(), None).to_numpy()
+    if types is None:
+        types = sorted({t for t in labels if t is not None})
+    types = [t for t in types if (labels == t).sum() >= min_cells]
+
+    def stats(lab):
+        out = {}
+        for b in types:
+            tb = lab == b
+            if not tb.any():
+                continue
+            h = hops_to_targets(n, edges, keep, tb)
+            h_self = _hops_to_other(n, edges, keep, tb)       # A = B: nearest other cell of the type
+            for a in types:
+                ia = lab == a
+                if ia.any():
+                    out[(a, b)] = (h_self if a == b else h)[ia]
+        return out
+
+    obs_stats = stats(labels)
+    rows = []
+    for (a, b), v in obs_stats.items():
+        r = v[v >= 0]
+        rows.append({"type_a": a, "type_b": b, "n_a": int(len(v)), "n_b": int((labels == b).sum()),
+                     "n_reachable": int(len(r)), "frac_reachable": float(len(r) / len(v)) if len(v) else np.nan,
+                     "median_hops": float(np.median(r)) if len(r) else np.nan,
+                     "mean_hops": float(r.mean()) if len(r) else np.nan,
+                     "q25_hops": float(np.quantile(r, 0.25)) if len(r) else np.nan,
+                     "q75_hops": float(np.quantile(r, 0.75)) if len(r) else np.nan})
+    df = pd.DataFrame(rows)
+    if n_perm and len(df):
+        rng = np.random.default_rng(seed)
+        perm = {k: [] for k in obs_stats}
+        for _ in range(int(n_perm)):
+            st = stats(rng.permutation(labels))
+            for k in perm:
+                v = st.get(k)
+                r = v[v >= 0] if v is not None else np.array([])
+                perm[k].append(np.median(r) if len(r) else np.nan)
+        pm = {k: np.asarray(v, float) for k, v in perm.items()}
+        df["perm_median_mean"] = [np.nanmean(pm[(a, b)]) for a, b in zip(df.type_a, df.type_b)]
+        df["perm_p_closer"] = [float(np.mean(pm[(a, b)] <= m)) if np.isfinite(m) else np.nan
+                               for a, b, m in zip(df.type_a, df.type_b, df.median_hops)]
+        df["n_perm"] = int(n_perm)
+    return df
+
+
+def _hops_to_other(n, edges, keep, targets):
+    """Hops from each target cell to the nearest OTHER target cell (-1 if none is reachable).
+
+    One multi-source search labels every node with its nearest target (``src``). The nearest other target
+    of t is then reached over an edge (u, v) with src[u] = t and src[v] != t, at hop[u] + 1 + hop[v];
+    the minimum over such edges is exact (the first label change on a shortest path from t to its nearest
+    other target is such an edge). Non-target cells get their hops to the nearest target.
+    """
+    targets = np.asarray(targets, dtype=bool)
+    h = np.full(n, UNREACHABLE, dtype=np.int64)
+    if n == 0 or not targets.any():
+        return h
+    g = _search_graph(n, edges, keep, targets)
+    d, p = csgraph.shortest_path(g, method="D", unweighted=True, directed=False, indices=n, return_predecessors=True)
+    d = d[:n]
+    p = p[:n].astype(np.int64)
+    # nearest target id per node: follow predecessors to the target (the node whose predecessor is n)
+    src = np.full(n, -1, dtype=np.int64)
+    order = np.argsort(d)
+    for v in order:
+        if not np.isfinite(d[v]):
+            break
+        src[v] = v if p[v] == n else src[p[v]]
+    hop = np.where(np.isfinite(d), d - 1, np.inf)
+    out = np.where(np.isfinite(hop), hop, np.inf).astype(float)
+    # for target cells: the nearest other target is reached through an edge (u, v) whose ends have
+    # different sources: dist = hop[u] + 1 + hop[v] from src[u] to src[v]
+    e = edges[keep]
+    best = np.full(n, np.inf)
+    if len(e):
+        u, v = e[:, 0], e[:, 1]
+        ok = (src[u] >= 0) & (src[v] >= 0) & (src[u] != src[v])
+        L = hop[u[ok]] + 1 + hop[v[ok]]
+        np.minimum.at(best, src[u[ok]], L)
+        np.minimum.at(best, src[v[ok]], L)
+    out[targets] = best[targets]
+    res = np.full(n, UNREACHABLE, dtype=np.int64)
+    fin = np.isfinite(out)
+    res[fin] = out[fin].astype(np.int64)
+    return res
+
+
 # -------------------------------------------------------------------------------------------- targets
 
 def lining_cells(x, y, lumens, within_px):
@@ -256,6 +393,60 @@ def compute_hops(obs, polygons, targets, region_col="unique_region", x_col="x", 
               "parameters": {"cut_tears": bool(cut_tears), "max_edge_px": max_edge_px, "pixel_center": pixel_center,
                              "graph": "Delaunay on cell centres; edges through a lumen interior are cut"}}
     return columns, edges_df, report
+
+
+def type_pairs_by_region(obs, polygons, type_col, region_col="unique_region", x_col="x", y_col="y",
+                         cut_tears=False, max_edge_px=None, n_perm=0, seed=0, min_cells=1,
+                         pixel_center=PIXEL_CENTER):
+    """``type_pair_hops`` for every region (graph as in ``compute_hops``). One row per region and (A, B).
+
+    The region is the unit: compare regions or samples in R, never pool cells across regions.
+    """
+    reg = obs[region_col].astype(str).to_numpy()
+    X = obs[x_col].to_numpy(float) + pixel_center
+    Y = obs[y_col].to_numpy(float) + pixel_center
+    lab = obs[type_col].astype(object).where(obs[type_col].notna(), None).to_numpy()
+    types = sorted({t for t in lab if t is not None})
+    out = []
+    for r in pd.unique(reg):
+        idx = np.flatnonzero(reg == r)
+        rp = polygons[polygons["unique_region"] == r] if len(polygons) else polygons
+        lumens = list(rp.loc[(rp["layer"] == "architecture") & (rp["label"] == "lumen"), "geometry"]) if len(rp) else []
+        tears = list(rp.loc[(rp["layer"] == "integrity") & (rp["label"] == "tear"), "geometry"]) if len(rp) else []
+        edges, _, reason = region_graph(X[idx], Y[idx], lumens, tears, cut_tears=cut_tears, max_edge_px=max_edge_px)
+        df = type_pair_hops(len(idx), edges, reason == "", lab[idx], types=types, n_perm=n_perm,
+                            seed=seed, min_cells=min_cells)
+        df.insert(0, "unique_region", r)
+        out.append(df)
+    return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+
+
+def type_pair_figure(table, region, out_path, value="median_hops", title=None):
+    """Heatmap of ``value`` (rows: from type A, columns: to type B) for one region."""
+    import os
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    t = table[table["unique_region"] == region]
+    m = t.pivot(index="type_a", columns="type_b", values=value)
+    n = t.drop_duplicates("type_a").set_index("type_a")["n_a"]
+    fig, ax = plt.subplots(figsize=(1.0 + 0.55 * m.shape[1], 1.0 + 0.5 * m.shape[0]), constrained_layout=True)
+    im = ax.imshow(m.to_numpy(float), cmap="viridis_r")
+    for i in range(m.shape[0]):
+        for j in range(m.shape[1]):
+            v = m.iat[i, j]
+            ax.text(j, i, "" if not np.isfinite(v) else f"{v:.0f}", ha="center", va="center", fontsize=7,
+                    color="white" if np.isfinite(v) and v > np.nanmedian(m.to_numpy(float)) else "black")
+    ax.set_xticks(range(m.shape[1]), m.columns, rotation=60, ha="right", fontsize=8)
+    ax.set_yticks(range(m.shape[0]), [f"{a} ({n.get(a, 0)})" for a in m.index], fontsize=8)
+    ax.set_xlabel("to nearest cell of type B")
+    ax.set_ylabel("from cells of type A (n)")
+    fig.colorbar(im, ax=ax, shrink=0.7, label=value.replace("_", " "))
+    ax.set_title(title or region, fontsize=9)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    fig.savefig(out_path, dpi=120)
+    plt.close(fig)
+    return out_path
 
 
 # --------------------------------------------------------------------------------------------- figure
