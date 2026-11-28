@@ -22,6 +22,12 @@ were tested with.
   `<layer>`, child `<label>`). The export writes them as `class: "<layer>:<label>"`.
 * Projects store absolute image paths: build them with `create_projects.groovy` on the machine where
   the images are annotated.
+* Display ranges: QuPath keeps the min/max per channel in the project (image property
+  `qupath.lib.display.ImageDisplay`), not in the OME-TIFF. `tools/display_ranges.py` writes
+  `<unique_region>.display.json` next to the OME-TIFF (default 10th / 99.95th percentile per channel);
+  `create_projects.groovy` sets them for new images, `apply_display_ranges.groovy` for images already in a
+  project (close the project in QuPath first). `QPEx.setChannelDisplayRange` needs the GUI and fails headless;
+  the scripts set the ranges on an `ImageDisplay` and store its JSON instead (checked 2026-11-28, 0.7.0).
 * Headless runs: `"QuPath-0.7.0 (console).exe" script <file>.groovy -a <arg> ...` (also from WSL with
   Windows paths). Bundled Groovy has no `groovy.json`; the scripts use Gson.
 

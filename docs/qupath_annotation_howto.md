@@ -77,7 +77,8 @@ the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop 
   Tell whoever sent you this guide, so it gets added to the script for everyone.
 * Save often (**Ctrl+S**).
 * Channels: **View > Brightness/Contrast** (Shift+C) to show or hide channels and set their display
-  range. This only changes the display, never the data.
+  range. This only changes the display, never the data. The projects come with a range per channel
+  already set (10th to 99.95th percentile of that region's pixels); change it freely.
 
 ## 4. Export the annotations
 
