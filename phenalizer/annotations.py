@@ -81,20 +81,110 @@ from shapely.geometry.base import BaseGeometry
 GEOJSON_SUFFIX = ".geojson"
 SUMMARY_NAME = "export_summary.csv"
 
-# Classes of the annotation scheme (tools/qupath/create_projects.groovy). A label is a fixed name or a
-# regex. Labels outside this list but in a known layer are kept (annotators may add classes) and
-# reported; unknown layers are reported and ignored by the cell assignment.
+# Classes of the annotation scheme: one file per project, ``projects/<name>/qupath_classes.csv`` (read by
+# ``read_class_scheme`` and by tools/qupath/create_projects.groovy), columns
+#   layer, label, color_rgb_hex, draw (area | line), cut_graph (yes | no), description
+# Row order within a layer = overlap rule (first row wins). ``integrity`` and ``exclude`` have fixed meanings
+# (integrity:tear = a line that splits pieces; exclude:<label> = drop); every other layer is an area layer
+# with an obs column ``ann_<layer>``. ``cut_graph: yes`` marks classes the hop graph must not cross
+# (phenalizer.hops). Without a file the built-in scheme below is used (the TopGut gut scheme, the same as
+# projects/TopGut_PCF_analysis/qupath_classes.csv), so results without a file do not change.
+# Labels outside the scheme but in a known layer are kept (annotators may add classes) and reported;
+# unknown layers are reported and ignored by the cell assignment.
 # integrity:piece_<n> areas are the first scheme (2026-11-27 test exports); still read, used instead
 # of the tear cut where a region has them.
 PIECE_RE = re.compile(r"piece_(\d+)")
-KNOWN_CLASSES = {
-    "integrity": ("tear", PIECE_RE),
-    "architecture": ("lumen", "lymphoid", "mucosa", "submucosa", "muscularis"),
-    "pathology": ("adjacent_healthy", "intestinal_metaplasia", "dysplasia", "carcinoma"),
-    "niche": ("perivascular",),
-    "exclude": ("artifact",),
-}
-LINE_CLASSES = {("integrity", "tear")}   # drawn as lines; every other class is an area
+FIXED_LAYERS = ("integrity", "exclude")
+
+BUILTIN_CLASS_ROWS = [
+    # layer, label, color, draw, cut_graph
+    ("integrity", "tear", "FFFFFF", "line", False),
+    ("architecture", "lumen", "00C8FF", "area", True),
+    ("architecture", "lymphoid", "FFB0AC", "area", False),
+    ("architecture", "mucosa", "FF7800", "area", False),
+    ("architecture", "submucosa", "A050FF", "area", False),
+    ("architecture", "muscularis", "8C564B", "area", False),
+    ("pathology", "carcinoma", "AF1821", "area", False),
+    ("pathology", "dysplasia", "EA5451", "area", False),
+    ("pathology", "intestinal_metaplasia", "9D7220", "area", False),
+    ("pathology", "adjacent_healthy", "009AA9", "area", False),
+    ("niche", "perivascular", "7876B6", "area", False),
+    ("exclude", "artifact", "808080", "area", False),
+]
+
+
+class ClassScheme:
+    """The annotation classes of a project: known classes, line classes, overlap orders, colours, cut classes."""
+
+    def __init__(self, rows, source="built-in"):
+        self.source = source
+        self.rows = [(str(l).strip(), str(b).strip(), str(c).strip().lstrip("#").upper(), str(d).strip().lower(), bool(k))
+                     for l, b, c, d, k in rows]
+        seen = set()
+        for layer, label, color, draw, _ in self.rows:
+            if not layer or not label:
+                raise ValueError(f"{source}: empty layer or label")
+            if (layer, label) in seen:
+                raise ValueError(f"{source}: {layer}:{label} listed twice")
+            seen.add((layer, label))
+            if draw not in ("area", "line"):
+                raise ValueError(f"{source}: {layer}:{label}: draw must be area or line, not {draw!r}")
+            if not re.fullmatch(r"[0-9A-F]{6}", color):
+                raise ValueError(f"{source}: {layer}:{label}: colour {color!r} is not RRGGBB")
+            if draw == "line" and (layer, label) != ("integrity", "tear"):
+                raise ValueError(f"{source}: only integrity:tear can be a line (got {layer}:{label})")
+        known = {}
+        for layer, label, *_ in self.rows:
+            known.setdefault(layer, []).append(label)
+        known.setdefault("integrity", [])
+        known.setdefault("exclude", [])
+        self.known = {k: tuple(v) + ((PIECE_RE,) if k == "integrity" else ()) for k, v in known.items()}
+        self.line_classes = {(l, b) for l, b, _, d, _ in self.rows if d == "line"} | {("integrity", "tear")}
+        self.area_layers = tuple(dict.fromkeys(l for l, *_ in self.rows if l not in FIXED_LAYERS))
+        self.orders = {layer: tuple(b for l, b, *_ in self.rows if l == layer) for layer in self.area_layers}
+        self.colors = {f"{l}:{b}": tuple(int(c[i:i + 2], 16) for i in (0, 2, 4)) for l, b, c, *_ in self.rows}
+        self.colors["integrity:tear"] = (220, 0, 0)          # drawn white in QuPath; red on the grey QC image
+        self.cut_classes = [(l, b) for l, b, *_, k in self.rows if k]
+        self.obs_columns = (["ann_annotated", "ann_integrity_piece", "ann_integrity_tear", "ann_tear_distance_px",
+                             "ann_integrity_other"] + [f"ann_{l}" for l in self.area_layers]
+                            + ["ann_exclude", "ann_exclude_reason"])
+
+    def is_known(self, layer, label):
+        for a in self.known.get(layer, ()):
+            if (a == label) if isinstance(a, str) else bool(a.fullmatch(label)):
+                return True
+        return False
+
+    def as_dict(self):
+        return {"source": self.source, "classes": [f"{l}:{b}" for l, b, *_ in self.rows],
+                "area_layers": list(self.area_layers), "orders": {k: list(v) for k, v in self.orders.items()},
+                "cut_classes": [f"{l}:{b}" for l, b in self.cut_classes]}
+
+
+def read_class_scheme(path):
+    """``projects/<name>/qupath_classes.csv`` -> ClassScheme (``#`` lines are comments)."""
+    df = pd.read_csv(path, comment="#", dtype=str, skipinitialspace=True, keep_default_na=False)
+    need = {"layer", "label", "color_rgb_hex"}
+    if not need <= set(df.columns):
+        raise ValueError(f"{path}: needs columns {sorted(need)} (optional: draw, cut_graph, description)")
+    draw = df["draw"] if "draw" in df else ["area"] * len(df)
+    cut = df["cut_graph"].str.strip().str.lower().isin(["yes", "true", "1"]) if "cut_graph" in df else [False] * len(df)
+    return ClassScheme(list(zip(df["layer"], df["label"], df["color_rgb_hex"], draw, cut)), source=os.path.abspath(path))
+
+
+DEFAULT_SCHEME = ClassScheme(BUILTIN_CLASS_ROWS)
+# module-level names of the built-in scheme (kept for callers of earlier versions)
+KNOWN_CLASSES = DEFAULT_SCHEME.known
+LINE_CLASSES = DEFAULT_SCHEME.line_classes
+
+
+def _scheme(scheme):
+    if scheme is None:
+        return DEFAULT_SCHEME
+    if isinstance(scheme, ClassScheme):
+        return scheme
+    return read_class_scheme(scheme)
+
 
 POLYGON_COLUMNS = ["unique_region", "feature_id", "name", "layer", "label", "class", "known_class",
                    "geometry", "area_px", "n_polygons", "n_holes", "repaired",
@@ -108,18 +198,9 @@ class AnnotationError(ValueError):
     """The file cannot be read as an annotation export at all (not JSON, not a FeatureCollection)."""
 
 
-def is_known_class(layer, label):
-    """True if ``layer:label`` is part of the scheme in ``KNOWN_CLASSES``."""
-    allowed = KNOWN_CLASSES.get(layer)
-    if allowed is None:
-        return False
-    for a in allowed:
-        if isinstance(a, str):
-            if label == a:
-                return True
-        elif a.fullmatch(label):
-            return True
-    return False
+def is_known_class(layer, label, scheme=None):
+    """True if ``layer:label`` is part of the class scheme (default: the built-in one)."""
+    return _scheme(scheme).is_known(layer, label)
 
 
 def file_md5(path, chunk=1 << 20):
@@ -254,7 +335,7 @@ def _clean_geometry(gj, line=False):
     return geom, notes
 
 
-def read_geojson(path, unique_region=None):
+def read_geojson(path, unique_region=None, scheme=None):
     """Read one region's GeoJSON export.
 
     Parameters
@@ -272,7 +353,9 @@ def read_geojson(path, unique_region=None):
     region : dict, keys ``REGION_COLUMNS`` (file metadata, md5, counts).
 
     Raises ``AnnotationError`` only if the file is not a GeoJSON FeatureCollection.
+    ``scheme``: ClassScheme or path of a qupath_classes.csv (default: built-in).
     """
+    scheme = _scheme(scheme)
     fname = os.path.basename(path)
     if unique_region is None:
         unique_region = fname[:-len(GEOJSON_SUFFIX)] if fname.endswith(GEOJSON_SUFFIX) else fname
@@ -329,12 +412,12 @@ def read_geojson(path, unique_region=None):
         if layer is None:
             issue(fid, "bad_class", f"class {cls!r} is not <layer>:<label>")
             continue
-        known = is_known_class(layer, label)
+        known = scheme.is_known(layer, label)
         if not known:
-            kind = "unknown_label" if layer in KNOWN_CLASSES else "unknown_layer"
+            kind = "unknown_label" if layer in scheme.known else "unknown_layer"
             issue(fid, kind, cls)
 
-        geom, notes = _clean_geometry(feat.get("geometry"), line=(layer, label) in LINE_CLASSES)
+        geom, notes = _clean_geometry(feat.get("geometry"), line=(layer, label) in scheme.line_classes)
         for kind, detail in notes:
             issue(fid, kind, detail)
         if geom is None:
@@ -400,7 +483,7 @@ def _check_summary(summary, regions, summary_file):
     return out
 
 
-def read_annotations(source):
+def read_annotations(source, scheme=None):
     """Read all region exports of a folder (or a list of ``.geojson`` paths).
 
     ``export_summary.csv`` in the folder is read if present and compared with the files.
@@ -425,7 +508,7 @@ def read_annotations(source):
 
     polys, issues, regions = [], [], []
     for p in paths:
-        pg, iss, reg = read_geojson(p)
+        pg, iss, reg = read_geojson(p, scheme=scheme)
         polys.append(pg)
         issues.append(iss)
         regions.append(reg)
@@ -478,12 +561,8 @@ def overlaps_within_layer(polygons, min_area_px=0.0):
 # Cell assignment (centroid in polygon; tissue pieces from tear lines)
 # --------------------------------------------------------------------------------------------------
 
-AREA_LAYERS = ("architecture", "pathology", "niche")
-DEFAULT_ORDERS = {
-    "architecture": ("lumen", "lymphoid", "mucosa", "submucosa", "muscularis"),
-    "pathology": ("carcinoma", "dysplasia", "intestinal_metaplasia", "adjacent_healthy"),
-    "niche": ("perivascular",),
-}
+AREA_LAYERS = DEFAULT_SCHEME.area_layers          # built-in scheme; a project file defines its own
+DEFAULT_ORDERS = DEFAULT_SCHEME.orders
 DEFAULT_ARCHITECTURE_ORDER = DEFAULT_ORDERS["architecture"]
 PIXEL_CENTER = 0.5
 
@@ -492,9 +571,7 @@ EXTEND_TEARS = True          # extend each tear line straight from its ends to t
 EXTENSION_CELL_PX = 10       # an extension passing a centroid closer than this is reported
 NEAR_TEAR_PX = 20            # ann_integrity_tear: centroid within this distance of a tear line
 
-OBS_COLUMNS = ["ann_annotated", "ann_integrity_piece", "ann_integrity_tear", "ann_tear_distance_px",
-               "ann_integrity_other", "ann_architecture", "ann_pathology", "ann_niche", "ann_exclude",
-               "ann_exclude_reason"]
+OBS_COLUMNS = DEFAULT_SCHEME.obs_columns             # built-in scheme; see ClassScheme.obs_columns
 
 
 def _piece_key(label):
@@ -679,7 +756,7 @@ def tear_pieces(px, py, tears, extend=EXTEND_TEARS, extension_cell_px=EXTENSION_
 def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
                  architecture_order=None, region_col="unique_region", x_col="x", y_col="y",
                  pixel_center=PIXEL_CENTER, extend_tears=EXTEND_TEARS, extension_cell_px=EXTENSION_CELL_PX,
-                 near_tear_px=NEAR_TEAR_PX, return_geometry=False):
+                 near_tear_px=NEAR_TEAR_PX, return_geometry=False, scheme=None):
     """Assign cells to annotated areas and tissue pieces, per region.
 
     Parameters
@@ -698,6 +775,8 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
         ``ann_integrity_tear`` is True within this distance (px) of a tear line.
     return_geometry : bool
         Also return the piece polygons and tear extensions per region (report["geometry"]; not in h5ad).
+    scheme : ClassScheme or path of a qupath_classes.csv (default: built-in). Defines the area layers
+        (obs ``ann_<layer>``) and their default overlap orders.
 
     Returns
     -------
@@ -707,7 +786,9 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
     for c in (region_col, x_col, y_col):
         if c not in obs:
             raise KeyError(f"obs has no column {c!r}")
-    orders = {**DEFAULT_ORDERS, **(orders or {})}
+    scheme = _scheme(scheme)
+    area_layers = scheme.area_layers
+    orders = {**scheme.orders, **(orders or {})}
     if architecture_order is not None:
         orders["architecture"] = tuple(architecture_order)
     n = len(obs)
@@ -722,9 +803,9 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
     obs_regions = set(cell_region)
     file_regions = set(regions["unique_region"]) if len(regions) else set()
 
-    usable = polygons[polygons["layer"].isin(list(KNOWN_CLASSES))] if len(polygons) else polygons
+    usable = polygons[polygons["layer"].isin(list(scheme.known))] if len(polygons) else polygons
     for layer, g in (polygons.groupby("layer") if len(polygons) else []):
-        if layer not in KNOWN_CLASSES:
+        if layer not in scheme.known:
             warnings.append(f"layer {layer!r} ignored (unknown layer): {len(g)} annotation(s) in "
                             f"{g['unique_region'].nunique()} region(s)")
     if len(usable):
@@ -744,20 +825,20 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
     def labels_of(layer):
         return usable.loc[usable["layer"] == layer, "label"] if len(usable) else []
 
-    area_labels = {layer: _ranked(labels_of(layer), orders.get(layer, ())) for layer in AREA_LAYERS}
+    area_labels = {layer: _ranked(labels_of(layer), orders.get(layer, ())) for layer in area_layers}
     integ_labels = set(labels_of("integrity"))
     legacy_pieces = sorted({lab for lab in integ_labels if PIECE_RE.fullmatch(lab)}, key=_piece_key)
     other_labels = sorted(lab for lab in integ_labels if lab != "tear" and not PIECE_RE.fullmatch(lab))
 
     piece = np.full(n, None, dtype=object)
     other = np.full(n, None, dtype=object)
-    area = {layer: np.full(n, None, dtype=object) for layer in AREA_LAYERS}
+    area = {layer: np.full(n, None, dtype=object) for layer in area_layers}
     reason = np.full(n, None, dtype=object)
     tear_dist = np.full(n, np.nan)
     excl = np.zeros(n, dtype=bool)
     is_annot = np.isin(cell_region, sorted(annotated))
 
-    overlaps = {**{layer: {} for layer in AREA_LAYERS}, "integrity_piece": {}, "integrity_other": {},
+    overlaps = {**{layer: {} for layer in area_layers}, "integrity_piece": {}, "integrity_other": {},
                 "exclude": {}}
     per_region, tears_report, geometry = [], [], {}
     for reg in sorted(annotated & obs_regions):
@@ -775,7 +856,7 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
             for k, v in _combo_counts(hits, ranked, multi).items():
                 overlaps[name][k] = overlaps[name].get(k, 0) + v
 
-        for layer in AREA_LAYERS:
+        for layer in area_layers:
             hits = _hits(layer_rows(layer), x, y)
             chosen, n_hit = _pick(hits, area_labels[layer], len(idx))
             area[layer][idx] = chosen
@@ -861,15 +942,13 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
         "ann_integrity_tear": near,
         "ann_tear_distance_px": tear_dist,
         "ann_integrity_other": _categorical(other, other_labels),
-        "ann_architecture": _categorical(area["architecture"], area_labels["architecture"]),
-        "ann_pathology": _categorical(area["pathology"], area_labels["pathology"]),
-        "ann_niche": _categorical(area["niche"], area_labels["niche"]),
+        **{f"ann_{layer}": _categorical(area[layer], area_labels[layer]) for layer in area_layers},
         "ann_exclude": excl,
         "ann_exclude_reason": _categorical(reason, sorted({r for r in reason if r is not None})),
     }, index=obs.index)
 
     counts = {}
-    for c in OBS_COLUMNS:
+    for c in scheme.obs_columns:
         if c == "ann_tear_distance_px":
             continue
         s = columns.loc[is_annot, c]
@@ -884,7 +963,8 @@ def assign_cells(obs, polygons, regions, annotated_regions=None, orders=None,
         "regions_annotated": sorted(annotated & obs_regions),
         "regions_not_annotated": sorted(obs_regions - annotated),
         "per_region": per_region, "counts": counts, "overlaps": overlaps, "tears": tears_report,
-        "rank": {layer: area_labels[layer] for layer in AREA_LAYERS}, "warnings": warnings,
+        "rank": {layer: area_labels[layer] for layer in area_layers}, "warnings": warnings,
+        "obs_columns": list(scheme.obs_columns), "class_scheme": scheme.as_dict(),
         "parameters": {"orders": {k: list(v) for k, v in orders.items()},
                        "annotated_regions": annotated_regions, "pixel_center": float(pixel_center),
                        "extend_tears": bool(extend_tears), "extension_cell_px": float(extension_cell_px),
@@ -919,7 +999,7 @@ def issue_strings(issues):
             for r in issues.itertuples()]
 
 
-def annotate_adata(adata, source, annotated_regions=None, orders=None, copy=True, **kwargs):
+def annotate_adata(adata, source, annotated_regions=None, orders=None, copy=True, scheme=None, **kwargs):
     """Read the GeoJSON exports in ``source`` and add the ``ann_*`` columns to (a copy of) ``adata``.
 
     Existing ``ann_*`` columns are replaced. ``uns["annotations"]`` records the files (md5), the
@@ -928,9 +1008,10 @@ def annotate_adata(adata, source, annotated_regions=None, orders=None, copy=True
 
     Returns (adata, report, tables) with tables = {"polygons", "issues", "regions", "summary"}.
     """
-    polygons, issues, regions, summary = read_annotations(source)
+    scheme = _scheme(scheme)
+    polygons, issues, regions, summary = read_annotations(source, scheme=scheme)
     columns, report = assign_cells(adata.obs, polygons, regions, annotated_regions=annotated_regions,
-                                   orders=orders, **kwargs)
+                                   orders=orders, scheme=scheme, **kwargs)
     if copy:
         adata = adata.copy()
     for c in [c for c in adata.obs if c.startswith("ann_")]:
@@ -948,6 +1029,7 @@ def annotate_adata(adata, source, annotated_regions=None, orders=None, copy=True
         "imported": datetime.datetime.now().isoformat(timespec="seconds"),
         "files": _records(regions.to_dict("records"), REGION_COLUMNS),
         "parameters": report["parameters"],
+        "class_scheme": report["class_scheme"],
         "classes": _records(cc.drop(columns="known_class").to_dict("records"),
                             ["unique_region", "class", "n", "area_px"]) if len(cc) else {},
         "per_region": _records(report["per_region"], list(report["per_region"][0]) if report["per_region"] else []),
@@ -964,17 +1046,8 @@ def annotate_adata(adata, source, annotated_regions=None, orders=None, copy=True
 # QC figure
 # --------------------------------------------------------------------------------------------------
 
-# Class colours as in tools/qupath/create_projects.groovy (RGB 0-255).
-CLASS_COLORS = {
-    "integrity:tear": (220, 0, 0),             # white in QuPath; red here, on a grey image
-    "architecture:lumen": (0, 200, 255), "architecture:mucosa": (255, 120, 0),
-    "architecture:submucosa": (160, 80, 255), "architecture:lymphoid": (255, 176, 172),
-    "architecture:muscularis": (140, 86, 75),
-    "pathology:adjacent_healthy": (0, 154, 169), "pathology:intestinal_metaplasia": (157, 114, 32),
-    "pathology:dysplasia": (234, 84, 81), "pathology:carcinoma": (175, 24, 33),
-    "niche:perivascular": (120, 118, 182),
-    "exclude:artifact": (128, 128, 128),
-}
+# Class colours (RGB 0-255) of the built-in scheme; a project scheme brings its own (ClassScheme.colors).
+CLASS_COLORS = DEFAULT_SCHEME.colors
 NA_COLOR = (0.85, 0.85, 0.85)
 
 
@@ -1007,8 +1080,8 @@ def _outline(ax, geom, **kw):
 
 
 def qc_figure(region, obs, columns, polygons, out_path, image_path=None, geometry=None,
-              pixel_center=PIXEL_CENTER, title=None):
-    """One PNG per region: DAPI + annotations, and the cells coloured by piece, architecture, pathology.
+              pixel_center=PIXEL_CENTER, title=None, scheme=None):
+    """One PNG per region: DAPI + annotations, and the cells coloured by piece and by each area layer.
 
     Coordinates are region pixels (QuPath frame: pixel j covers [j, j+1)); cells are drawn at
     (x + pixel_center, y + pixel_center), the point the assignment tested. ``geometry`` (from
@@ -1019,6 +1092,9 @@ def qc_figure(region, obs, columns, polygons, out_path, image_path=None, geometr
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
 
+    scheme = _scheme(scheme)
+    colors = scheme.colors
+    layers = [l for l in scheme.area_layers if f"ann_{l}" in columns]
     m = (obs["unique_region"].astype(str) == region).to_numpy()
     x = obs["x"].to_numpy(float)[m] + pixel_center
     y = obs["y"].to_numpy(float)[m] + pixel_center
@@ -1034,8 +1110,13 @@ def qc_figure(region, obs, columns, polygons, out_path, image_path=None, geometr
         W = max([x.max() if len(x) else 1] + [b for b in (rp["xmax"] if len(rp) else [])]) + 10
         H = max([y.max() if len(y) else 1] + [b for b in (rp["ymax"] if len(rp) else [])]) + 10
 
-    fig, axes = plt.subplots(2, 2, figsize=(16, 16 * H / W + 1.2), constrained_layout=True)
+    n_panels = 2 + len(layers)
+    nrows = (n_panels + 1) // 2
+    fig, axes = plt.subplots(nrows, 2, figsize=(16, nrows * 8 * H / W + 1.2), constrained_layout=True)
     axes = axes.ravel()
+    for ax in axes[n_panels:]:
+        ax.set_visible(False)
+    axes = axes[:n_panels]
     for ax in axes:
         if img is not None:
             lo, hi = np.percentile(img, [1, 99.5])
@@ -1051,10 +1132,10 @@ def qc_figure(region, obs, columns, polygons, out_path, image_path=None, geometr
         for g in (rp.loc[rp["label"] == "tear", "geometry"] if len(rp) else []):
             for part in _line_parts(g):
                 xy = np.asarray(part.coords)
-                ax.plot(xy[:, 0], xy[:, 1], color=_rgb(CLASS_COLORS["integrity:tear"]), lw=1.6)
+                ax.plot(xy[:, 0], xy[:, 1], color=_rgb(colors["integrity:tear"]), lw=1.6)
         for e in (geometry or {}).get("extensions", []):
             xy = np.asarray(e.coords)
-            ax.plot(xy[:, 0], xy[:, 1], color=_rgb(CLASS_COLORS["integrity:tear"]), lw=1.2, ls="--")
+            ax.plot(xy[:, 0], xy[:, 1], color=_rgb(colors["integrity:tear"]), lw=1.2, ls="--")
 
     # (a) annotations
     ax = axes[0]
@@ -1062,12 +1143,12 @@ def qc_figure(region, obs, columns, polygons, out_path, image_path=None, geometr
     for _, r in (rp.iterrows() if len(rp) else []):
         if r["label"] == "tear":
             continue
-        c = _rgb(CLASS_COLORS.get(r["class"], (255, 255, 0)))
+        c = _rgb(colors.get(r["class"], (255, 255, 0)))
         _outline(ax, r["geometry"], color=c, lw=1.0)
         handles[r["class"]] = Line2D([], [], color=c, lw=2, label=r["class"] + ("" if r["known_class"] else " (added)"))
     draw_tears(ax)
     if len(rp) and (rp["label"] == "tear").any():
-        handles["tear"] = Line2D([], [], color=_rgb(CLASS_COLORS["integrity:tear"]), lw=2, label="integrity:tear (dashed: extension)")
+        handles["tear"] = Line2D([], [], color=_rgb(colors["integrity:tear"]), lw=2, label="integrity:tear (dashed: extension)")
     ax.legend(handles=list(handles.values()), loc="upper left", fontsize=8, framealpha=0.8)
     ax.set_title("annotations" + (" on DAPI" if img is not None else ""))
 
@@ -1089,14 +1170,15 @@ def qc_figure(region, obs, columns, polygons, out_path, image_path=None, geometr
     tab = plt.get_cmap("tab20")
     cats = list(col["ann_integrity_piece"].cat.categories)
     scatter(axes[1], col["ann_integrity_piece"], lambda lab: tab(cats.index(lab) % 20), "ann_integrity_piece")
-    for ax, c, layer in ((axes[2], "ann_architecture", "architecture"), (axes[3], "ann_pathology", "pathology")):
-        scatter(ax, col[c], lambda lab, layer=layer: _rgb(CLASS_COLORS.get(f"{layer}:{lab}", (255, 255, 0))), c)
+    for ax, layer in zip(axes[2:], layers):
+        scatter(ax, col[f"ann_{layer}"], lambda lab, layer=layer: _rgb(colors.get(f"{layer}:{lab}", (255, 255, 0))),
+                f"ann_{layer}")
     ex = col["ann_exclude"].to_numpy()
     for ax in axes[1:]:
         if ex.any():
             ax.scatter(x[ex], y[ex], s=8, marker="x", color="black", lw=0.6)
     if ex.any():
-        axes[3].legend(handles=axes[3].get_legend().legend_handles +
+        axes[-1].legend(handles=axes[-1].get_legend().legend_handles +
                        [Line2D([], [], marker="x", ls="", color="black", label=f"excluded ({ex.sum()})")],
                        loc="upper left", fontsize=8, framealpha=0.8)
     fig.suptitle(title or region, fontsize=11)

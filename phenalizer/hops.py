@@ -4,8 +4,9 @@ Per region:
 
 1. Neighbours = edges of the Delaunay triangulation of the cell centres (``scipy.spatial.Delaunay``).
 2. Edges are cut (removed) where the straight segment between two cells
-   * passes through the interior of an ``architecture:lumen`` polygon (always; touching the edge is
-     not enough), found with an STRtree on the segments;
+   * passes through the interior of a polygon of a cut class (default ``architecture:lumen``; a project's
+     qupath_classes.csv marks them with ``cut_graph: yes``, e.g. airway and vessel lumens); touching the
+     edge is not enough; found with an STRtree on the segments;
    * crosses an ``integrity:tear`` line (only with ``cut_tears=True``; off by default);
    * is longer than ``max_edge_px`` (only if set; off by default).
    Every edge keeps the reason it was cut (``lumen``, ``tear``, ``length``; the first that applies, in this order).
@@ -34,6 +35,17 @@ from scipy.spatial import Delaunay, cKDTree
 
 PIXEL_CENTER = 0.5
 UNREACHABLE = -1
+DEFAULT_CUT_CLASSES = (("architecture", "lumen"),)   # project schemes set their own (cut_graph: yes)
+
+
+def cut_geometries(polygons, region, cut_classes=DEFAULT_CUT_CLASSES):
+    """Polygons of ``region`` whose (layer, label) is in ``cut_classes``: areas the graph must not cross."""
+    if not len(polygons):
+        return []
+    keys = {tuple(k) for k in cut_classes}
+    rp = polygons[polygons["unique_region"] == region]
+    m = [(l, b) in keys for l, b in zip(rp["layer"], rp["label"])]
+    return list(rp.loc[m, "geometry"])
 EDGE_COLUMNS = ["unique_region", "i", "j", "cell_i", "cell_j", "length_px", "cut", "reason"]
 
 
@@ -328,7 +340,7 @@ def marker_positive(values, threshold):
 
 def compute_hops(obs, polygons, targets, region_col="unique_region", x_col="x", y_col="y",
                  piece_col="ann_integrity_piece", cut_tears=False, max_edge_px=None,
-                 pixel_center=PIXEL_CENTER):
+                 pixel_center=PIXEL_CENTER, cut_classes=DEFAULT_CUT_CLASSES):
     """Hop counts and within-piece Euclidean distances for several target sets, region by region.
 
     Parameters
@@ -367,7 +379,7 @@ def compute_hops(obs, polygons, targets, region_col="unique_region", x_col="x", 
     for r in pd.unique(reg):
         idx = np.flatnonzero(reg == r)
         rp = polygons[polygons["unique_region"] == r] if len(polygons) else polygons
-        lumens = list(rp.loc[(rp["layer"] == "architecture") & (rp["label"] == "lumen"), "geometry"]) if len(rp) else []
+        lumens = cut_geometries(polygons, r, cut_classes)
         tears = list(rp.loc[(rp["layer"] == "integrity") & (rp["label"] == "tear"), "geometry"]) if len(rp) else []
         x, y = X[idx], Y[idx]
         edges, length, reason = region_graph(x, y, lumens, tears, cut_tears=cut_tears, max_edge_px=max_edge_px)
@@ -399,13 +411,14 @@ def compute_hops(obs, polygons, targets, region_col="unique_region", x_col="x", 
     edges_df = pd.concat(edge_tables, ignore_index=True) if edge_tables else pd.DataFrame(columns=EDGE_COLUMNS)
     report = {"per_region": per_region, "warnings": warnings,
               "parameters": {"cut_tears": bool(cut_tears), "max_edge_px": max_edge_px, "pixel_center": pixel_center,
+                             "cut_classes": [f"{l}:{b}" for l, b in cut_classes],
                              "graph": "Delaunay on cell centres; edges through a lumen interior are cut"}}
     return columns, edges_df, report
 
 
 def type_pairs_by_region(obs, polygons, type_col, region_col="unique_region", x_col="x", y_col="y",
                          cut_tears=False, max_edge_px=None, n_perm=0, seed=0, min_cells=1,
-                         pixel_center=PIXEL_CENTER):
+                         pixel_center=PIXEL_CENTER, cut_classes=DEFAULT_CUT_CLASSES):
     """``type_pair_hops`` for every region (graph as in ``compute_hops``). One row per region and (A, B).
 
     The region is the unit: compare regions or samples in R, never pool cells across regions.
@@ -419,7 +432,7 @@ def type_pairs_by_region(obs, polygons, type_col, region_col="unique_region", x_
     for r in pd.unique(reg):
         idx = np.flatnonzero(reg == r)
         rp = polygons[polygons["unique_region"] == r] if len(polygons) else polygons
-        lumens = list(rp.loc[(rp["layer"] == "architecture") & (rp["label"] == "lumen"), "geometry"]) if len(rp) else []
+        lumens = cut_geometries(polygons, r, cut_classes)
         tears = list(rp.loc[(rp["layer"] == "integrity") & (rp["label"] == "tear"), "geometry"]) if len(rp) else []
         edges, _, reason = region_graph(X[idx], Y[idx], lumens, tears, cut_tears=cut_tears, max_edge_px=max_edge_px)
         df = type_pair_hops(len(idx), edges, reason == "", lab[idx], types=types, n_perm=n_perm,
@@ -474,7 +487,7 @@ def type_pair_figure(table, region, out_path, value="median_hops", title=None):
 # --------------------------------------------------------------------------------------------- figure
 
 def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_path=None,
-              pixel_center=PIXEL_CENTER, title=None):
+              pixel_center=PIXEL_CENTER, title=None, cut_classes=DEFAULT_CUT_CLASSES):
     """PNG: triangulation (kept grey, cut red), lumen outlines, cells coloured by hops to ``target``.
 
     Left: the graph (with DAPI if ``image_path``); right: hops (unreachable black, targets ringed).
@@ -485,14 +498,15 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
     import matplotlib.pyplot as plt
     from matplotlib.collections import LineCollection
     from matplotlib.lines import Line2D
-    from phenalizer.annotations import read_dapi_preview, _outline, CLASS_COLORS, _rgb
+    from phenalizer.annotations import read_dapi_preview, _outline, _rgb
+    CUT_COLOR = (0, 200, 255)
 
     m = (obs["unique_region"].astype(str) == region).to_numpy()
     x = obs["x"].to_numpy(float) + pixel_center
     y = obs["y"].to_numpy(float) + pixel_center
     e = edges[edges["unique_region"] == region]
     rp = polygons[polygons["unique_region"] == region] if len(polygons) else polygons
-    lumens = list(rp.loc[rp["label"] == "lumen", "geometry"]) if len(rp) else []
+    lumens = cut_geometries(polygons, region, cut_classes)
     h = columns[f"hops_to_{target}"].to_numpy()
     img = None
     if image_path and os.path.exists(image_path):
@@ -508,7 +522,7 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
             ax.imshow(np.clip((img - lo) / max(hi - lo, 1e-9), 0, 1), cmap="gray", extent=(0, W, H, 0),
                       alpha=0.6 if ax is axes[0] else 0.25)
         for g in lumens:
-            _outline(ax, g, color=_rgb(CLASS_COLORS["architecture:lumen"]), lw=0.8)
+            _outline(ax, g, color=_rgb(CUT_COLOR), lw=0.8)
         ax.set_xlim(0, W)
         ax.set_ylim(H, 0)
         ax.set_aspect("equal")
@@ -523,10 +537,10 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
     ax.scatter(x[m], y[m], s=1, color="#003754", lw=0)
     ax.legend(handles=[Line2D([], [], color=(0.55, 0.55, 0.55), label=f"kept edges ({(~cut).sum()})"),
                        Line2D([], [], color="#EA5451", label=f"cut edges ({cut.sum()})"),
-                       Line2D([], [], color=_rgb(CLASS_COLORS["architecture:lumen"]),
-                              label=f"lumen ({sum(len(getattr(g, 'geoms', [g])) for g in lumens)} areas)")],
+                       Line2D([], [], color=_rgb(CUT_COLOR),
+                              label=f"cut areas ({sum(len(getattr(g, 'geoms', [g])) for g in lumens)})")],
               loc="upper left", fontsize=8, framealpha=0.85)
-    ax.set_title("Delaunay graph; edges through a lumen cut")
+    ax.set_title("Delaunay graph; edges through cut areas (" + ", ".join(f"{l}:{b}" for l, b in cut_classes) + ") removed")
 
     ax = axes[1]
     hm = h[m]

@@ -8,14 +8,16 @@
  *         subfolders. Output: PROJECTS_DIR/<slide>/project.qpproj, one per slide.
  *   - image names = unique_region (file name without .ome.tif);
  *   - image type fluorescence; channel names and colours come from the file;
- *   - the annotation classes below (<layer>: <label>) are set in every project;
+ *   - the annotation classes (<layer>: <label>) are set in every project: from CLASSES_FILE
+ *     (projects/<name>/qupath_classes.csv: layer,label,color_rgb_hex,...; # lines are comments),
+ *     else the built-in list below (the TopGut gut scheme);
  *   - the slide offset from the sidecar is stored as image metadata (offset_x_px, offset_y_px);
  *   - running it again adds only images that are not in the project yet; nothing is removed.
  *
  * GUI: set IMAGES_DIR (and PROJECTS_DIR) below, open in Automate > Script editor, Run.
  *      Then File > Open project > PROJECTS_DIR/<slide>/project.qpproj.
  * Command line:
- *   "QuPath-0.7.0 (console).exe" script create_projects.groovy -a "D:\topgut\ome" -a "D:\topgut\qupath"
+ *   "QuPath-0.7.0 (console).exe" script create_projects.groovy -a "D:\topgut\ome" -a "D:\topgut\qupath" [-a "<classes.csv>"]
  */
 import com.google.gson.JsonParser
 import java.awt.image.BufferedImage
@@ -29,6 +31,7 @@ import qupath.lib.projects.Projects
 // ------------------------------------------------------------------ settings
 String IMAGES_DIR = ''      // e.g. 'D:/topgut/ome'   (forward slashes or doubled backslashes)
 String PROJECTS_DIR = ''    // e.g. 'D:/topgut/qupath'; empty: next to IMAGES_DIR, named <IMAGES_DIR>_qupath
+String CLASSES_FILE = ''    // e.g. 'D:/topgut/qupath_classes.csv' (copy of projects/<name>/qupath_classes.csv); empty: built-in
 
 // Annotation classes, "<layer>: <label>" (exported as "<layer>:<label>"). Colours as RGB.
 // integrity: tear = a LINE (polyline tool) along a tear, drawn past the tissue edge on both ends; the
@@ -57,6 +60,22 @@ CLASSES << ['exclude: artifact', [128, 128, 128]]
 def a = binding.hasVariable('args') ? (args as List) : []
 if (a.size() >= 1 && a[0]) IMAGES_DIR = a[0]
 if (a.size() >= 2 && a[1]) PROJECTS_DIR = a[1]
+if (a.size() >= 3 && a[2]) CLASSES_FILE = a[2]
+if (CLASSES_FILE) {
+    def cf = new File(CLASSES_FILE)
+    if (!cf.isFile()) throw new IllegalArgumentException("Not a file: ${cf}")
+    def lines = cf.readLines('UTF-8').collect { it.trim() }.findAll { it && !it.startsWith('#') }
+    def header = lines[0].split(',').collect { it.trim() }
+    def iL = header.indexOf('layer'), iB = header.indexOf('label'), iC = header.indexOf('color_rgb_hex')
+    if (iL < 0 || iB < 0 || iC < 0) throw new IllegalArgumentException("${cf}: needs columns layer,label,color_rgb_hex")
+    CLASSES = lines.drop(1).collect { line ->
+        def f = line.split(',', -1).collect { it.trim() }
+        def hex = f[iC].replace('#', '')
+        if (!(hex ==~ /[0-9A-Fa-f]{6}/)) throw new IllegalArgumentException("${cf}: colour '${f[iC]}' is not RRGGBB")
+        ["${f[iL]}: ${f[iB]}".toString(), [Integer.parseInt(hex[0..1], 16), Integer.parseInt(hex[2..3], 16), Integer.parseInt(hex[4..5], 16)]]
+    }
+    println "${CLASSES.size()} classes from ${cf}"
+}
 if (!IMAGES_DIR)
     throw new IllegalArgumentException('Set IMAGES_DIR at the top of the script (or pass it with -a)')
 def imagesDir = new File(IMAGES_DIR).getCanonicalFile()

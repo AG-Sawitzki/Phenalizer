@@ -253,6 +253,20 @@ class TestTypePairs(unittest.TestCase):
         self.assertEqual(hops.walk_path(pred, 0), [0, 1, 2, 3, 4, 5, 6])
 
 
+class TestCutClasses(unittest.TestCase):
+    def test_vessel_cut_only_when_listed(self):
+        x, y = ring()
+        vessel = Point(500, 500).buffer(R_LUMEN, quad_segs=64)
+        p = pd.DataFrame([{"unique_region": "R", "layer": "architecture", "label": "vessel", "geometry": vessel}])
+        t = np.zeros(len(x), bool)
+        t[0] = True
+        cols, _, rep = hops.compute_hops(obs_of(x, y), p, {"t": t})                     # default: lumen only
+        self.assertIn(int(cols["hops_to_t"].iloc[N_RING // 2]), (1, 2))
+        cols, _, rep = hops.compute_hops(obs_of(x, y), p, {"t": t}, cut_classes=[("architecture", "vessel")])
+        self.assertEqual(int(cols["hops_to_t"].iloc[N_RING // 2]), N_RING // 2)
+        self.assertEqual(rep["parameters"]["cut_classes"], ["architecture:vessel"])
+
+
 class TestTool(unittest.TestCase):
     def test_cli_on_synthetic_ring(self):
         import json

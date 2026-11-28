@@ -18,7 +18,7 @@ Columns and rules: see phenalizer/annotations.py. Examples:
 
     python tools/import_annotations.py --h5ad in.h5ad --annotations annotations_geojson --out out.h5ad
     python tools/import_annotations.py ... --annotated-regions <slide>_reg003 <slide>_reg007 \\
-        --architecture-order lumen lymphoid mucosa submucosa muscularis
+        --classes projects/TopGut_PCF_analysis/qupath_classes.csv --order architecture:lumen,mucosa
 """
 import argparse
 import os
@@ -41,12 +41,9 @@ def main(argv=None):
     ap.add_argument("--annotated-regions", nargs="*", default=[],
                     help="regions looked at with nothing drawn (count as annotated)")
     ap.add_argument("--annotated-regions-file", help="same, one region per line (# comments)")
-    ap.add_argument("--architecture-order", nargs="+", default=list(ann.DEFAULT_ORDERS["architecture"]),
-                    help="overlap rule, highest first (default: %(default)s); other labels rank after")
-    ap.add_argument("--pathology-order", nargs="+", default=list(ann.DEFAULT_ORDERS["pathology"]),
-                    help="overlap rule, highest first (default: %(default)s)")
-    ap.add_argument("--niche-order", nargs="+", default=list(ann.DEFAULT_ORDERS["niche"]),
-                    help="overlap rule, highest first (default: %(default)s)")
+    ap.add_argument("--classes", help="projects/<name>/qupath_classes.csv (default: built-in gut scheme)")
+    ap.add_argument("--order", action="append", default=[], metavar="LAYER:LABEL,LABEL,...",
+                    help="overlap rule for one area layer, highest first (default: row order of --classes); repeatable")
     ap.add_argument("--near-tear-px", type=float, default=ann.NEAR_TEAR_PX,
                     help="ann_integrity_tear: within this distance of a tear line (default %(default)s)")
     ap.add_argument("--no-extend-tears", action="store_true",
@@ -68,10 +65,18 @@ def main(argv=None):
         sys.exit(f"ERROR: {a.annotations} is not a folder")
     regions = list(a.annotated_regions) + (read_list(a.annotated_regions_file) if a.annotated_regions_file else [])
 
+    scheme = ann.read_class_scheme(a.classes) if a.classes else ann.DEFAULT_SCHEME
+    orders = {}
+    for o in a.order:
+        layer, _, labels = o.partition(":")
+        if layer not in scheme.area_layers or not labels:
+            sys.exit(f"ERROR: --order {o!r}: give LAYER:LABEL,LABEL with an area layer of the scheme {list(scheme.area_layers)}")
+        orders[layer] = [x.strip() for x in labels.split(",") if x.strip()]
+    print(f"class scheme: {scheme.source}; area layers {list(scheme.area_layers)}")
     adata = ad.read_h5ad(a.h5ad)
     out, report, tables = ann.annotate_adata(
         adata, a.annotations, annotated_regions=regions, copy=False,
-        orders={"architecture": a.architecture_order, "pathology": a.pathology_order, "niche": a.niche_order},
+        orders=orders, scheme=scheme,
         pixel_center=a.pixel_center, near_tear_px=a.near_tear_px, extend_tears=not a.no_extend_tears,
         return_geometry=not a.no_qc)
     stem = a.out[:-5] if a.out.endswith(".h5ad") else a.out
@@ -108,10 +113,10 @@ def main(argv=None):
             for f in glob.glob(os.path.join(glob.escape(a.images), "**", "*" + ".ome.tif"), recursive=True):
                 images[os.path.basename(f)[:-len(".ome.tif")]] = f
         qc_dir = stem + "_qc"
-        cols = out.obs[[c for c in ann.OBS_COLUMNS]]
+        cols = out.obs[[c for c in scheme.obs_columns]]
         for reg in report["regions_annotated"]:
             png = ann.qc_figure(reg, out.obs, cols, tables["polygons"], os.path.join(qc_dir, reg + ".png"),
-                                image_path=images.get(reg), geometry=report["geometry"].get(reg))
+                                image_path=images.get(reg), geometry=report["geometry"].get(reg), scheme=scheme)
             print(f"QC figure {png}" + ("" if reg in images else " (no image found: cells only)"))
     print(f"wrote {a.out}")
 

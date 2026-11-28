@@ -53,6 +53,10 @@ def main(argv=None):
     ap.add_argument("--types", help="obs column with cell types: type-pair hop table")
     ap.add_argument("--n-perm", type=int, default=0, help="label shuffles per region for --types (default 0)")
     ap.add_argument("--min-type-cells", type=int, default=1, help="types with fewer cells in a region are skipped")
+    ap.add_argument("--classes", help="projects/<name>/qupath_classes.csv: classes with cut_graph=yes are not crossed "
+                                      "(default: architecture:lumen)")
+    ap.add_argument("--cut-class", action="append", default=[], metavar="LAYER:LABEL",
+                    help="class the graph must not cross (repeatable; overrides --classes)")
     ap.add_argument("--cut-tears", action="store_true", help="also cut edges that cross a tear line (default: kept)")
     ap.add_argument("--max-edge-px", type=float, help="also cut edges longer than this (default: off)")
     ap.add_argument("--images", help="folder with <unique_region>.ome.tif: DAPI behind the QC figures")
@@ -73,8 +77,18 @@ def main(argv=None):
     if a.marker and a.threshold is None and a.quantile is None:
         sys.exit("ERROR: --marker needs --threshold or --quantile")
 
+    scheme = ann.read_class_scheme(a.classes) if a.classes else None
+    if a.cut_class:
+        cut_classes = [tuple(c.split(":", 1)) for c in a.cut_class]
+    elif scheme is not None:
+        cut_classes = scheme.cut_classes
+    else:
+        cut_classes = list(hops.DEFAULT_CUT_CLASSES)
+    if not cut_classes:
+        print("WARNING: no cut classes: the graph is cut nowhere (only --cut-tears / --max-edge-px)")
+    print("cut classes:", ", ".join(f"{l}:{b}" for l, b in cut_classes) or "none")
     adata = ad.read_h5ad(a.h5ad)
-    polygons, issues, _, _ = ann.read_annotations(a.annotations)
+    polygons, issues, _, _ = ann.read_annotations(a.annotations, scheme=scheme)
     obs = adata.obs
     X = obs["x"].to_numpy(float) + hops.PIXEL_CENTER
     Y = obs["y"].to_numpy(float) + hops.PIXEL_CENTER
@@ -85,10 +99,9 @@ def main(argv=None):
         lin = np.zeros(len(obs), bool)
         for r in pd.unique(reg):
             m = reg == r
-            lum = polygons.loc[(polygons.unique_region == r) & (polygons.label == "lumen"), "geometry"] if len(polygons) else []
-            lin[m] = hops.lining_cells(X[m], Y[m], list(lum), a.lining_px)
+            lin[m] = hops.lining_cells(X[m], Y[m], hops.cut_geometries(polygons, r, cut_classes), a.lining_px)
         targets["lining"] = lin
-        info["lining"] = f"centroid within {a.lining_px:g} px of a lumen edge"
+        info["lining"] = f"centroid within {a.lining_px:g} px of the edge of a cut area"
     if a.marker:
         if "asinh" not in adata.layers:
             if not (a.features_dir and a.cf):
@@ -106,13 +119,14 @@ def main(argv=None):
 
     if a.types and a.types not in obs:
         sys.exit(f"ERROR: obs has no column {a.types!r}")
-    cols, edges, report = hops.compute_hops(obs, polygons, targets, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px)
+    cols, edges, report = hops.compute_hops(obs, polygons, targets, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px,
+                                            cut_classes=cut_classes)
     pairs = None
     if a.types:
         import time
         t0 = time.time()
         pairs = hops.type_pairs_by_region(obs, polygons, a.types, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px,
-                                          n_perm=a.n_perm, min_cells=a.min_type_cells)
+                                          n_perm=a.n_perm, min_cells=a.min_type_cells, cut_classes=cut_classes)
         print(f"type pairs: {a.types}, {pairs.type_a.nunique()} types, {len(pairs)} rows, "
               f"{a.n_perm} shuffles, {time.time() - t0:.1f} s")
     out = adata.copy()
@@ -135,7 +149,7 @@ def main(argv=None):
         print(f"target {k}: {d}: {int(targets[k].sum())} cells; hops median {np.median(h[h >= 0]) if (h >= 0).any() else 'NA'}, "
               f"max {h.max()}, unreachable {(h < 0).sum()}")
     for r in report["per_region"]:
-        print(f"  {r['unique_region']}: {r['n_cells']} cells, {r['n_edges']} edges, cut lumen {r['n_cut_lumen']}, "
+        print(f"  {r['unique_region']}: {r['n_cells']} cells, {r['n_edges']} edges, cut by areas {r['n_cut_lumen']}, "
               f"tear {r['n_cut_tear']}, length {r['n_cut_length']}; isolated cells {r['n_isolated_cells']}")
     for w in report["warnings"]:
         print("WARNING:", w)
@@ -155,6 +169,7 @@ def main(argv=None):
             for k in targets:
                 png = hops.qc_figure(r, obs, cols, edges, polygons, k,
                                      os.path.join(stem + "_hops_qc", f"{r}_{k}.png"), image_path=images.get(r),
+                                     cut_classes=cut_classes,
                                      title=f"{r}: hops to {k} ({info[k]})")
                 print("QC figure", png)
     print("wrote", a.out)

@@ -640,5 +640,84 @@ class TestTearsAndPieces(TmpDir):
                           "intestinal_metaplasia+adjacent_healthy": 1})
 
 
+
+LUNG_CSV = """# comment line
+layer,label,color_rgb_hex,draw,cut_graph,description
+integrity,tear,FFFFFF,line,no,tear
+architecture,airway,00C8FF,area,yes,airway lumen
+architecture,vessel,EA5451,area,yes,vessel lumen
+architecture,bronchus,9D7220,area,no,bronchial wall
+architecture,alveolar,009AA9,area,no,alveoli
+lymphoid,BALT,7876B6,area,no,"BALT, around bronchi"
+lymphoid,lymphoid,FFB0AC,area,no,other
+exclude,artifact,808080,area,no,"debris, aggregates"
+"""
+
+
+class TestClassScheme(TmpDir):
+    def scheme(self, text=LUNG_CSV):
+        path = os.path.join(self.dir, "qupath_classes.csv")
+        with open(path, "w") as f:
+            f.write(text)
+        return ann.read_class_scheme(path)
+
+    def test_read(self):
+        sc = self.scheme()
+        self.assertEqual(sc.area_layers, ("architecture", "lymphoid"))
+        self.assertEqual(sc.orders["architecture"], ("airway", "vessel", "bronchus", "alveolar"))
+        self.assertEqual(sc.cut_classes, [("architecture", "airway"), ("architecture", "vessel")])
+        self.assertIn("ann_lymphoid", sc.obs_columns)
+        self.assertNotIn("ann_pathology", sc.obs_columns)
+        self.assertTrue(sc.is_known("lymphoid", "BALT"))
+        self.assertFalse(sc.is_known("architecture", "mucosa"))
+        self.assertTrue(sc.is_known("integrity", "piece_03"))          # first scheme still read
+        self.assertEqual(sc.colors["architecture:vessel"], (234, 84, 81))
+
+    def test_project_files(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        topgut = ann.read_class_scheme(os.path.join(root, "projects", "TopGut_PCF_analysis", "qupath_classes.csv"))
+        self.assertEqual(topgut.rows, ann.DEFAULT_SCHEME.rows)          # built-in = TopGut file
+        lung = ann.read_class_scheme(os.path.join(root, "projects", "ITCAIM", "qupath_classes.csv"))
+        self.assertEqual(lung.area_layers, ("architecture", "lymphoid"))
+
+    def test_errors(self):
+        head = "layer,label,color_rgb_hex,draw,cut_graph\n"
+        for bad in ("architecture,airway,00C8FF,line,yes\n",                 # only tear may be a line
+                    "architecture,airway,00C8F,area,yes\n",                  # colour
+                    "architecture,airway,00C8FF,area,yes\narchitecture,airway,00C8FF,area,yes\n",
+                    "architecture,airway,00C8FF,polygon,yes\n"):
+            with self.assertRaises(ValueError):
+                self.scheme(head + bad)
+        with self.assertRaises(ValueError):
+            self.scheme("layer,name,color\nx,y,000000\n")
+
+    def test_assign_with_lung_scheme(self):
+        sc = self.scheme()
+        self.write(collection([
+            feature("aw", rect(0, 0, 20, 100), "architecture:airway"),
+            feature("br", rect(0, 0, 60, 100), "architecture:bronchus"),
+            feature("al", rect(60, 0, 200, 100), "architecture:alveolar"),
+            feature("ba", rect(20, 0, 80, 100), "lymphoid:BALT"),
+            feature("mu", rect(150, 0, 200, 100), "architecture:mucosa"),          # gut class: added label
+            feature("pa", rect(150, 0, 200, 100), "pathology:dysplasia"),          # gut layer: unknown here
+        ]))
+        polys, issues, regions, _ = ann.read_annotations(self.dir, scheme=sc)
+        self.assertEqual(dict(zip(issues.feature_id, issues.kind)), {"mu": "unknown_label", "pa": "unknown_layer"})
+        obs = cells([(10, 50), (40, 50), (70, 50), (170, 50)])
+        col, rep = ann.assign_cells(obs, polys, regions, scheme=sc)
+        self.assertEqual(list(col.columns), sc.obs_columns)
+        self.assertEqual(vals(col["ann_architecture"]), ["airway", "bronchus", "alveolar", "alveolar"])
+        self.assertEqual(vals(col["ann_lymphoid"]), [None, "BALT", "BALT", None])
+        self.assertTrue(any("layer 'pathology' ignored" in w for w in rep["warnings"]))
+        self.assertEqual(rep["class_scheme"]["area_layers"], ["architecture", "lymphoid"])
+        out = ann.qc_figure(REGION, obs, col, polys, os.path.join(self.dir, "qc.png"), scheme=sc)
+        self.assertGreater(os.path.getsize(out), 10000)
+
+    def test_default_scheme_unchanged(self):
+        self.assertEqual(ann.OBS_COLUMNS, ["ann_annotated", "ann_integrity_piece", "ann_integrity_tear",
+                                           "ann_tear_distance_px", "ann_integrity_other", "ann_architecture",
+                                           "ann_pathology", "ann_niche", "ann_exclude", "ann_exclude_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
