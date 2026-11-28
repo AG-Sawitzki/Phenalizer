@@ -114,5 +114,33 @@ class TestMask(unittest.TestCase):
             self.assertGreater(shape(f["geometry"]).area, 0.9 * m.sum())
 
 
+
+class TestHierarchy(unittest.TestCase):
+    def setUp(self):
+        self.m = np.zeros((100, 100), bool)
+        self.m[:, :10] = True                      # glass at the left border
+        self.m[40:60, 40:60] = True                # dim patch inside the tissue
+        self.m[70:90, 70:90] = True                # air space inside the tissue
+
+    def test_areas_win(self):
+        m, info = bg.apply_hierarchy(self.m, areas=[shapely.box(65, 65, 95, 95)])
+        self.assertFalse(m[70:90, 70:90].any())
+        self.assertEqual(info["removed_by_areas_px"], 400)
+        self.assertTrue(m[40:60, 40:60].all())
+
+    def test_tear_pieces_inside_dropped_border_kept(self):
+        from shapely.geometry import LineString
+        tear = LineString([(0, 50), (55, 50)])     # from the glass into the dim patch
+        m, info = bg.apply_hierarchy(self.m, tears=[tear])
+        self.assertFalse(m[40:60, 40:60].any())
+        self.assertTrue(m[:, :10].all())           # glass touches the border: kept
+        self.assertTrue(m[70:90, 70:90].all())
+        self.assertEqual(info["removed_tear_pieces"], 1)
+
+    def test_downsampled(self):
+        g = shapely.box(80, 80, 120, 120)          # full-res, ds 2 -> pixels 40..59
+        self.assertEqual(int(bg.rasterise([g], (100, 100), ds=2).sum()), 400)
+
+
 if __name__ == "__main__":
     unittest.main()

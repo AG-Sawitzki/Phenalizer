@@ -127,3 +127,47 @@ def write_geojson(path, geom, layer="background", label="auto", color=(200, 200,
                            "layer": layer, "label": label, "class": f"{layer}:{label}", **(properties or {})}}
     with open(path, "w") as f:
         json.dump({"type": "FeatureCollection", "features": [feat]}, f)
+
+
+def rasterise(geoms, shape, ds=1):
+    """Bool mask (shape) of the pixels whose centre ((j + 0.5) * ds in full-res px) lies in any of ``geoms``."""
+    import shapely
+    out = np.zeros(shape, bool)
+    for g in geoms:
+        if g is None or g.is_empty:
+            continue
+        x0, y0, x1, y1 = g.bounds
+        c0, c1 = max(0, int(np.floor(x0 / ds - 0.5))), min(shape[1], int(np.ceil(x1 / ds + 0.5)))
+        r0, r1 = max(0, int(np.floor(y0 / ds - 0.5))), min(shape[0], int(np.ceil(y1 / ds + 0.5)))
+        if c1 <= c0 or r1 <= r0:
+            continue
+        yy, xx = np.mgrid[r0:r1, c0:c1]
+        shapely.prepare(g)
+        out[r0:r1, c0:c1] |= shapely.contains_xy(g, (xx + 0.5) * ds, (yy + 0.5) * ds)
+    return out
+
+
+def apply_hierarchy(mask, ds=1, areas=(), tears=(), tear_width_px=2.0):
+    """The background as the lowest layer: minus every other area annotation (``areas``, full-res polygons), and
+    without the pieces inside the tissue that touch a tear line (``tears``, full-res lines): a dim tear gap is
+    not background. Pieces touching the image border (the glass around the tissue) are kept; the hop graph
+    does not let the background cut an edge across a tear anyway (phenalizer.hops.region_graph).
+
+    Returns (mask, info) with the pixels removed per rule."""
+    m = np.asarray(mask, bool).copy()
+    info = {"removed_by_areas_px": 0, "removed_tear_pieces": 0, "removed_by_tears_px": 0}
+    if len(areas):
+        a = rasterise(areas, m.shape, ds) & m
+        info["removed_by_areas_px"] = int(a.sum())
+        m &= ~a
+    if len(tears):
+        t = rasterise([g.buffer(max(tear_width_px, ds)) for g in tears], m.shape, ds)
+        lab, _ = ndi.label(m)
+        border = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+        hit = np.setdiff1d(np.unique(lab[t & m]), np.append(border, 0))
+        if len(hit):
+            r = np.isin(lab, hit)
+            info["removed_tear_pieces"] = int(len(hit))
+            info["removed_by_tears_px"] = int(r.sum())
+            m &= ~r
+    return m, info

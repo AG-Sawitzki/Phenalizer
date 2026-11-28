@@ -41,6 +41,9 @@ PIXEL_CENTER = 0.5
 UNREACHABLE = -1
 EXCLUDED = -2          # cell in an exclude area (not in the graph, never a target or a type)
 DEFAULT_CUT_CLASSES = (("architecture", "lumen"),)   # project schemes set their own (cut_graph: yes)
+# Layers lowest in the hierarchy (computed masks, tools/background_mask.py): they count only where no other area
+# annotation lies, and they never cut an edge that crosses a tear line (the graph stays whole across tears).
+SUBORDINATE_LAYERS = ("background",)
 
 
 def cut_geometries(polygons, region, cut_classes=DEFAULT_CUT_CLASSES):
@@ -51,6 +54,25 @@ def cut_geometries(polygons, region, cut_classes=DEFAULT_CUT_CLASSES):
     rp = polygons[polygons["unique_region"] == region]
     m = [(l, b) in keys for l, b in zip(rp["layer"], rp["label"])]
     return list(rp.loc[m, "geometry"])
+
+
+def region_cut_areas(polygons, region, cut_classes=DEFAULT_CUT_CLASSES):
+    """(lumens, background) of ``region``: the cut areas, split into ordinary ones and those of
+    ``SUBORDINATE_LAYERS``; the latter minus every other area annotation of the region (cut or not)."""
+    if not len(polygons):
+        return [], []
+    keys = {tuple(k) for k in cut_classes}
+    rp = polygons[polygons["unique_region"] == region]
+    is_cut = np.array([(l, b) in keys for l, b in zip(rp["layer"], rp["label"])], dtype=bool)
+    is_sub = rp["layer"].isin(SUBORDINATE_LAYERS).to_numpy(bool)
+    is_area = np.array([g is not None and g.geom_type in ("Polygon", "MultiPolygon") for g in rp["geometry"]], dtype=bool)
+    lumens = list(rp.loc[is_cut & ~is_sub, "geometry"])
+    background = list(rp.loc[is_cut & is_sub & is_area, "geometry"])
+    others = list(rp.loc[is_area & ~is_sub, "geometry"])
+    if background and others:
+        u = shapely.union_all(others)
+        background = [g.difference(u) for g in background]
+    return lumens, [g for g in background if not g.is_empty]
 
 
 def exclude_geometries(polygons, region):
@@ -138,10 +160,13 @@ def _crosses_lines(segs, lines):
     return out
 
 
-def region_graph(x, y, lumens=(), tears=(), cut_tears=False, max_edge_px=None, excluded_areas=()):
+def region_graph(x, y, lumens=(), tears=(), cut_tears=False, max_edge_px=None, excluded_areas=(), background=()):
     """Delaunay edges of one region with the cut reason per edge.
 
-    Returns (edges (m, 2) int, length (m,), reason (m,) object: '' = kept, 'lumen', 'exclude', 'tear', 'length').
+    ``background``: areas lowest in the hierarchy (``region_cut_areas``); they cut an edge only if the edge does
+    not cross a tear line (with or without ``cut_tears``).
+    Returns (edges (m, 2) int, length (m,), reason (m,) object: '' = kept, 'lumen', 'exclude', 'background',
+    'tear', 'length').
     """
     x = np.asarray(x, float)
     y = np.asarray(y, float)
@@ -154,6 +179,11 @@ def region_graph(x, y, lumens=(), tears=(), cut_tears=False, max_edge_px=None, e
         reason[cut] = "lumen"
         c = _crosses_interior(segs, list(excluded_areas)) & (reason == "")
         reason[c] = "exclude"
+        if len(background):
+            c = _crosses_interior(segs, list(background)) & (reason == "")
+            if len(tears):
+                c &= ~_crosses_lines(segs, list(tears))
+            reason[c] = "background"
         if cut_tears:
             c = _crosses_lines(segs, list(tears)) & (reason == "")
             reason[c] = "tear"
@@ -420,17 +450,18 @@ def compute_hops(obs, polygons, targets, region_col="unique_region", x_col="x", 
         idx_all = np.flatnonzero(reg == r)
         idx = idx_all[~excl[idx_all]]
         rp = polygons[polygons["unique_region"] == r] if len(polygons) else polygons
-        lumens = cut_geometries(polygons, r, cut_classes)
+        lumens, bg_areas = region_cut_areas(polygons, r, cut_classes)
         ex_areas = exclude_geometries(polygons, r) if drop_excluded else []
         tears = list(rp.loc[(rp["layer"] == "integrity") & (rp["label"] == "tear"), "geometry"]) if len(rp) else []
         x, y = X[idx], Y[idx]
         edges, length, reason = region_graph(x, y, lumens, tears, cut_tears=cut_tears, max_edge_px=max_edge_px,
-                                             excluded_areas=ex_areas)
+                                             excluded_areas=ex_areas, background=bg_areas)
         keep = reason == ""
         row = {"unique_region": r, "n_cells": int(len(idx)), "n_excluded": int(len(idx_all) - len(idx)),
                "n_lumens": len(lumens), "n_exclude_areas": len(ex_areas), "n_tears": len(tears),
                "n_edges": int(len(edges)), "n_cut_lumen": int((reason == "lumen").sum()),
                "n_cut_exclude": int((reason == "exclude").sum()),
+               "n_background_areas": len(bg_areas), "n_cut_background": int((reason == "background").sum()),
                "n_cut_tear": int((reason == "tear").sum()), "n_cut_length": int((reason == "length").sum()),
                "n_isolated_cells": int(len(idx) - len(np.unique(edges[keep]))) if len(idx) else 0}
         for k, t in targets.items():
@@ -483,11 +514,11 @@ def type_pairs_by_region(obs, polygons, type_col, region_col="unique_region", x_
     for r in pd.unique(reg):
         idx = np.flatnonzero((reg == r) & ~excl)
         rp = polygons[polygons["unique_region"] == r] if len(polygons) else polygons
-        lumens = cut_geometries(polygons, r, cut_classes)
+        lumens, bg_areas = region_cut_areas(polygons, r, cut_classes)
         ex_areas = exclude_geometries(polygons, r) if drop_excluded else []
         tears = list(rp.loc[(rp["layer"] == "integrity") & (rp["label"] == "tear"), "geometry"]) if len(rp) else []
         edges, _, reason = region_graph(X[idx], Y[idx], lumens, tears, cut_tears=cut_tears, max_edge_px=max_edge_px,
-                                        excluded_areas=ex_areas)
+                                        excluded_areas=ex_areas, background=bg_areas)
         df = type_pair_hops(len(idx), edges, reason == "", lab[idx], types=types, n_perm=n_perm,
                             seed=seed, min_cells=min_cells)
         df.insert(0, "unique_region", r)
@@ -559,7 +590,7 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
     y = obs["y"].to_numpy(float) + pixel_center
     e = edges[edges["unique_region"] == region]
     rp = polygons[polygons["unique_region"] == region] if len(polygons) else polygons
-    lumens = cut_geometries(polygons, region, cut_classes)
+    lumens, bg_areas = region_cut_areas(polygons, region, cut_classes)
     ex_areas = exclude_geometries(polygons, region)
     h = columns[f"hops_to_{target}"].to_numpy()
     img = None
@@ -579,6 +610,8 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
             _outline(ax, g, color=_rgb(CUT_COLOR), lw=0.8)
         for g in ex_areas:
             _outline(ax, g, color=(0.5, 0.5, 0.5), lw=0.8)
+        for g in bg_areas:
+            _outline(ax, g, color=(0.0, 0.604, 0.663), lw=0.4)
         ax.set_xlim(0, W)
         ax.set_ylim(H, 0)
         ax.set_aspect("equal")
@@ -595,6 +628,8 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
                Line2D([], [], color="#EA5451", label=f"cut edges ({cut.sum()})"),
                Line2D([], [], color=_rgb(CUT_COLOR),
                       label=f"cut areas ({sum(len(getattr(g, 'geoms', [g])) for g in lumens)})")]
+    if bg_areas:
+        handles.append(Line2D([], [], color=(0.0, 0.604, 0.663), label="background (not across tears)"))
     if ex_areas:
         handles.append(Line2D([], [], color=(0.5, 0.5, 0.5),
                               label=f"exclude areas ({sum(len(getattr(g, 'geoms', [g])) for g in ex_areas)})"))

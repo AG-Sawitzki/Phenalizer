@@ -9,6 +9,10 @@ Input (only read):
     --crops DIR        region TIFFs <unique_region>.tif (page k = channel k)
     --cell-masks DIR   cell label masks <unique_region>*.npy / .npz / .tif (> 0 = cell), same size as the crop
     --pixel-um         pixel size of the crops (or --ome-dir: taken from the <unique_region>.json sidecars)
+    --annotations DIR  optional preview, the annotations_geojson export: the layer as the analysis uses it (minus every
+                       drawn area; pieces inside the tissue touching a tear line dropped). Not for import into QuPath:
+                       the hierarchy is applied in tools/compute_hops.py against the current annotations, so the
+                       imported layer stays the plain mask (and keeps your hand corrections when tears change).
 Output (--out DIR):
     <unique_region>.background.geojson   one annotation, class background: auto (tools/qupath/import_objects.groovy)
     <unique_region>.background.json      parameters, threshold, background fraction
@@ -63,6 +67,8 @@ def main(argv=None):
     ap.add_argument("--min-area-um2", type=float, default=d["min_area_um2"])
     ap.add_argument("--far-um", type=float, default=d["far_um"], help="glass reference: farther than this from any cell")
     ap.add_argument("--simplify-px", type=float, default=1.0, help="polygon simplification, full-res px (default 1)")
+    ap.add_argument("--annotations", help="annotations_geojson folder (hierarchy: drawn areas and tears win)")
+    ap.add_argument("--classes", help="projects/<name>/qupath_classes.csv for --annotations")
     ap.add_argument("--label", default="auto", help="class label in the background layer (default auto)")
     ap.add_argument("--no-qc", action="store_true")
     ap.add_argument("--overwrite", action="store_true")
@@ -72,16 +78,23 @@ def main(argv=None):
     import tifffile
 
     crops = sorted(glob.glob(os.path.join(a.crops, "*.tif")))
-    regions = a.regions or [os.path.basename(p)[:-4] for p in crops]
+    regions = a.regions or [_region_of(p) for p in crops]
+    polygons = None
+    if a.annotations:
+        from phenalizer import annotations as ann
+        from phenalizer import hops
+        scheme = ann.read_class_scheme(a.classes) if a.classes else None
+        polygons, _, _, _ = ann.read_annotations(a.annotations, scheme=scheme)
     os.makedirs(a.out, exist_ok=True)
     for region in regions:
         out = os.path.join(a.out, region + ".background")
         if os.path.exists(out + ".geojson") and not a.overwrite:
             print(f"{region}: exists, skipped (--overwrite)"); continue
         t0 = time.time()
-        crop = os.path.join(a.crops, region + ".tif")
-        if not os.path.isfile(crop):
-            print(f"ERROR {region}: no {crop}"); continue
+        crop = next((p for p in (os.path.join(a.crops, region + ".tif"), os.path.join(a.crops, region + ".ome.tif"))
+                     if os.path.isfile(p)), None)
+        if crop is None:
+            print(f"ERROR {region}: no {region}.tif / .ome.tif in {a.crops}"); continue
         cells, cpath = load_cell_mask(a.cell_masks, region)
         if cells is None:
             print(f"ERROR {region}: no cell mask in {a.cell_masks}"); continue
@@ -101,6 +114,14 @@ def main(argv=None):
                                          open_um=a.open_um, min_area_um2=a.min_area_um2, far_um=a.far_um)
         except ValueError as e:
             print(f"ERROR {region}: {e}"); continue
+        if polygons is not None:
+            rp = polygons[polygons["unique_region"] == region]
+            sub = rp["layer"].isin(hops.SUBORDINATE_LAYERS)
+            areas = [g for g in rp.loc[~sub, "geometry"] if g.geom_type in ("Polygon", "MultiPolygon")]
+            tears = list(rp.loc[(rp["layer"] == "integrity") & (rp["label"] == "tear"), "geometry"])
+            m, hinfo = bg.apply_hierarchy(m, a.ds, areas, tears)
+            info.update(hinfo, n_areas=len(areas), n_tears=len(tears), annotations=os.path.abspath(a.annotations))
+            info["background_fraction"] = float(m.mean())
         geom = bg.mask_to_polygons(m, ds=a.ds, simplify_px=a.simplify_px)
         bg.write_geojson(out + ".geojson", geom, label=a.label, properties={"unique_region": region})
         info.update(unique_region=region, crop=os.path.abspath(crop), cell_mask=os.path.abspath(cpath), ds=a.ds,
@@ -113,6 +134,11 @@ def main(argv=None):
         print(f"{region}: background {100 * info['background_fraction']:.1f}% of the image, "
               f"{info['n_polygons']} pieces, threshold z {info['threshold']:.3g}, glass called background "
               f"{100 * info['glass_called_background']:.1f}% ({time.time() - t0:.0f} s)", flush=True)
+
+
+def _region_of(path):
+    b = os.path.basename(path)
+    return b[:-len(".ome.tif")] if b.endswith(".ome.tif") else b[:-len(".tif")]
 
 
 def qc_figure(path, dapi, m, cm, region, info):

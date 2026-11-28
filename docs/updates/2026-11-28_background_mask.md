@@ -29,7 +29,25 @@ Metric that matters: Delaunay edges shorter than 15 µm (neighbouring cells) cut
   the cells than the hand outlines); inside the marrow/spleen punches <= 0.02 mm² background.
 - Not detected by design: lumens with signal (blood, mucus). Airways and vessels are still drawn.
 
+## Hierarchy (2026-11-28, evening)
+- The background is the lowest layer (`phenalizer.hops.SUBORDINATE_LAYERS`): in the hop graph it cuts only outside
+  every other drawn area (cut class or not), and never an edge that crosses a tear line (`reason` "background").
+  Dim torn tissue along a tear therefore never cuts the graph; the hop measure stays whole across tears.
+- Applied at hop time against the current annotations, not baked into the QuPath layer: changing a tear or an
+  outline needs no new mask, and hand corrections of the layer are kept. `background_mask.py --annotations`
+  shows the effective mask as a preview.
+- ITCAIM: drawn tissue areas that include air or glass take the background away there: reg004 `bronchus` holds a
+  0.22 mm² air space (the airway lumen, no `airway` drawn); the `lymphoid` areas of reg013/014/015/018 include
+  0.7-1.9 mm² of the glass around the punch.
+- Imported into the real ITCAIM project (backup D:\weekend\backup_itcaim_before_background_20261128_2237);
+  export afterwards: hand annotations unchanged in all 18 punches.
+
+## TopGut reg011 (Pim test TMA1) with Mesmer whole-cell masks
+- 32 channels, threshold z 9.6, 98 % of the glass reference background. Crypt lumens and the mucus area (protein,
+  no cells) stay tissue; background only around the tissue plus small glass pieces (<= 3000 µm²).
+- Delaunay on the 5105 Mesmer cells: 3.4 % of edges cut (median 56 µm, chords across glass), 0 of 11072 short
+  edges (< 15 µm).
+
 ## Open
-- Test on the multi-cancer TMA (different tissues, FFPE) and with Mesmer whole-cell masks (the rough masks
-  here are dilated nuclei; the 4 µm margin may need to change with real cell outlines).
+- Test on the multi-cancer TMA (different tissues) and on PDO cores (not on the home PC).
 - Mesmer masks are in the 02.1 pickles; the tool reads label masks as .npy/.npz/.tif only.

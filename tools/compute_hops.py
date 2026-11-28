@@ -165,7 +165,7 @@ def main(argv=None):
               f"max {h.max()}, unreachable {(h < 0).sum()}")
     for r in report["per_region"]:
         print(f"  {r['unique_region']}: {r['n_cells']} cells ({r['n_excluded']} excluded), {r['n_edges']} edges, "
-              f"cut by areas {r['n_cut_lumen']}, exclude areas {r['n_cut_exclude']}, "
+              f"cut by areas {r['n_cut_lumen']}, exclude areas {r['n_cut_exclude']}, background {r['n_cut_background']}, "
               f"tear {r['n_cut_tear']}, length {r['n_cut_length']}; isolated cells {r['n_isolated_cells']}")
     for w in report["warnings"]:
         print("WARNING:", w)

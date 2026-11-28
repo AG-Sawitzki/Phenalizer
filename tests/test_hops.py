@@ -184,6 +184,71 @@ class TestTargetsAndDistances(unittest.TestCase):
             self.assertGreater(os.path.getsize(out), 10000)
 
 
+
+class TestBackground(unittest.TestCase):
+    """Two rows of cells (y = 0 and y = 30) with a gap between them, 10 cells each (x = 0, 10, ..., 90).
+    The background covers the gap; it cuts the cross edges unless they cross a tear or the gap lies in
+    another area annotation."""
+
+    BG = ("background", "auto")
+
+    def setUp(self):
+        xs = np.arange(10) * 10.0
+        self.x = np.concatenate([xs, xs])
+        self.y = np.concatenate([np.zeros(10), np.full(10, 30.0)])
+        self.gap = shapely.box(-20, 8, 110, 22)
+
+    def table(self, extra=()):
+        rows = [{"unique_region": "R", "layer": "background", "label": "auto", "geometry": self.gap}]
+        rows += [dict(unique_region="R", **e) for e in extra]
+        return pd.DataFrame(rows)
+
+    def cross_cut(self, p):
+        lumens, bg = hops.region_cut_areas(p, "R", [self.BG, ("architecture", "lumen")])
+        tears = list(p.loc[p.layer == "integrity", "geometry"])
+        e, _, reason = hops.region_graph(self.x, self.y, lumens, tears, background=bg)
+        cross = (e[:, 0] < 10) != (e[:, 1] < 10)
+        return e, reason, cross
+
+    def test_background_cuts_the_gap(self):
+        e, reason, cross = self.cross_cut(self.table())
+        self.assertTrue((reason[cross] == "background").all())
+        self.assertTrue((reason[~cross] == "").all())
+
+    def test_not_across_a_tear(self):
+        tear = LineString([(-20, 15), (45, 15)])                        # tear along the left half of the gap
+        e, reason, cross = self.cross_cut(self.table([{"layer": "integrity", "label": "tear", "geometry": tear}]))
+        left = cross & (np.maximum(self.x[e[:, 0]], self.x[e[:, 1]]) < 40)
+        right = cross & (np.minimum(self.x[e[:, 0]], self.x[e[:, 1]]) > 50)
+        self.assertTrue(left.any() and right.any())
+        self.assertTrue((reason[left] == "").all())                     # across the tear: kept
+        self.assertTrue((reason[right] == "background").all())          # no tear there: cut
+
+    def test_lowest_in_the_hierarchy(self):
+        tissue = shapely.box(-20, -5, 45, 35)                           # left half drawn as tissue (not a cut class)
+        e, reason, cross = self.cross_cut(self.table([{"layer": "architecture", "label": "mucosa", "geometry": tissue}]))
+        left = cross & (np.maximum(self.x[e[:, 0]], self.x[e[:, 1]]) < 40)
+        self.assertTrue((reason[left] == "").all())
+        self.assertTrue((reason[cross & ~left & (np.minimum(self.x[e[:, 0]], self.x[e[:, 1]]) > 50)] == "background").all())
+
+    def test_drawn_lumen_still_cuts_across_tears(self):
+        tear = LineString([(-20, 15), (110, 15)])
+        lumen = shapely.box(-20, 8, 110, 22)
+        p = pd.DataFrame([{"unique_region": "R", "layer": "architecture", "label": "lumen", "geometry": lumen},
+                          {"unique_region": "R", "layer": "integrity", "label": "tear", "geometry": tear}])
+        e, reason, cross = self.cross_cut(p)
+        self.assertTrue((reason[cross] == "lumen").all())
+
+    def test_compute_hops_reports(self):
+        o = obs_of(self.x, self.y)
+        t = np.zeros(20, bool); t[0] = True
+        _, _, rep = hops.compute_hops(o, self.table(), {"t": t}, cut_classes=[self.BG])
+        r = rep["per_region"][0]
+        self.assertEqual(r["n_background_areas"], 1)
+        self.assertGreater(r["n_cut_background"], 0)
+        self.assertEqual(r["n_cut_lumen"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -56,7 +56,9 @@ Last updated 2026-11-24.
   See docs/EXTERNAL_TOOLS.md.
 - Background mask (glass/air): `phenalizer/background.py`, `tools/background_mask.py` -> `<unique_region>.background.geojson`,
   imported as layer `background: auto` by `tools/qupath/import_objects.groovy`; max channel z < glass median + 6 MAD,
-  > 4 µm from cell masks. Tests: `tests.test_background`. See docs/updates/2026-11-28_background_mask.md.
+  > 4 µm from cell masks; lowest in the hierarchy (`hops.SUBORDINATE_LAYERS`): in the hop graph it counts only outside
+  every other drawn area and never cuts an edge that crosses a tear line (applied at hop time, the QuPath layer stays
+  the plain mask). Tests: `tests.test_background`, `tests.test_hops`. See docs/updates/2026-11-28_background_mask.md.
 - QuPath annotations -> cells: `phenalizer/annotations.py`, `tools/import_annotations.py` (writes an h5ad copy
   with `ann_*` obs columns, `uns["annotations"]`, CSVs, QC PNGs). Tears are lines; pieces come from splitting
   the cells along them (no tear = one piece). Tests: `python -m unittest tests.test_annotations`.
