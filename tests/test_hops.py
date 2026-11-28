@@ -1,0 +1,187 @@
+"""Unit tests for phenalizer.hops (synthetic cells; stdlib unittest).
+
+    PYTHONPATH=. python -m unittest tests.test_hops -v
+"""
+import os
+import tempfile
+import unittest
+
+import numpy as np
+import pandas as pd
+from shapely.geometry import LineString, Point
+
+from phenalizer import hops
+
+N_RING = 40
+R_RING = 100.0
+R_LUMEN = 80.0
+
+
+def ring(n=N_RING, r=R_RING, center=True):
+    a = 2 * np.pi * np.arange(n) / n
+    x, y = 500 + r * np.cos(a), 500 + r * np.sin(a)
+    if center:
+        x, y = np.append(x, 500.0), np.append(y, 500.0)
+    return x, y
+
+
+def polys(lumens=(), tears=(), region="R"):
+    rows = [{"unique_region": region, "layer": "architecture", "label": "lumen", "geometry": g} for g in lumens]
+    rows += [{"unique_region": region, "layer": "integrity", "label": "tear", "geometry": g} for g in tears]
+    return pd.DataFrame(rows, columns=["unique_region", "layer", "label", "geometry"])
+
+
+def obs_of(x, y, region="R", piece=None):
+    # obs x, y in pixel-index convention: compute_hops adds 0.5
+    o = pd.DataFrame({"unique_region": region, "x": np.asarray(x) - 0.5, "y": np.asarray(y) - 0.5},
+                     index=[f"c{i}" for i in range(len(x))])
+    if piece is not None:
+        o["ann_integrity_piece"] = piece
+    return o
+
+
+class TestRing(unittest.TestCase):
+    """40 cells on a circle (r 100) around a round lumen (r 80), one cell in the middle."""
+
+    def setUp(self):
+        self.x, self.y = ring()
+        self.lumen = Point(500, 500).buffer(R_LUMEN, quad_segs=64)
+
+    def hop_between(self, a, b, lumens):
+        t = np.zeros(len(self.x), bool)
+        t[a] = True
+        cols, edges, rep = hops.compute_hops(obs_of(self.x, self.y), polys(lumens), {"t": t})
+        return int(cols["hops_to_t"].iloc[b]), edges, rep
+
+    def test_with_lumen_walks_around(self):
+        h, edges, rep = self.hop_between(0, N_RING // 2, [self.lumen])
+        self.assertEqual(h, N_RING // 2)                     # half the ring, not 1
+        r = rep["per_region"][0]
+        self.assertGreater(r["n_cut_lumen"], 0)
+        self.assertEqual(r["n_isolated_cells"], 1)           # the middle cell sits in the lumen
+
+    def test_middle_cell_unreachable_is_minus_one(self):
+        t = np.zeros(len(self.x), bool)
+        t[0] = True
+        cols, _, rep = hops.compute_hops(obs_of(self.x, self.y), polys([self.lumen]), {"t": t})
+        self.assertEqual(cols["hops_to_t"].dtype, np.int64)
+        self.assertEqual(int(cols["hops_to_t"].iloc[-1]), -1)
+        self.assertEqual(rep["per_region"][0]["n_unreachable_t"], 1)
+        self.assertFalse(cols["hops_to_t"].isna().any())
+
+    def test_without_lumen_short(self):
+        h, _, rep = self.hop_between(0, N_RING // 2, [])
+        self.assertIn(h, (1, 2))
+        self.assertEqual(rep["per_region"][0]["n_cut_lumen"], 0)
+
+    def test_touching_the_lumen_edge_is_not_a_cut(self):
+        # a lumen far away, and one that only touches the edge 0-1 from outside: nothing is cut
+        small = Point(500, 500).buffer(10)
+        x = np.array([0.0, 100.0, 50.0])
+        y = np.array([0.0, 0.0, 50.0])
+        tangent = Point(50, -10).buffer(10)                   # touches the edge 0-1 at (50, 0)
+        e, _, reason = hops.region_graph(x, y, [small, tangent])
+        self.assertTrue((reason == "").all())
+
+    def test_hops_along_ring_increase(self):
+        t = np.zeros(len(self.x), bool)
+        t[0] = True
+        cols, _, _ = hops.compute_hops(obs_of(self.x, self.y), polys([self.lumen]), {"t": t})
+        h = cols["hops_to_t"].to_numpy()[:N_RING]
+        expect = np.minimum(np.arange(N_RING), N_RING - np.arange(N_RING))
+        np.testing.assert_array_equal(h, expect)
+
+
+class TestCuts(unittest.TestCase):
+    def grid(self):
+        xs, ys = np.meshgrid(np.arange(0, 100, 10.0), np.arange(0, 50, 10.0))
+        return xs.ravel() + 0.25 * (ys.ravel() % 20 == 0), ys.ravel()   # tiny shift: unique triangulation
+
+    def test_tear_kept_by_default_cut_on_request(self):
+        x, y = self.grid()
+        tear = LineString([(45, -10), (45, 60)])
+        t = x < 40
+        cols, _, rep = hops.compute_hops(obs_of(x, y), polys(tears=[tear]), {"left": t})
+        self.assertEqual(rep["per_region"][0]["n_cut_tear"], 0)
+        self.assertTrue((cols["hops_to_left"] >= 0).all())
+        cols2, edges2, rep2 = hops.compute_hops(obs_of(x, y), polys(tears=[tear]), {"left": t}, cut_tears=True)
+        self.assertGreater(rep2["per_region"][0]["n_cut_tear"], 0)
+        right = x > 45
+        self.assertTrue((cols2["hops_to_left"].to_numpy()[right] == -1).all())
+        self.assertEqual(set(edges2.loc[edges2.cut, "reason"]), {"tear"})
+
+    def test_max_edge_length(self):
+        x = np.array([0.0, 10, 20, 200, 210])
+        y = np.array([0.0, 5, 0, 0, 5])
+        e, length, reason = hops.region_graph(x, y, max_edge_px=50)
+        self.assertTrue(((length > 50) == (reason == "length")).all())
+        e0, _, reason0 = hops.region_graph(x, y)
+        self.assertTrue((reason0 == "").all())               # off by default
+
+    def test_lumen_wins_over_length(self):
+        x = np.array([0.0, 100.0, 50.0])
+        y = np.array([0.0, 0.0, 80.0])
+        lumen = Point(50, 0).buffer(5)                       # on edge 0-1
+        e, _, reason = hops.region_graph(x, y, [lumen], max_edge_px=60)
+        r = dict(zip(map(tuple, e), reason))
+        self.assertEqual(r[(0, 1)], "lumen")
+
+
+class TestTargetsAndDistances(unittest.TestCase):
+    def test_lining_cells(self):
+        x, y = ring(center=True)
+        lumen = Point(500, 500).buffer(R_LUMEN)
+        lin = hops.lining_cells(x, y, [lumen], within_px=25)
+        self.assertTrue(lin[:N_RING].all())                  # ring at 20 px from the edge
+        self.assertFalse(lin[-1])                            # middle: 80 px from the edge
+        self.assertFalse(hops.lining_cells(x, y, [lumen], within_px=15)[:N_RING].any())
+
+    def test_marker_positive(self):
+        self.assertEqual(hops.marker_positive([0.5, 2.0, np.nan, 3.0], 1.0).tolist(), [False, True, False, True])
+
+    def test_euclidean_only_within_piece(self):
+        x = np.array([0.0, 10, 20, 100, 110])
+        y = np.zeros(5)
+        piece = ["piece_01", "piece_01", "piece_01", "piece_02", None]
+        t = np.array([True, False, False, False, False])
+        d = hops.euclidean_within_piece(x, y, t, piece)
+        np.testing.assert_allclose(d[:3], [0, 10, 20])
+        self.assertTrue(np.isnan(d[3]) and np.isnan(d[4]))   # other piece / no piece
+
+    def test_no_target_in_region(self):
+        x, y = ring()
+        cols, _, rep = hops.compute_hops(obs_of(x, y), polys(), {"t": np.zeros(len(x), bool)})
+        self.assertTrue((cols["hops_to_t"] == -1).all())
+        self.assertTrue(cols["dist_to_t_px"].isna().all())
+        self.assertEqual(rep["per_region"][0]["n_targets_t"], 0)
+
+    def test_regions_are_separate(self):
+        x, y = ring(center=False)
+        o = pd.concat([obs_of(x, y, "A"), obs_of(x, y, "B")])
+        o.index = [f"c{i}" for i in range(len(o))]
+        t = np.zeros(len(o), bool)
+        t[0] = True                                          # a target only in A
+        cols, edges, rep = hops.compute_hops(o, polys(), {"t": t})
+        self.assertTrue((cols["hops_to_t"].to_numpy()[N_RING:] == -1).all())
+        self.assertTrue((cols["hops_to_t"].to_numpy()[:N_RING] >= 0).all())
+        self.assertEqual(set(edges.unique_region), {"A", "B"})
+        self.assertFalse(((edges.i < N_RING) & (edges.j >= N_RING)).any())
+
+    def test_piece_column_missing_warns(self):
+        x, y = ring()
+        _, _, rep = hops.compute_hops(obs_of(x, y), polys(), {"t": np.arange(len(x)) == 0})
+        self.assertTrue(any("one piece" in w for w in rep["warnings"]))
+
+    def test_qc_figure(self):
+        x, y = ring()
+        lumen = Point(500, 500).buffer(R_LUMEN)
+        t = np.arange(len(x)) == 0
+        o = obs_of(x, y)
+        cols, edges, _ = hops.compute_hops(o, polys([lumen]), {"t": t})
+        with tempfile.TemporaryDirectory() as d:
+            out = hops.qc_figure("R", o, cols, edges, polys([lumen]), "t", os.path.join(d, "q.png"))
+            self.assertGreater(os.path.getsize(out), 10000)
+
+
+if __name__ == "__main__":
+    unittest.main()
