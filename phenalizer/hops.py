@@ -196,9 +196,11 @@ def type_pair_hops(n, edges, keep, labels, types=None, n_perm=0, seed=0, min_cel
 
     One multi-source search per target type B (cost: number of types x one graph traversal). Within a type
     (A = B) the cell itself is excluded: hops to the nearest *other* cell of the type.
-    With ``n_perm`` > 0 the labels are shuffled within the region (graph fixed) ``n_perm`` times; the
-    observed median is compared with the shuffled medians (``perm_median_mean``, ``perm_p_closer``: share of
-    shuffles with a median <= observed, small = A closer to B than chance).
+    With ``n_perm`` > 0 the labels are shuffled within the region (graph fixed) ``n_perm`` times and the
+    observed **mean** hops (hops are small integers; the median is too coarse) is compared with the shuffles:
+    ``perm_mean``, ``perm_sd``, ``perm_p_closer`` = (1 + #shuffles with mean <= observed) / (n_perm + 1)
+    (small: A closer to B than chance) and ``perm_p_farther`` (the other side). Descriptive, per region;
+    formal tests across regions/samples belong in R.
 
     Returns a DataFrame: type_a, type_b, n_a, n_b, n_reachable, frac_reachable, median_hops, mean_hops,
     q25_hops, q75_hops (stats over the reachable A cells), plus the permutation columns.
@@ -241,11 +243,17 @@ def type_pair_hops(n, edges, keep, labels, types=None, n_perm=0, seed=0, min_cel
             for k in perm:
                 v = st.get(k)
                 r = v[v >= 0] if v is not None else np.array([])
-                perm[k].append(np.median(r) if len(r) else np.nan)
+                perm[k].append(r.mean() if len(r) else np.nan)
         pm = {k: np.asarray(v, float) for k, v in perm.items()}
-        df["perm_median_mean"] = [np.nanmean(pm[(a, b)]) for a, b in zip(df.type_a, df.type_b)]
-        df["perm_p_closer"] = [float(np.mean(pm[(a, b)] <= m)) if np.isfinite(m) else np.nan
-                               for a, b, m in zip(df.type_a, df.type_b, df.median_hops)]
+        keys = list(zip(df.type_a, df.type_b))
+        obs_mean = df["mean_hops"].to_numpy(float)
+        df["perm_mean"] = [np.nanmean(pm[k]) if np.isfinite(pm[k]).any() else np.nan for k in keys]
+        df["perm_sd"] = [np.nanstd(pm[k]) if np.isfinite(pm[k]).any() else np.nan for k in keys]
+        ok = [pm[k][np.isfinite(pm[k])] for k in keys]
+        df["perm_p_closer"] = [(1 + (o <= m).sum()) / (len(o) + 1) if np.isfinite(m) and len(o) else np.nan
+                               for o, m in zip(ok, obs_mean)]
+        df["perm_p_farther"] = [(1 + (o >= m).sum()) / (len(o) + 1) if np.isfinite(m) and len(o) else np.nan
+                                for o, m in zip(ok, obs_mean)]
         df["n_perm"] = int(n_perm)
     return df
 

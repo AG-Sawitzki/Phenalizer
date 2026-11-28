@@ -230,8 +230,21 @@ class TestTypePairs(unittest.TestCase):
 
     def test_permutation_columns(self):
         t = self.table(n_perm=20, seed=3)
-        self.assertIn("perm_p_closer", t.columns)
-        self.assertTrue(((t["perm_p_closer"] >= 0) & (t["perm_p_closer"] <= 1) | t["perm_p_closer"].isna()).all())
+        for c in ("perm_mean", "perm_sd", "perm_p_closer", "perm_p_farther"):
+            self.assertIn(c, t.columns)
+        p = t["perm_p_closer"].dropna()
+        self.assertTrue(((p >= 1 / 21) & (p <= 1)).all())
+
+    def test_permutation_detects_clustering(self):
+        # two blobs on a line: A A A A A ... B B B B B: A is far from B compared with shuffled labels
+        n = 40
+        x = np.arange(n) * 10.0
+        e, _, r = hops.region_graph(x, np.zeros(n))
+        lab = np.array(["A"] * 20 + ["B"] * 20, dtype=object)
+        t = hops.type_pair_hops(n, e, r == "", lab, n_perm=50, seed=1).set_index(["type_a", "type_b"])
+        self.assertGreater(t.loc[("A", "B"), "mean_hops"], t.loc[("A", "B"), "perm_mean"])
+        self.assertLess(t.loc[("A", "B"), "perm_p_farther"], 0.05)
+        self.assertGreater(t.loc[("A", "B"), "perm_p_closer"], 0.5)
 
     def test_paths(self):
         tb = self.lab == "C"
