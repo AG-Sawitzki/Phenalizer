@@ -16,7 +16,7 @@ Marker levels come from layers["asinh"]; older files without it need --features-
 <unique_region>_features.csv) and --cf (asinh cofactor, settings asinh.cf).
 
 Output (--out, never the input):
-    <out>.h5ad                       copy with hops_to_<target> (int, -1 = unreachable) and
+    <out>.h5ad                       copy with hops_to_<target> (int, -1 = unreachable, -2 = excluded) and
                                      dist_to_<target>_px (Euclidean within the same piece, NaN across pieces)
     <out stem>_hop_edges.csv         every Delaunay edge: region, i, j, cells, length, cut, reason
     <out stem>_hop_regions.csv       per region: edges, cuts per reason, targets, unreachable cells
@@ -57,6 +57,8 @@ def main(argv=None):
                                       "(default: architecture:lumen)")
     ap.add_argument("--cut-class", action="append", default=[], metavar="LAYER:LABEL",
                     help="class the graph must not cross (repeatable; overrides --classes)")
+    ap.add_argument("--keep-excluded", action="store_true",
+                    help="keep cells in exclude areas as ordinary cells (default: dropped; the areas cut the graph)")
     ap.add_argument("--cut-tears", action="store_true", help="also cut edges that cross a tear line (default: kept)")
     ap.add_argument("--max-edge-px", type=float, help="also cut edges longer than this (default: off)")
     ap.add_argument("--images", help="folder with <unique_region>.ome.tif: DAPI behind the QC figures")
@@ -119,14 +121,21 @@ def main(argv=None):
 
     if a.types and a.types not in obs:
         sys.exit(f"ERROR: obs has no column {a.types!r}")
+    drop = not a.keep_excluded
+    if drop:
+        excl = hops.excluded_cells(obs, polygons)
+        for k in targets:
+            targets[k] = targets[k] & ~excl
+        print(f"excluded cells (exclude areas): {int(excl.sum())}; not in the graph, hops = {hops.EXCLUDED}")
     cols, edges, report = hops.compute_hops(obs, polygons, targets, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px,
-                                            cut_classes=cut_classes)
+                                            cut_classes=cut_classes, drop_excluded=drop)
     pairs = None
     if a.types:
         import time
         t0 = time.time()
         pairs = hops.type_pairs_by_region(obs, polygons, a.types, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px,
-                                          n_perm=a.n_perm, min_cells=a.min_type_cells, cut_classes=cut_classes)
+                                          n_perm=a.n_perm, min_cells=a.min_type_cells, cut_classes=cut_classes,
+                                          drop_excluded=drop)
         print(f"type pairs: {a.types}, {pairs.type_a.nunique()} types, {len(pairs)} rows, "
               f"{a.n_perm} shuffles, {time.time() - t0:.1f} s")
     out = adata.copy()
@@ -149,7 +158,8 @@ def main(argv=None):
         print(f"target {k}: {d}: {int(targets[k].sum())} cells; hops median {np.median(h[h >= 0]) if (h >= 0).any() else 'NA'}, "
               f"max {h.max()}, unreachable {(h < 0).sum()}")
     for r in report["per_region"]:
-        print(f"  {r['unique_region']}: {r['n_cells']} cells, {r['n_edges']} edges, cut by areas {r['n_cut_lumen']}, "
+        print(f"  {r['unique_region']}: {r['n_cells']} cells ({r['n_excluded']} excluded), {r['n_edges']} edges, "
+              f"cut by areas {r['n_cut_lumen']}, exclude areas {r['n_cut_exclude']}, "
               f"tear {r['n_cut_tear']}, length {r['n_cut_length']}; isolated cells {r['n_isolated_cells']}")
     for w in report["warnings"]:
         print("WARNING:", w)

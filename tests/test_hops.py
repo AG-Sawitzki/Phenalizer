@@ -267,6 +267,58 @@ class TestCutClasses(unittest.TestCase):
         self.assertEqual(rep["parameters"]["cut_classes"], ["architecture:vessel"])
 
 
+class TestExclude(unittest.TestCase):
+    """Ring of 40 cells + a centre cell in a lumen (spokes cut); an exclude box over ring cells 9-11."""
+
+    def setUp(self):
+        self.x, self.y = ring()
+        self.lumen = Point(500, 500).buffer(R_LUMEN, quad_segs=64)
+        self.box = shapely.box(480, 590, 520, 610)
+        self.p = pd.concat([polys([self.lumen]), pd.DataFrame(
+            [{"unique_region": "R", "layer": "exclude", "label": "artifact", "geometry": self.box}])], ignore_index=True)
+        self.t = np.zeros(N_RING + 1, bool)
+        self.t[0] = True
+
+    def test_excluded_cells_are_left_out_and_bypassed(self):
+        cols, edges, rep = hops.compute_hops(obs_of(self.x, self.y), self.p, {"t": self.t})
+        h = cols["hops_to_t"].to_numpy()
+        self.assertEqual(sorted(np.flatnonzero(h == hops.EXCLUDED)), [9, 10, 11])
+        self.assertEqual(h[8], 8)
+        self.assertEqual(h[15], 25)                  # the way past the artifact is closed: around the other side
+        self.assertTrue(np.isnan(cols["dist_to_t_px"].to_numpy()[10]))
+        r = rep["per_region"][0]
+        self.assertEqual((r["n_excluded"], r["n_cells"]), (3, N_RING + 1 - 3))
+        self.assertGreater(r["n_cut_exclude"], 0)  # the chord 8-12 across the artifact
+        self.assertEqual(set(edges.loc[edges.reason == "exclude", "i"]) | set(edges.loc[edges.reason == "exclude", "j"]),
+                         {8, 12})
+
+    def test_keep_excluded(self):
+        cols, _, rep = hops.compute_hops(obs_of(self.x, self.y), self.p, {"t": self.t}, drop_excluded=False)
+        h = cols["hops_to_t"].to_numpy()
+        self.assertEqual((h[10], h[15]), (10, 15))
+        self.assertEqual(rep["per_region"][0]["n_excluded"], 0)
+
+    def test_obs_column_also_counts(self):
+        o = obs_of(self.x, self.y)
+        o["ann_exclude"] = False
+        o.iloc[30, o.columns.get_loc("ann_exclude")] = True           # e.g. excluded by an area drawn elsewhere
+        ex = hops.excluded_cells(o, self.p)
+        self.assertEqual(sorted(np.flatnonzero(ex)), [9, 10, 11, 30])
+
+    def test_type_pairs_ignore_excluded(self):
+        o = obs_of(self.x, self.y)
+        lab = np.where(np.arange(N_RING + 1) % 2 == 0, "A", "B").astype(object)
+        lab[[9, 10, 11]] = "debris"
+        lab[N_RING] = None                                   # the centre cell (in the lumen)
+        o["celltype"] = lab
+        t = hops.type_pairs_by_region(o, self.p, "celltype")
+        self.assertNotIn("debris", set(t.type_a) | set(t.type_b))
+        ab = t[(t.type_a == "A") & (t.type_b == "B")].iloc[0]
+        self.assertEqual((ab["n_a"], ab["n_b"]), (19, 18))   # A: 20 minus cell 10; B: 20 minus cells 9, 11
+        t2 = hops.type_pairs_by_region(o, self.p, "celltype", drop_excluded=False)
+        self.assertIn("debris", set(t2.type_a))
+
+
 class TestTool(unittest.TestCase):
     def test_cli_on_synthetic_ring(self):
         import json
