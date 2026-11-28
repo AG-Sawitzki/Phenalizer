@@ -6,6 +6,7 @@ within-piece Euclidean distance) and the GeoJSON folder with the lumens (and tea
 
 Targets (at least one target or --types):
     --lining-px N                  cells within N px of a lumen edge -> hops_to_lining
+                                   (--lining-class LAYER:LABEL: only these classes' edges; default: all cut classes)
     --marker NAME --threshold T    asinh level of NAME > T -> hops_to_<NAME>_pos
     --marker NAME --quantile Q     same, threshold = Q-quantile of NAME over the cells of the file
 Cell types:
@@ -57,6 +58,9 @@ def main(argv=None):
                                       "(default: architecture:lumen)")
     ap.add_argument("--cut-class", action="append", default=[], metavar="LAYER:LABEL",
                     help="class the graph must not cross (repeatable; overrides --classes)")
+    ap.add_argument("--lining-class", action="append", default=[], metavar="LAYER:LABEL",
+                    help="class whose edge defines --lining-px (repeatable; default: the cut classes), e.g. "
+                         "cut at alveolar air spaces but measure to the airway and vessel lining only")
     ap.add_argument("--keep-excluded", action="store_true",
                     help="keep cells in exclude areas as ordinary cells (default: dropped; the areas cut the graph)")
     ap.add_argument("--cut-tears", action="store_true", help="also cut edges that cross a tear line (default: kept)")
@@ -98,12 +102,14 @@ def main(argv=None):
 
     targets, info = {}, {}
     if a.lining_px is not None:
+        lining_classes = [tuple(c.split(":", 1)) for c in a.lining_class] or cut_classes
         lin = np.zeros(len(obs), bool)
         for r in pd.unique(reg):
             m = reg == r
-            lin[m] = hops.lining_cells(X[m], Y[m], hops.cut_geometries(polygons, r, cut_classes), a.lining_px)
+            lin[m] = hops.lining_cells(X[m], Y[m], hops.cut_geometries(polygons, r, lining_classes), a.lining_px)
         targets["lining"] = lin
-        info["lining"] = f"centroid within {a.lining_px:g} px of the edge of a cut area"
+        info["lining"] = (f"centroid within {a.lining_px:g} px of the edge of a cut area" if not a.lining_class else
+                          f"centroid within {a.lining_px:g} px of the edge of " + ", ".join(a.lining_class))
     if a.marker:
         if "asinh" not in adata.layers:
             if not (a.features_dir and a.cf):
