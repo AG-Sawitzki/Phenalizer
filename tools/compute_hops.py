@@ -143,7 +143,8 @@ def main(argv=None):
     if not a.no_qc and pairs is not None:
         for r in pd.unique(reg):
             png = hops.type_pair_figure(pairs, r, os.path.join(stem + "_hops_qc", f"{r}_type_pairs.png"),
-                                        title=f"{r}: median hops A -> nearest B")
+                                        title=f"{r.rsplit('_', 1)[-1]}: hops from type A to the nearest type B"
+                                              + (f" ({a.n_perm} label shuffles)" if a.n_perm else ""))
             print("QC figure", png)
     if not a.no_qc:
         images = {}

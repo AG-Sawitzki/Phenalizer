@@ -430,27 +430,41 @@ def type_pairs_by_region(obs, polygons, type_col, region_col="unique_region", x_
 
 
 def type_pair_figure(table, region, out_path, value="median_hops", title=None):
-    """Heatmap of ``value`` (rows: from type A, columns: to type B) for one region."""
+    """Heatmap of ``value`` (rows: from type A, columns: to type B) for one region; with label shuffles
+    also log2(observed mean hops / shuffled mean hops) (blue: closer than chance, red: farther)."""
     import os
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    t = table[table["unique_region"] == region]
-    m = t.pivot(index="type_a", columns="type_b", values=value)
+    t = table[table["unique_region"] == region].copy()
+    has_perm = "perm_mean" in t and t["perm_mean"].notna().any()
+    if has_perm:
+        t["log2_obs_vs_shuffled"] = np.log2(t["mean_hops"] / t["perm_mean"])
+    panels = [(value, "viridis_r", value.replace("_", " "), None)]
+    if has_perm:
+        panels.append(("log2_obs_vs_shuffled", "RdBu_r", "log2(mean hops / shuffled)", 1.0))
     n = t.drop_duplicates("type_a").set_index("type_a")["n_a"]
-    fig, ax = plt.subplots(figsize=(1.0 + 0.55 * m.shape[1], 1.0 + 0.5 * m.shape[0]), constrained_layout=True)
-    im = ax.imshow(m.to_numpy(float), cmap="viridis_r")
-    for i in range(m.shape[0]):
-        for j in range(m.shape[1]):
-            v = m.iat[i, j]
-            ax.text(j, i, "" if not np.isfinite(v) else f"{v:.0f}", ha="center", va="center", fontsize=7,
-                    color="white" if np.isfinite(v) and v > np.nanmedian(m.to_numpy(float)) else "black")
-    ax.set_xticks(range(m.shape[1]), m.columns, rotation=60, ha="right", fontsize=8)
-    ax.set_yticks(range(m.shape[0]), [f"{a} ({n.get(a, 0)})" for a in m.index], fontsize=8)
-    ax.set_xlabel("to nearest cell of type B")
-    ax.set_ylabel("from cells of type A (n)")
-    fig.colorbar(im, ax=ax, shrink=0.7, label=value.replace("_", " "))
-    ax.set_title(title or region, fontsize=9)
+    k = t["type_b"].nunique()
+    fig, axes = plt.subplots(1, len(panels), figsize=(len(panels) * (1.6 + 0.55 * k), 1.6 + 0.5 * t["type_a"].nunique()),
+                             constrained_layout=True, squeeze=False)
+    for ax, (col, cmap, lab, lim) in zip(axes[0], panels):
+        m = t.pivot(index="type_a", columns="type_b", values=col)
+        arr = m.to_numpy(float)
+        kw = {"vmin": -lim, "vmax": lim} if lim else {}
+        im = ax.imshow(arr, cmap=cmap, **kw)
+        mid = np.nanmedian(arr) if np.isfinite(arr).any() else 0
+        for i in range(m.shape[0]):
+            for j in range(m.shape[1]):
+                v = arr[i, j]
+                txt = "" if not np.isfinite(v) else (f"{v:.0f}" if lim is None else f"{v:+.1f}")
+                dark = np.isfinite(v) and ((v > mid) if lim is None else abs(v) > 0.6 * lim)
+                ax.text(j, i, txt, ha="center", va="center", fontsize=7, color="white" if dark else "black")
+        ax.set_xticks(range(m.shape[1]), m.columns, rotation=60, ha="right", fontsize=8)
+        ax.set_yticks(range(m.shape[0]), [f"{a} ({n.get(a, 0)})" for a in m.index], fontsize=8)
+        ax.set_xlabel("to nearest cell of type B")
+        ax.set_ylabel("from cells of type A (n)")
+        fig.colorbar(im, ax=ax, shrink=0.7, label=lab)
+    fig.suptitle(title or region, fontsize=9)
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     fig.savefig(out_path, dpi=120)
     plt.close(fig)
