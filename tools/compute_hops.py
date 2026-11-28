@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Hop distances to target cells on a Delaunay graph whose edges do not cross drawn lumens.
+
+Input: an h5ad (best: the output of tools/import_annotations.py, so ``ann_integrity_piece`` exists for the
+within-piece Euclidean distance) and the GeoJSON folder with the lumens (and tears). The input is only read.
+
+Targets (at least one):
+    --lining-px N                  cells within N px of a lumen edge -> hops_to_lining
+    --marker NAME --threshold T    asinh level of NAME > T -> hops_to_<NAME>_pos
+    --marker NAME --quantile Q     same, threshold = Q-quantile of NAME over the cells of the file
+Marker levels come from layers["asinh"]; older files without it need --features-dir (folder with
+<unique_region>_features.csv) and --cf (asinh cofactor, settings asinh.cf).
+
+Output (--out, never the input):
+    <out>.h5ad                       copy with hops_to_<target> (int, -1 = unreachable) and
+                                     dist_to_<target>_px (Euclidean within the same piece, NaN across pieces)
+    <out stem>_hop_edges.csv         every Delaunay edge: region, i, j, cells, length, cut, reason
+    <out stem>_hop_regions.csv       per region: edges, cuts per reason, targets, unreachable cells
+    <out stem>_hops_qc/<region>_<target>.png   graph with cut edges red, cells coloured by hops
+
+Example (reg011):
+    python tools/compute_hops.py --h5ad reg011_annotated.h5ad --annotations annotations_v2 \\
+        --lining-px 15 --marker MUC1 --quantile 0.9 --features-dir test_run_reg011 --cf 150 \\
+        --images ome --out hops/reg011_hops.h5ad
+"""
+import argparse
+import glob
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from phenalizer import annotations as ann  # noqa: E402
+from phenalizer import hops  # noqa: E402
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--h5ad", required=True, help="input h5ad (only read)")
+    ap.add_argument("--annotations", required=True, help="folder with <unique_region>.geojson")
+    ap.add_argument("--out", required=True, help="output h5ad (copy)")
+    ap.add_argument("--lining-px", type=float, help="target: cells within this distance of a lumen edge")
+    ap.add_argument("--marker", help="target: marker-positive cells (asinh level)")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--threshold", type=float, help="asinh threshold for --marker")
+    g.add_argument("--quantile", type=float, help="threshold = this quantile of --marker over all cells")
+    ap.add_argument("--features-dir", help="old files without layers['asinh']: folder with <region>_features.csv")
+    ap.add_argument("--cf", type=float, help="asinh cofactor for --features-dir (settings asinh.cf)")
+    ap.add_argument("--cut-tears", action="store_true", help="also cut edges that cross a tear line (default: kept)")
+    ap.add_argument("--max-edge-px", type=float, help="also cut edges longer than this (default: off)")
+    ap.add_argument("--images", help="folder with <unique_region>.ome.tif: DAPI behind the QC figures")
+    ap.add_argument("--no-qc", action="store_true")
+    ap.add_argument("--overwrite", action="store_true")
+    a = ap.parse_args(argv)
+
+    import anndata as ad
+    import numpy as np
+    import pandas as pd
+
+    if os.path.abspath(a.out) == os.path.abspath(a.h5ad):
+        sys.exit("ERROR: --out is the input file; the input is never overwritten")
+    if os.path.exists(a.out) and not a.overwrite:
+        sys.exit(f"ERROR: {a.out} exists (use --overwrite)")
+    if a.lining_px is None and a.marker is None:
+        sys.exit("ERROR: give at least one target: --lining-px and/or --marker")
+    if a.marker and a.threshold is None and a.quantile is None:
+        sys.exit("ERROR: --marker needs --threshold or --quantile")
+
+    adata = ad.read_h5ad(a.h5ad)
+    polygons, issues, _, _ = ann.read_annotations(a.annotations)
+    obs = adata.obs
+    X = obs["x"].to_numpy(float) + hops.PIXEL_CENTER
+    Y = obs["y"].to_numpy(float) + hops.PIXEL_CENTER
+    reg = obs["unique_region"].astype(str).to_numpy()
+
+    targets, info = {}, {}
+    if a.lining_px is not None:
+        lin = np.zeros(len(obs), bool)
+        for r in pd.unique(reg):
+            m = reg == r
+            lum = polygons.loc[(polygons.unique_region == r) & (polygons.label == "lumen"), "geometry"] if len(polygons) else []
+            lin[m] = hops.lining_cells(X[m], Y[m], list(lum), a.lining_px)
+        targets["lining"] = lin
+        info["lining"] = f"centroid within {a.lining_px:g} px of a lumen edge"
+    if a.marker:
+        if "asinh" not in adata.layers:
+            if not (a.features_dir and a.cf):
+                sys.exit("ERROR: no layers['asinh'] in the file: give --features-dir and --cf")
+            from phenalizer.preprocessing import asinh_layer_from_features
+            asinh_layer_from_features(adata, a.features_dir, a.cf)
+        var = a.marker.replace(" ", ".")
+        if var not in adata.var_names:
+            sys.exit(f"ERROR: marker {a.marker!r} not in var_names")
+        v = np.asarray(adata[:, var].layers["asinh"]).ravel().astype(float)
+        thr = a.threshold if a.threshold is not None else float(np.quantile(v, a.quantile))
+        name = f"{var}_pos"
+        targets[name] = hops.marker_positive(v, thr)
+        info[name] = f"asinh {a.marker} > {thr:.4g}" + (f" (quantile {a.quantile:g})" if a.quantile is not None else "")
+
+    cols, edges, report = hops.compute_hops(obs, polygons, targets, cut_tears=a.cut_tears, max_edge_px=a.max_edge_px)
+    out = adata.copy()
+    for c in cols:
+        out.obs[c] = cols[c].to_numpy()
+    out.uns["hops"] = {"source_annotations": os.path.abspath(a.annotations), "targets": info,
+                       "parameters": {k: ("" if v is None else v) for k, v in report["parameters"].items()},
+                       "warnings": report["warnings"]}
+    stem = a.out[:-5] if a.out.endswith(".h5ad") else a.out
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    out.write_h5ad(a.out + ".part")
+    os.replace(a.out + ".part", a.out)
+    edges.to_csv(stem + "_hop_edges.csv", index=False)
+    pd.DataFrame(report["per_region"]).to_csv(stem + "_hop_regions.csv", index=False)
+
+    for k, d in info.items():
+        h = cols[f"hops_to_{k}"]
+        print(f"target {k}: {d}: {int(targets[k].sum())} cells; hops median {np.median(h[h >= 0]) if (h >= 0).any() else 'NA'}, "
+              f"max {h.max()}, unreachable {(h < 0).sum()}")
+    for r in report["per_region"]:
+        print(f"  {r['unique_region']}: {r['n_cells']} cells, {r['n_edges']} edges, cut lumen {r['n_cut_lumen']}, "
+              f"tear {r['n_cut_tear']}, length {r['n_cut_length']}; isolated cells {r['n_isolated_cells']}")
+    for w in report["warnings"]:
+        print("WARNING:", w)
+
+    if not a.no_qc:
+        images = {}
+        if a.images:
+            for f in glob.glob(os.path.join(glob.escape(a.images), "**", "*.ome.tif"), recursive=True):
+                images[os.path.basename(f)[:-len(".ome.tif")]] = f
+        for r in pd.unique(reg):
+            for k in targets:
+                png = hops.qc_figure(r, obs, cols, edges, polygons, k,
+                                     os.path.join(stem + "_hops_qc", f"{r}_{k}.png"), image_path=images.get(r),
+                                     title=f"{r}: hops to {k} ({info[k]})")
+                print("QC figure", png)
+    print("wrote", a.out)
+
+
+if __name__ == "__main__":
+    main()

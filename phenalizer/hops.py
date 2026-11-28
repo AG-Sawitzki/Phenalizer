@@ -310,7 +310,8 @@ def qc_figure(region, obs, columns, edges, polygons, target, out_path, image_pat
     ax.scatter(x[m], y[m], s=1, color="#003754", lw=0)
     ax.legend(handles=[Line2D([], [], color=(0.55, 0.55, 0.55), label=f"kept edges ({(~cut).sum()})"),
                        Line2D([], [], color="#EA5451", label=f"cut edges ({cut.sum()})"),
-                       Line2D([], [], color=_rgb(CLASS_COLORS["architecture:lumen"]), label=f"lumen ({len(lumens)})")],
+                       Line2D([], [], color=_rgb(CLASS_COLORS["architecture:lumen"]),
+                              label=f"lumen ({sum(len(getattr(g, 'geoms', [g])) for g in lumens)} areas)")],
               loc="upper left", fontsize=8, framealpha=0.85)
     ax.set_title("Delaunay graph; edges through a lumen cut")
 

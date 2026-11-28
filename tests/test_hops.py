@@ -8,6 +8,7 @@ import unittest
 
 import numpy as np
 import pandas as pd
+import shapely
 from shapely.geometry import LineString, Point
 
 from phenalizer import hops
@@ -185,3 +186,40 @@ class TestTargetsAndDistances(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTool(unittest.TestCase):
+    def test_cli_on_synthetic_ring(self):
+        import json
+        import subprocess
+        import sys
+        import anndata as ad
+        x, y = ring()
+        with tempfile.TemporaryDirectory() as d:
+            o = obs_of(x, y, region="SLIDE_A_reg001")
+            a = ad.AnnData(X=np.c_[np.where(np.arange(len(x)) == 0, 5.0, 0.0)].astype(np.float32), obs=o)
+            a.var_names = ["MUC1"]
+            a.layers["asinh"] = a.X.copy()
+            src = os.path.join(d, "in.h5ad")
+            a.write_h5ad(src)
+            os.makedirs(os.path.join(d, "ann"))
+            lumen = Point(500, 500).buffer(R_LUMEN, quad_segs=32)
+            fc = {"type": "FeatureCollection", "unique_region": "SLIDE_A_reg001", "features": [
+                {"type": "Feature", "id": "l", "geometry": json.loads(shapely.to_geojson(lumen)),
+                 "properties": {"objectType": "annotation", "class": "architecture:lumen"}}]}
+            with open(os.path.join(d, "ann", "SLIDE_A_reg001.geojson"), "w") as f:
+                json.dump(fc, f)
+            tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "compute_hops.py")
+            out = os.path.join(d, "res", "out.h5ad")
+            r = subprocess.run([sys.executable, tool, "--h5ad", src, "--annotations", os.path.join(d, "ann"),
+                                "--marker", "MUC1", "--threshold", "1", "--lining-px", "25", "--out", out],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            b = ad.read_h5ad(out)
+            self.assertEqual(int(b.obs["hops_to_MUC1_pos"].iloc[N_RING // 2]), N_RING // 2)
+            self.assertEqual(int(b.obs["hops_to_lining"].iloc[3]), 0)
+            self.assertTrue(os.path.exists(out[:-5] + "_hop_edges.csv"))
+            self.assertTrue(os.path.exists(os.path.join(d, "res", "out_hops_qc", "SLIDE_A_reg001_lining.png")))
+            r = subprocess.run([sys.executable, tool, "--h5ad", src, "--annotations", os.path.join(d, "ann"),
+                                "--lining-px", "25", "--out", src, "--overwrite"], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
