@@ -48,8 +48,8 @@ Last updated 2026-11-24.
 - OME-TIFFs for QuPath/Fiji: `phenalizer/ome.py`, `tools/region_to_ome.py` (SLURM: `tools/hpc/ome_convert.sbatch`).
   Crops are only read; output `<out-root>/<slide>/<unique_region>.ome.tif` + `.json` sidecar (slide offset,
   pixel size, channels, verified). Colours: `projects/<name>/channel_colors.csv` (DAPI always blue).
-  Display ranges for QuPath: `tools/display_ranges.py` -> `<unique_region>.display.json` (10th / 99.95th
-  percentile), set by `create_projects.groovy` / `apply_display_ranges.groovy`.
+  Display ranges for QuPath: `<unique_region>.display.json` (10th / 99.95th percentile per region), written by
+  `region_to_ome.py` with each conversion or by `tools/display_ranges.py`, set by `create_projects.groovy` / `apply_display_ranges.groovy`.
   QuPath scripts in `tools/qupath/`; classes `<layer>: <label>`, exported as `class: "<layer>:<label>"`.
   Classes per project: `projects/<name>/qupath_classes.csv` (layer, label, colour, draw area|line, cut_graph,
   row order = overlap rule); no file = built-in scheme = the TopGut file. `--classes` in the import and hop tools.
