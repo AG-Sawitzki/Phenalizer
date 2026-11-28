@@ -11,3 +11,4 @@ architecture,alveolar,009AA9,area,yes,alveolar air space (no tissue signal; wand
 lymphoid,BALT,7876B6,area,no,bronchus-associated lymphoid tissue
 lymphoid,lymphoid,FFB0AC,area,no,other lymphoid aggregates
 exclude,artifact,808080,area,no,"debris, antibody aggregates, out of focus: dropped from the analysis"
+background,auto,C8C8C8,area,yes,"glass / air: no tissue signal in any channel (tools/background_mask.py, imported with import_objects.groovy; correct by hand)"

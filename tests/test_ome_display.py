@@ -60,7 +60,8 @@ class TestDisplayRanges(unittest.TestCase):
         r = subprocess.run([sys.executable, tool, "--ome-dir", ome_dir, "--crops", self.dir, "--workers", "1"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        d = json.load(open(os.path.join(ome_dir, "S_reg001.display.json")))
+        with open(os.path.join(ome_dir, "S_reg001.display.json")) as f:
+            d = json.load(f)
         self.assertEqual(d["unique_region"], "S_reg001")
         self.assertEqual([c["name"] for c in d["channels"]], ["DAPI", "flat", "ramp"])
         r = subprocess.run([sys.executable, tool, "--ome-dir", ome_dir, "--crops", self.dir], capture_output=True, text=True)
