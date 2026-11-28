@@ -37,6 +37,22 @@ settings or outputs, so no test_run re-verification. Label masks (step 3) are no
 - KFO-p7 FF-FFPE (3 FFPE regions cut at home with `extract.TileReader` + `ome.convert_region`, 6 channels;
   cells = DAPI-peak stand-ins, no Mesmer at home): tears split the broken punches as drawn.
 
+## Hop distances (2026-11-28; `phenalizer/hops.py`, `tools/compute_hops.py`, `tests/test_hops.py`)
+
+- Delaunay on cell centres per region; an edge is cut where its segment meets a lumen interior
+  (STRtree + DE-9IM). Optional, off by default: cut edges across tear lines (`--cut-tears`), cut edges
+  longer than `--max-edge-px`. Every edge keeps its cut reason (edge CSV).
+- Multi-source BFS: `hops_to_<target>` (int, -1 = unreachable); `dist_to_<target>_px` = Euclidean distance
+  to the nearest target within the same `ann_integrity_piece` (NaN across pieces).
+- Targets for now: lining cells (centroid within N px of a lumen edge), marker-positive (asinh > threshold
+  or quantile). Ring test: opposite cells of a 40-cell ring around a lumen are 20 hops apart, 2 without it.
+- reg011 (Mesmer cells, 33 drawn lumens): 15283 edges, 691 cut by lumens, 95 cells isolated (inside lumens).
+  Lining (15 px): 424 targets, hops up to 19; MUC1 > q0.9: 511 targets, hops up to 11.
+- Delaunay also joins cells across empty space (edges up to 2287 px; 345 > 100 px). With
+  `--max-edge-px 100`: hops to lining up to 36, unreachable 32 -> 59. Whether to cut long edges by
+  default is open (the user's call; off for now). Across a tear, pieces stay joined by these edges
+  unless `--cut-tears`.
+
 ## Open
 
 1. Label masks per region and layer + cross-check against Mesmer masks (step 3); doc section on the columns.

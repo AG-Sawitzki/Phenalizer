@@ -53,6 +53,8 @@ Last updated 2026-11-24.
 - QuPath annotations -> cells: `phenalizer/annotations.py`, `tools/import_annotations.py` (writes an h5ad copy
   with `ann_*` obs columns, `uns["annotations"]`, CSVs, QC PNGs). Tears are lines; pieces come from splitting
   the cells along them (no tear = one piece). Tests: `python -m unittest tests.test_annotations`.
+- Hop distances: `phenalizer/hops.py`, `tools/compute_hops.py` (Delaunay graph, edges through drawn lumens cut,
+  BFS hops to target cells, -1 = unreachable; Euclidean distance only within a piece). Tests: `tests.test_hops`.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
