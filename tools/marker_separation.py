@@ -233,21 +233,20 @@ def short(region):
     return region.rsplit("_", 1)[-1]
 
 
-def analyse(a):
+def load_annotated(out):
+    """Regions of an extract folder plus the annotation columns: (cfg, names, name, mask_type, obs, feats, raw_mean,
+    px_t, px_g, touch, meta, polygons, scheme, comp_cols, excluded, keep)."""
     import numpy as np
-    import pandas as pd
-    from scipy import stats
     from phenalizer import annotations as ann
     from phenalizer import hops
-    with open(os.path.join(a.out, "config.json")) as f:
+    with open(os.path.join(out, "config.json")) as f:
         cfg = json.load(f)
     names = cfg["channels"]
-    name = cfg.get("name") or os.path.basename(os.path.normpath(a.out))
+    name = cfg.get("name") or os.path.basename(os.path.normpath(out))
     mask_type = cfg.get("mask_type", "")
     t0 = time.time()
-    obs, feats, raw_mean, px_t, px_g, touch, meta = load_regions(a.out, cfg["cf"])
-    regions = list(meta)
-    print(f"{name}: {len(regions)} regions, {len(obs)} cells, {len(names)} channels ({time.time() - t0:.0f} s)", flush=True)
+    obs, feats, raw_mean, px_t, px_g, touch, meta = load_regions(out, cfg["cf"])
+    print(f"{name}: {len(meta)} regions, {len(obs)} cells, {len(names)} channels ({time.time() - t0:.0f} s)", flush=True)
     polygons, reg_table, scheme = read_polygons(cfg)
     comp_cols = []
     if polygons is not None:
@@ -258,8 +257,42 @@ def analyse(a):
         excluded = obs["ann_exclude"].astype("boolean").fillna(False).to_numpy(bool)
     else:
         excluded = np.zeros(len(obs), bool)
-    keep = ~excluded
     print(f"  excluded cells (exclude areas): {int(excluded.sum())}", flush=True)
+    return (cfg, names, name, mask_type, obs, feats, raw_mean, px_t, px_g, touch, meta, polygons, scheme, comp_cols,
+            excluded, ~excluded)
+
+
+def build_graph(cfg, polygons, scheme, obs, keep, reg_arr, regions, touch):
+    """Delaunay edges per region over the kept cells (cut rules of hops.py) and the touching pairs among them."""
+    import numpy as np
+    from phenalizer import hops
+    t1 = time.time()
+    gidx = np.flatnonzero(keep)
+    edges = []
+    for r in regions:
+        ii = gidx[reg_arr[gidx] == r]
+        if len(ii) < 3:
+            continue
+        lumens, tears, excl, bg_graph, _ = region_areas(cfg, polygons, r, scheme)
+        e, _, reason = hops.region_graph(obs["x"].to_numpy()[ii] + 0.5, obs["y"].to_numpy()[ii] + 0.5, lumens, tears,
+                                         excluded_areas=excl, background=bg_graph)
+        edges.append(ii[e[reason == ""]])
+    edges = np.concatenate(edges) if edges else np.zeros((0, 2), np.int64)
+    tk = touch[keep[touch[:, 0]] & keep[touch[:, 1]]] if len(touch) else touch
+    print(f"  graph: {len(edges)} kept Delaunay edges, {len(tk)} touching pairs ({time.time() - t1:.0f} s)", flush=True)
+    return edges, tk
+
+
+def analyse(a):
+    import numpy as np
+    import pandas as pd
+    from scipy import stats
+    from phenalizer import annotations as ann
+    from phenalizer import hops
+    cfg, names, name, mask_type, obs, feats, raw_mean, px_t, px_g, touch, meta, polygons, scheme, comp_cols, \
+        excluded, keep = load_annotated(a.out)
+    t0 = time.time()
+    regions = list(meta)
 
     scopes = {"all": regions}
     if a.groups:
@@ -381,20 +414,7 @@ def analyse(a):
                  ).to_csv(os.path.join(a.out, "best_variant.csv"), index=False)
 
     # ---- graph (Delaunay, cut rules of hops.py) per region over the kept cells
-    t1 = time.time()
-    gidx = np.flatnonzero(keep)
-    edges = []
-    for r in regions:
-        ii = gidx[reg_arr[gidx] == r]
-        if len(ii) < 3:
-            continue
-        lumens, tears, excl, bg_graph, _ = region_areas(cfg, polygons, r, scheme)
-        e, _, reason = hops.region_graph(obs["x"].to_numpy()[ii] + 0.5, obs["y"].to_numpy()[ii] + 0.5, lumens, tears,
-                                         excluded_areas=excl, background=bg_graph)
-        edges.append(ii[e[reason == ""]])
-    edges = np.concatenate(edges) if edges else np.zeros((0, 2), np.int64)
-    tk = touch[keep[touch[:, 0]] & keep[touch[:, 1]]] if len(touch) else touch
-    print(f"  graph: {len(edges)} kept Delaunay edges, {len(tk)} touching pairs ({time.time() - t1:.0f} s)", flush=True)
+    edges, tk = build_graph(cfg, polygons, scheme, obs, keep, reg_arr, regions, touch)
 
     # ---- pairs
     pair_scopes = [("all", "", np.ones(len(obs), bool))]
@@ -711,6 +731,174 @@ def safe(s):
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in str(s))
 
 
+# ------------------------------------------------------------------------------------------------ factors
+
+def read_lineages(path):
+    import pandas as pd
+    t = pd.read_csv(path, dtype=str, keep_default_na=False)
+    return {r.channel: {x.strip() for x in r.lineages.split(";") if x.strip()} for r in t.itertuples()}
+
+
+def factors(a):
+    """Pairs under several common-factor definitions, each built per pair (both markers of the pair left out):
+    none (raw values), median (median robust z of the other channels), floor (their 25th percentile), lineage
+    (median over the channels outside both markers' lineages), dapi (DAPI alone). Per region: residuals of both
+    markers (median curve over the factor), GMM per marker on them, partial Spearman at pixel and cell level,
+    pixel-level double positives; pooled: pair statistics with the per-region thresholds."""
+    import numpy as np
+    import pandas as pd
+    cfg, names, name, mask_type, obs, feats, raw_mean, px_t, px_g, touch, meta, polygons, scheme, comp_cols, \
+        excluded, keep = load_annotated(a.out)
+    del raw_mean
+    t0 = time.time()
+    regions = list(meta)
+    reg_arr = obs["unique_region"].to_numpy()
+    lin = read_lineages(a.lineages) if a.lineages else None
+    if lin is not None:
+        missing = [c for c in names if c not in lin]
+        if missing:
+            print(f"  WARNING channels without a row in the lineage table (no tags): {missing}", flush=True)
+    dapi_k = names.index("DAPI") if "DAPI" in names else None
+    kinds = ["none", "median", "floor"] + (["lineage"] if lin is not None else []) + (["dapi"] if dapi_k is not None else [])
+    P = pd.read_csv(a.pairs)
+    P = P[P.a.isin(names) & P.b.isin(names)].reset_index(drop=True)
+    edges, _ = build_graph(cfg, polygons, scheme, obs, keep, reg_arr, regions, touch)
+
+    def excl(kind, ka, kb):
+        if kind == "lineage":
+            return sep.lineage_exclude(names, lin, (names[ka], names[kb]))
+        return (ka, kb)
+
+    def factor(Z, M, kind, ka, kb):
+        if kind == "dapi":
+            return M[:, dapi_k].astype(np.float64)
+        ex = excl(kind, ka, kb)
+        if len(ex) >= Z.shape[1]:
+            return None
+        return sep.common_factor(Z, ex, q=0.25 if kind == "floor" else 0.5)
+
+    n = len(obs)
+    pos = {(i, k): (np.zeros(n, bool), np.zeros(n, bool), np.zeros(n, bool)) for i in range(len(P)) for k in kinds}
+    rows = []
+    for r in regions:
+        t1 = time.time()
+        rm = np.flatnonzero((reg_arr == r) & keep)
+        if len(rm) < 50:
+            continue
+        Mp, Mc = px_t[r], feats["mean"][rm]
+        Zp, Zc = sep.robust_z(Mp), sep.robust_z(Mc)
+        for i, p in P.iterrows():
+            ka, kb = names.index(p.a), names.index(p.b)
+            for kind in kinds:
+                base = dict(dataset=name, mask_type=mask_type, type=p.type, a=p.a, b=p.b, factor=kind, region=r)
+                if kind == "none":
+                    fp = fc = None
+                else:
+                    fp, fc = factor(Zp, Mp, kind, ka, kb), factor(Zc, Mc, kind, ka, kb)
+                    if fp is None:
+                        rows.append({**base, "n_factor_channels": 0})
+                        continue
+                nf = {"none": 0, "dapi": 1}.get(kind, Zp.shape[1] - len(excl(kind, ka, kb)))
+                row = {**base, "n_factor_channels": nf, "n_cells": len(rm)}
+                # pixel level
+                xa, xb = Mp[:, ka].astype(np.float64), Mp[:, kb].astype(np.float64)
+                if fp is not None:
+                    xa, xb = sep.factor_residual(xa, fp), sep.factor_residual(xb, fp)
+                    _, row["pixel_rho_partial"], row["pixel_rho_a_factor"], row["pixel_rho_b_factor"] = \
+                        sep.partial_spearman(Mp[:, ka], Mp[:, kb], fp)
+                ma, mb = sep.separation_measures(xa), sep.separation_measures(xb)
+                row.update(pixel_d_a=ma["ashman_d"], pixel_d_b=mb["ashman_d"], pixel_w_pos_a=ma["w_pos"],
+                           pixel_w_pos_b=mb["w_pos"], pixel_degenerate=bool(ma["degenerate"] or mb["degenerate"]))
+                if not row["pixel_degenerate"]:
+                    pa, pb = xa > ma["threshold"], xb > mb["threshold"]
+                    row.update(pixel_share_a=pa.mean(), pixel_share_b=pb.mean(), pixel_dp=(pa & pb).mean(),
+                               pixel_dp_obs_exp=(pa & pb).mean() / max(pa.mean() * pb.mean(), 1e-12))
+                # cell level (whole-cell mean)
+                ca, cb = Mc[:, ka].astype(np.float64), Mc[:, kb].astype(np.float64)
+                if fc is not None:
+                    ca, cb = sep.factor_residual(ca, fc), sep.factor_residual(cb, fc)
+                    _, row["cell_rho_partial"], row["cell_rho_a_factor"], row["cell_rho_b_factor"] = \
+                        sep.partial_spearman(Mc[:, ka], Mc[:, kb], fc)
+                    if dapi_k is not None and kind != "dapi":
+                        row["cell_rho_factor_dapi"] = sep.partial_spearman(fc, Mc[:, dapi_k], fc)[0]
+                ma, mb = sep.separation_measures(ca), sep.separation_measures(cb)
+                row.update(cell_d_a=ma["ashman_d"], cell_d_b=mb["ashman_d"], cell_w_pos_a=ma["w_pos"],
+                           cell_w_pos_b=mb["w_pos"], cell_degenerate=bool(ma["degenerate"] or mb["degenerate"]))
+                if not row["cell_degenerate"]:
+                    A, B, OK = pos[(i, kind)]
+                    A[rm], B[rm], OK[rm] = ca > ma["threshold"], cb > mb["threshold"], np.isfinite(ca) & np.isfinite(cb)
+                rows.append(row)
+        del Zp, Zc
+        print(f"  {short(r)}: {time.time() - t1:.0f} s", flush=True)
+    R = pd.DataFrame(rows)
+    R.to_csv(os.path.join(a.out, "factors_regions.csv"), index=False)
+
+    scopes = [("all", np.ones(n, bool))]
+    if a.groups:
+        g = pd.read_csv(a.groups, dtype=str)
+        for grp, sub in g.groupby("group"):
+            scopes.append((grp, np.isin(reg_arr, [r for r in regions if short(r) in set(sub["region"])])))
+    out = []
+    for i, p in P.iterrows():
+        for kind in kinds:
+            A, B, OK = pos[(i, kind)]
+            rr = R[(R.a == p.a) & (R.b == p.b) & (R.factor == kind)]
+            for scope, m in scopes:
+                sel = m & keep & OK
+                if sel.sum() < a.min_cells:
+                    continue
+                ren = np.full(n, -1)
+                ren[sel] = np.arange(sel.sum())
+                e = edges[sel[edges[:, 0]] & sel[edges[:, 1]]]
+                st = sep.pair_stats(A[sel], B[sel], ren[e])
+                rs = rr[rr.region.isin(np.unique(reg_arr[sel]))]
+                med = {f"{c}_region_median": float(np.nanmedian(rs[c])) if c in rs and rs[c].notna().any() else np.nan
+                       for c in ("n_factor_channels", "pixel_d_a", "pixel_d_b", "cell_d_a", "cell_d_b", "cell_w_pos_a",
+                                 "cell_w_pos_b", "pixel_rho_partial", "cell_rho_partial", "pixel_dp_obs_exp",
+                                 "cell_rho_a_factor", "cell_rho_b_factor", "cell_rho_factor_dapi")}
+                out.append(dict(dataset=name, mask_type=mask_type, type=p.type, a=p.a, b=p.b, factor=kind, scope=scope,
+                                n_regions=int(len(rs)), **med, **st))
+    F = pd.DataFrame(out)
+    F.to_csv(os.path.join(a.out, "factors_pairs.csv"), index=False)
+    if not a.no_figures:
+        factor_figure(a.out, name, mask_type, F, kinds)
+    print(f"{name}: factors done ({time.time() - t0:.0f} s)", flush=True)
+
+
+FACTOR_COLORS = {"none": "#7f7f7f", "median": "#003754", "floor": "#009AA9", "lineage": "#9D7220", "dapi": "#7876B6"}
+
+
+def factor_figure(out, name, mask_type, F, kinds):
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    F = F[F.scope == "all"]
+    labels = [f"{r.a} / {r.b}" for r in F[F.factor == kinds[0]].itertuples()]
+    types = [r.type for r in F[F.factor == kinds[0]].itertuples()]
+    fig, axes = plt.subplots(1, 3, figsize=(15, 0.32 * len(labels) + 2), sharey=True)
+    y = np.arange(len(labels))
+    for ax, col, title, ref in zip(axes, ("dp_obs_over_exp", "pixel_rho_partial_region_median", "cell_d_a_region_median"),
+                                   ("cells: double positives, observed / expected", "pixels: partial Spearman (median over regions)",
+                                    "cells: D of marker a (median over regions)"), (1, 0, 2)):
+        for j, k in enumerate(kinds):
+            sub = F[F.factor == k].set_index(["a", "b"])
+            v = [sub.loc[(l.split(" / ")[0], l.split(" / ")[1]), col] if col in sub else np.nan for l in labels]
+            ax.scatter(v, y + (j - len(kinds) / 2) * 0.12, s=18, color=FACTOR_COLORS[k], label=k)
+        ax.axvline(ref, color="k", lw=0.7, ls=":")
+        ax.set_title(title, fontsize=9)
+    axes[0].set_yticks(y)
+    axes[0].set_yticklabels([f"{l}  ({t[0]})" for l, t in zip(labels, types)], fontsize=8)
+    axes[0].invert_yaxis()
+    axes[0].set_xscale("log")
+    axes[0].legend(fontsize=8, title="factor", loc="lower right")
+    fig.suptitle(f"{name} ({mask_type}): pairs under each common-factor definition (e = exclusive, n = nested)", fontsize=10)
+    fig.tight_layout()
+    os.makedirs(os.path.join(out, "figures"), exist_ok=True)
+    fig.savefig(os.path.join(out, "figures", "factors_pairs.png"), dpi=120)
+    plt.close(fig)
+
+
 # ------------------------------------------------------------------------------------------------ main
 
 def main(argv=None):
@@ -744,8 +932,15 @@ def main(argv=None):
     n.add_argument("--min-cells", type=int, default=200, help="smallest compartment for pairs / spill-in")
     n.add_argument("--no-figures", action="store_true")
     n.add_argument("--reuse-measures", action="store_true", help="read separation.csv instead of fitting again")
+    f = sub.add_parser("factors", help="pairs under several common-factor definitions (after extract)")
+    f.add_argument("--out", required=True)
+    f.add_argument("--pairs", required=True)
+    f.add_argument("--lineages", help="CSV channel,lineages (tags separated by ';'): enables the lineage factor")
+    f.add_argument("--groups")
+    f.add_argument("--min-cells", type=int, default=200)
+    f.add_argument("--no-figures", action="store_true")
     a = ap.parse_args(argv)
-    extract(a) if a.cmd == "extract" else analyse(a)
+    {"extract": extract, "analyse": analyse, "factors": factors}[a.cmd](a)
 
 
 if __name__ == "__main__":

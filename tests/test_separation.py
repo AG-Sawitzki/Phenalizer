@@ -204,6 +204,39 @@ class TestPartial(unittest.TestCase):
         cf = np.median(f[:, None] + rng.normal(0, 0.5, (n, 10)), axis=1)
         self.assertGreater(sep.partial_spearman(x, y, cf)[1], 0.2)
 
+    def test_floor_factor_ignores_a_dominant_lineage(self):
+        rng = np.random.default_rng(10)
+        n = 20000
+        f = rng.normal(0, 1, n)
+        epi = rng.random(n) < 0.5
+        Z = f[:, None] + rng.normal(0, 0.3, (n, 12))
+        Z[:, :6] += 3 * epi[:, None]                               # half of the panel is one lineage
+        med = sep.common_factor(Z)
+        floor = sep.common_factor(Z, q=0.25)
+        self.assertGreater(np.median(med[epi]) - np.median(med[~epi]), 1.0)     # median: the lineage enters
+        self.assertLess(np.median(floor[epi]) - np.median(floor[~epi]), 0.5)    # floor: mostly not
+        self.assertGreater(np.corrcoef(floor, f)[0, 1], 0.8)
+
+    def test_row_nanquantile(self):
+        rng = np.random.default_rng(11)
+        M = rng.normal(size=(500, 9))
+        M[rng.random(M.shape) < 0.2] = np.nan
+        M[3] = np.nan
+        with np.errstate(all="ignore"):
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                ref = np.nanquantile(M, 0.25, axis=1)
+        np.testing.assert_allclose(sep._row_nanquantile(M, 0.25), ref, equal_nan=True)
+
+    def test_lineage_exclude(self):
+        names = ["DAPI", "CD3", "CD4", "CD19", "CD45", "Epcam", "Ki67"]
+        lin = {"CD3": {"immune", "T"}, "CD4": {"immune", "T"}, "CD19": {"immune", "B"}, "CD45": {"immune"},
+               "Epcam": {"epithelial"}}
+        self.assertEqual(sep.lineage_exclude(names, lin, ("CD3", "CD19")), (1, 2, 3, 4))
+        self.assertEqual(sep.lineage_exclude(names, lin, ("CD45", "Epcam")), (1, 2, 3, 4, 5))
+        self.assertEqual(sep.lineage_exclude(names, {}, ("DAPI", "Ki67")), (0, 6))
+
 
 class TestMaskQuality(unittest.TestCase):
     def test_numbers(self):

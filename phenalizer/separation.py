@@ -387,11 +387,37 @@ def robust_z(M):
     return (M - med) / np.where(mad > 0, mad, np.nan)
 
 
-def common_factor(Z, exclude=()):
+def common_factor(Z, exclude=(), q=0.5):
     """Per row the median robust z over the columns not in ``exclude``: the signal that all channels share
-    (cell / tissue density, thickness, autofluorescence)."""
+    (cell / tissue density, thickness, autofluorescence). ``q`` < 0.5 takes a lower quantile instead (``q=0.25``:
+    the "floor" factor; it moves only when more than 75 % of the channels rise together, so a lineage that is a
+    large part of the panel does not enter it)."""
     keep = [j for j in range(Z.shape[1]) if j not in set(exclude)]
-    return np.nanmedian(Z[:, keep], axis=1)
+    if q == 0.5:
+        return np.nanmedian(Z[:, keep], axis=1)
+    return _row_nanquantile(Z[:, keep], q)
+
+
+def _row_nanquantile(M, q):
+    """Per-row quantile ignoring NaN (linear interpolation, as np.nanquantile; rows without values give NaN).
+    Vectorised: np.nanquantile along axis 1 runs a Python loop over the rows."""
+    S = np.sort(np.asarray(M, np.float64), axis=1)          # NaN sorts last
+    k = np.isfinite(S).sum(axis=1)
+    pos = q * np.maximum(k - 1, 0)
+    lo = np.floor(pos).astype(np.int64)
+    hi = np.minimum(lo + 1, np.maximum(k - 1, 0))
+    r = np.arange(len(S))
+    out = S[r, lo] + (pos - lo) * (S[r, hi] - S[r, lo])
+    out[k == 0] = np.nan
+    return out
+
+
+def lineage_exclude(names, lineages, markers):
+    """Column indices to leave out of the factor for ``markers``: the markers themselves and every channel that
+    shares a lineage tag with one of them. ``lineages``: {channel: set of tags} (channels without tags share
+    nothing)."""
+    tags = set().union(*(lineages.get(m, set()) for m in markers))
+    return tuple(j for j, c in enumerate(names) if c in markers or (lineages.get(c, set()) & tags))
 
 
 def factor_residual(x, cf, n_bins=50, min_per_bin=20):
