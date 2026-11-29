@@ -1,7 +1,7 @@
 # Marker separation survey: pixel level vs cell level, 2026-11-29
 
 Branch `feature/marker-separation` (from `feature/background-mask`). Code: `phenalizer/separation.py`,
-`tools/marker_separation.py`, tests `tests/test_separation.py` (unittest, 19 tests). Outputs on
+`tools/marker_separation.py`, tests `tests/test_separation.py` (unittest, 23 tests). Outputs on
 `D:\weekend\separation\<dataset>\` (CSVs, `figures/`), prototype inputs (pair lists, groups, reg011 rough mask) in
 `~/weekend_annotation_import/separation/`.
 
@@ -352,7 +352,8 @@ better than species.
   - In the multi-cancer TMA the positive fractions become plausible.
   - There the double positives sit at contacts: 94 % have a single-positive neighbour, and the DP rate is 3.5x
     higher with contact. That is the expected signature of double positives from spill-over or segmentation, not
-    of real double lineage.
+    of real double lineage. **Revised in the next section**: the 94 % is mostly layout (any single-positive
+    neighbour counts); side-specific contacts show the same excess for nested pairs.
   - In ITCAIM and reg011, positive fractions remain around 40-60 % for many markers, and the contact readout stays
     reversed. Single-population markers are still split there.
 - **Mask type.** On reg011 [rough] and [Mesmer] the adjusted pair numbers are the same: exclusive obs/exp 0.77 vs
@@ -360,6 +361,112 @@ better than species.
   all, and pair exclusivity only slightly.
 - **The coupled ITCAIM pairs stay coupled after the adjustment**: Ly6g/F4/80 1.44, CD3e/CD19 1.19. That supports a
   channel-level cause (see above).
+
+## Which common factor? Technical vs biological (added 2026-11-29, afternoon)
+
+**Method.** New subcommand `tools/marker_separation.py factors` (reads the extract folder; `--lineages` CSV
+`channel,lineages` with tags separated by `;`). Per pair and region, one factor shared by both markers, the two
+markers always left out:
+- `none`: raw values (per-region GMM, as rule `mean`);
+- `median`: median robust z of all other channels (as before, but pair-specific: the earlier per-marker factor
+  of `mean_adj` contained the other marker of the pair);
+- `floor`: their 25th percentile; it moves only when more than 75 % of the channels rise together, so a lineage
+  that is a large part of the panel hardly enters it;
+- `lineage`: median over the channels that share no lineage tag with either marker (ITCAIM 12, multi-cancer 6-12,
+  reg011 7-11 channels); the closest to a technical-only factor these panels allow;
+- `dapi`: DAPI alone.
+
+Residual of both markers (median curve over the factor), GMM per region at pixel and cell (whole-cell mean) level,
+DP statistics with per-region thresholds, partial Spearman. Outputs `factors_regions.csv`, `factors_pairs.csv`,
+`figures/factors_pairs.png`. Lineage tables: `~/weekend_annotation_import/separation/*_lineages.csv`.
+`pair_stats` has new side-specific contact columns (below).
+
+**Numbers (scope all; median over pairs).**
+
+| DP obs / exp, exclusive / nested | none | median | floor | lineage | dapi |
+|---|---|---|---|---|---|
+| ITCAIM [rough] | 1.23 / 1.16 | 0.89 / 1.10 | 0.91 / 1.27 | 0.96 / 1.18 | 1.01 / 1.17 |
+| multi-cancer [rough] | 1.27 / 1.35 | 1.09 / 1.32 | 1.20 / 1.43 | 1.31 / 1.37 | 1.24 / 1.44 |
+| reg011 [Mesmer] | 1.12 / 1.13 | 0.79 / 1.18 | 0.55 / 1.29 | 0.97 / 1.27 | 1.15 / 1.24 |
+| reg011 [rough] | 1.08 / 1.14 | 0.79 / 1.18 | 0.69 / 1.16 | 0.93 / 1.24 | 1.24 / 1.24 |
+
+| single-marker D kept (adjusted / raw), cells / pixels | median | floor | lineage | dapi |
+|---|---|---|---|---|
+| ITCAIM [rough] | 0.56 / 0.20 | 0.58 / 0.32 | 0.53 / 0.16 | 0.59 / 0.17 |
+| multi-cancer [rough] | 0.70 / 0.38 | 0.76 / 0.49 | 0.75 / 0.48 | 0.76 / 0.52 |
+| reg011 [Mesmer] | 0.48 / 0.06 | **0.97** / 0.15 | 0.22 / 0.04 | 0.50 / 0.04 |
+| reg011 [rough] | 0.44 / 0.08 | **0.87** / 0.16 | 0.23 / 0.06 | 0.23 / 0.04 |
+
+- Pixel partial ρ, exclusive / nested: median factor ITCAIM -0.08 / -0.04, multi-cancer 0.01 / 0.34, reg011
+  0.00 / 0.34; lineage factor 0.03 / 0.08, 0.14 / 0.36, 0.17 / 0.41; DAPI 0.28 / 0.30, 0.42 / 0.54, 0.41 / 0.55.
+- ρ of the factor with DAPI (cells): 0.85-0.88 (ITCAIM), 0.62-0.71 (multi-cancer), 0.65-0.88 (reg011).
+- Pair-specific vs per-marker median factor (exclusive obs/exp): multi-cancer 1.09 vs 1.00, ITCAIM 0.89 vs 0.87,
+  reg011 0.79 vs 0.78.
+- Multi-cancer immune-immune pairs stay above 1 under every factor: CD8/CD68 1.25-1.68, CD20/FOXP3 1.23-1.46,
+  CD8/CD20 1.20-1.53. Epithelial-immune pairs: 0.71-0.98 with median / floor, 0.87-1.30 with lineage.
+- ITCAIM CD3e/CD19 1.21-1.62 and Ly6g/F4/80 1.17-1.52 under every factor; CD4/CD8 0.49 (median) to 1.41 (none).
+
+**Contacts, side-specific.** The earlier `dp_contact_share` (a neighbour single-positive for *either* marker) is
+inflated by layout: where one marker fills a compartment, almost every cell there touches its single positives.
+In the multi-cancer map (recap figure 08, reg002, Pan-CK / CD8, median factor) the DP cells lie inside the
+epithelium; 14 % of them touch a CD8-only cell, against 5 % of the Pan-CK-only cells. New columns: `dp_touch_spb`
+(DP touching a B-only cell) against `spa_touch_spb`, and `dp_touch_spa` against `spb_touch_spa`. Median over pairs,
+median factor:
+
+| | exclusive: DP vs SP, side B | side A | nested: side B | side A |
+|---|---|---|---|---|
+| ITCAIM [rough] | 0.46 vs 0.18 | 0.47 vs 0.32 | 0.56 vs 0.39 | 0.45 vs 0.38 |
+| multi-cancer [rough] | 0.50 vs 0.22 | 0.63 vs 0.25 | 0.47 vs 0.21 | 0.50 vs 0.25 |
+| reg011 [Mesmer] | 0.54 vs 0.34 | 0.58 vs 0.39 | 0.51 vs 0.30 | 0.65 vs 0.54 |
+
+**Channel signal (pixel level, no masks; `D:\weekend\separation\channel_signal.csv`).** Channels with a valley
+> 0.2: ITCAIM 7 / 37, multi-cancer 1 / 17, reg011 25 / 32. Positive minus negative median in glass-MAD units,
+median over channels: 13.8, 11.5, 23.8.
+
+**ITCAIM CD3e / CD19.** In reg009 (the punch with the highest pixel partial, 0.78) both channels show a nuclear
+pattern. Pixel ρ with DAPI: CD3e 0.84, CD19 0.83 (whole punch, top 60 % DAPI pixels; 0.90 / 0.91 in the 300 µm
+window of figure 11); Ki67, a nuclear marker, 0.53; CD45 0.70.
+
+**Interpretation.**
+- **The robust result is the ordering, not the level.** Under every factor definition, in all four data sets,
+  nested pairs have a higher DP obs/exp than exclusive pairs (reg011 [rough] with DAPI: equal). Whether exclusive
+  pairs land below 1 depends on the factor.
+- **Part of the "below independence" under the median and floor factors is made by the adjustment.** These
+  factors contain the partner channels of both lineages (e.g. other epithelial and other immune channels).
+  Conditioning on a quantity that rises with either lineage pushes the two apart (a collider / Berkson effect).
+  With the lineage factor, which leaves those channels out, exclusive pairs sit at 0.93-0.97 (ITCAIM, reg011) and
+  1.31 (multi-cancer). So the lineage factor is the fair test of exclusivity. It is built from few channels (6-12)
+  and is close to DAPI on these panels.
+- **The shared factor is not nuclear density alone.** DAPI as the factor leaves exclusive pairs at or above 1. Yet
+  every factor correlates with DAPI at 0.6-0.9: cell density is part of it.
+- **For single markers the floor factor is the least harmful**: on reg011 it keeps 87-97 % of the cell D, against
+  22-50 % with the others. In panels dominated by one lineage the median removes that lineage; the floor does not.
+- **Side-specific contacts.** DP cells touch the other marker's single positives about twice as often as single
+  positives do. Nested pairs show the same excess, so with these graphs it is not a specific signature of
+  spill-over: DP cells sit in mixed neighbourhoods. The earlier statement "the double positives sit at contacts
+  (94 %; DP rate 5.0 % vs 1.4 %)" no longer counts as evidence of spill-over; the 94 % was mostly layout.
+  The multi-cancer map shows a second mechanism: epithelial cells whose CD8 residual crosses the threshold, away
+  from any CD8 cell. That is a threshold / reagent problem, not a neighbour.
+- **Multi-cancer immune pairs stay above 1 with every factor.** Immune cells cluster, and on rough masks
+  neighbouring immune cells share pixels. Mesmer masks are needed before this means anything.
+- **CD3e / CD19 in ITCAIM is a shared nuclear signal.** Both channels follow DAPI more closely than Ki67 does.
+  That explains the coupling in every punch, strongest in lung. Candidates:
+  - non-specific nuclear binding of aged or degraded conjugates (user: mouse antibodies, and the same channel a
+    year later gives a much worse I/σ(I));
+  - carry-over of a nuclear stain between cycles.
+
+  Optical bleed of DAPI into Cy5 / AF 750 is unlikely. The cycle images (workstation) decide. Ly6g / F4/80 needs
+  the same check.
+- **Signal vs dip.** A clear dip between positive and negative pixels is the rule only in reg011. ITCAIM and
+  multi-cancer have similar signal above glass (13.8 vs 11.5 glass MADs), but in most channels the positives raise
+  the tail instead of forming a second peak. That is what weak or aged reagents produce, but sparse positives and
+  tissue do too. These data cannot tell reagent age from species or tissue.
+- **1- vs 2-population test: not built (negative result).**
+  - BIC of a 2-Gaussian vs a skew-normal calls heavy-tailed single populations "two": t(5) ΔBIC +303,
+    asinh(gamma) +135.
+  - A mirror-around-the-mode null fails when the mode sits at the low end of the scale.
+  - On one channel a heavy tail and a small positive group are not identifiable. A negative reference has to come
+    from outside the channel: cells positive for an exclusive lineage, or a negative-control region / tissue.
 
 ## Limitations
 - Mesmer on one region only (reg011, gut mucosa, glycan panel). The comparison with Mesmer needs ITCAIM or the
@@ -373,12 +480,13 @@ better than species.
 
 ## Next
 1. ~~Remove the common factor before comparing pairs~~ and ~~factor-adjusted thresholds~~: done (sections above).
-2. A factor that is technical, not biological: build it only from channels outside the pair's lineages (e.g. for
-   an epithelial vs immune pair, leave out every epithelial and immune channel), or from channels chosen per panel
-   as technical references. Then repeat the adjusted pairs. Adjusted values only for pairs / DP, never for
-   single-marker calls.
-3. A 1-component vs 2-component test per region (BIC), so that "no second population" is reported instead of
-   being split (still the main reason for 40-60 % positive fractions in ITCAIM / reg011).
+2. ~~Technical-only factor~~: done (lineage factor, section above). For pairs use the lineage factor; for
+   single-marker work, if any adjustment at all, the floor factor.
+3. ~~1- vs 2-component test~~: not identifiable on one channel (section above). Instead: negative references
+   from outside the channel (exclusive-lineage cells; a negative-control tissue on the slide).
+3a. Reagent QC log: keep `channel_signal.csv` (pixel D, valley, positive - negative median in glass MADs) per run,
+   ideally on the same reference tissue on every slide (e.g. a spleen punch), so the same antibody can be compared
+   across runs and ageing shows up.
 4. Mesmer masks for ITCAIM / multi-cancer from the workstation, then repeat the like-for-like comparison on more
    tissues.
 5. Check the large single-marker variant gains in the figures.
