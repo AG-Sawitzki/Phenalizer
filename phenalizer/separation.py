@@ -12,6 +12,8 @@ Measures of one distribution (asinh(raw / cf)), from a two-component 1D Gaussian
   > 5/9 suggests two modes);
 - valley depth: 1 - density at the valley / lower of the two peaks (smoothed histogram; 0 = no valley);
 - positive / negative median against the glass, in glass-MAD units (median based).
+Exact zeros are counted (``zero_share``) and left out of the fit. A fit with a component below ``MIN_WEIGHT`` of
+the values or narrower than ``MIN_SD`` is flagged ``degenerate`` (a tail or spike, D is then meaningless).
 
 Per-cell feature variants (``VARIANTS``), from a label mask and the raw channel image:
 ``mean`` (whole cell, as SPACEc), ``erode1`` / ``erode2`` (without the outer 1 / 2 px), ``core`` (inner half by
@@ -26,7 +28,9 @@ from scipy import stats
 
 CF = 150.0
 VARIANTS = ("mean", "erode1", "erode2", "core", "ring", "median", "p90")
-MEASURES = ("n", "ashman_d", "w_pos", "bc", "valley", "threshold", "mu_neg", "mu_pos", "sd_neg", "sd_pos",
+MIN_WEIGHT = 0.01     # a component below 1 % of the values, ...
+MIN_SD = 0.01         # ... or narrower than 0.01 asinh units, is a tail / spike, not a population: fit flagged
+MEASURES = ("n", "zero_share", "degenerate", "w_min", "ashman_d", "w_pos", "bc", "valley", "threshold", "mu_neg", "mu_pos", "sd_neg", "sd_pos",
             "converged", "neg_median_gu", "pos_median_gu", "glass_median", "glass_mad")
 
 
@@ -184,12 +188,17 @@ def separation_measures(values, glass=None, seed=0, max_n=None):
     medians in glass-MAD units)."""
     v = np.asarray(values, np.float64)
     v = v[np.isfinite(v)]
+    n_all = len(v)
+    zero = float((v == 0).mean()) if n_all else np.nan
+    v = v[v != 0]                       # exact zeros (raw 0: clipped / zeroed tiles) would form a spike component
     fit = gmm2(v, max_n=max_n, seed=seed)
     out = {k: np.nan for k in MEASURES}
-    out.update(n=len(v), converged=fit["converged"])
+    out.update(n=n_all, zero_share=zero, converged=fit["converged"], degenerate=True)
     if not np.isfinite(fit["mu_neg"]):
         return out
     thr = gmm_threshold(fit)
+    w_min = min(fit["w_pos"], 1 - fit["w_pos"])
+    out.update(w_min=w_min, degenerate=bool(w_min < MIN_WEIGHT or min(fit["sd_neg"], fit["sd_pos"]) < MIN_SD))
     out.update(ashman_d=ashman_d(fit), w_pos=fit["w_pos"], threshold=thr, mu_neg=fit["mu_neg"],
                mu_pos=fit["mu_pos"], sd_neg=fit["sd_neg"], sd_pos=fit["sd_pos"],
                bc=bimodality_coefficient(v, seed=seed), valley=valley_depth(v, thr))

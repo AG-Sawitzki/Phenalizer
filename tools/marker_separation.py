@@ -294,7 +294,7 @@ def analyse(a):
     allc = S[(S.scope == "all") & (S.level == "cell")]
     best = {}
     for ch in names:
-        sub = allc[(allc.marker == ch) & np.isfinite(allc.ashman_d)]
+        sub = allc[(allc.marker == ch) & np.isfinite(allc.ashman_d) & ~allc.degenerate.astype(bool)]
         best[ch] = sub.loc[sub.ashman_d.idxmax(), "variant"] if len(sub) else "mean"
     thr = {(ch, v): float(allc[(allc.marker == ch) & (allc.variant == v)]["threshold"].iloc[0])
            for ch in names for v in sep.VARIANTS}
@@ -485,12 +485,16 @@ def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_ar
         sub = S[S.scope == scope].pivot_table(index="marker", columns="variant", values="ashman_d").reindex(names)[list(LEVELS)]
         fig, ax = plt.subplots(figsize=(7, 0.28 * len(names) + 1.5))
         im = ax.imshow(sub.to_numpy(), aspect="auto", cmap="viridis", vmin=0, vmax=4)
+        deg = S[S.scope == scope].assign(degenerate=lambda d: d.degenerate.astype(float)).pivot_table(
+            index="marker", columns="variant", values="degenerate").reindex(names)[list(LEVELS)].to_numpy()
         for (i, j), v in np.ndenumerate(sub.to_numpy()):
             if np.isfinite(v):
-                ax.text(j, i, f"{v:.1f}", ha="center", va="center", fontsize=6, color="w" if v < 2.5 else "k")
+                ax.text(j, i, f"{v:.1f}" + ("!" if deg[i, j] > 0 else ""), ha="center", va="center", fontsize=6,
+                        color="w" if v < 2.5 else "k")
         ax.set_xticks(range(len(LEVELS)), LEVELS, rotation=45, ha="right", fontsize=8)
         ax.set_yticks(range(len(names)), names, fontsize=7)
-        ax.set_title(f"{name} ({scope}): Ashman's D, pixel vs cell variants ({mask_type} masks)", fontsize=9)
+        ax.set_title(f"{name} ({scope}): Ashman's D, pixel vs cell variants ({mask_type} masks)\n"
+                     "! = degenerate fit (a component < 1 % or sd < 0.01): D not meaningful", fontsize=9)
         fig.colorbar(im, ax=ax, label="Ashman's D (> 2: clean)")
         fig.tight_layout()
         fig.savefig(os.path.join(fd, f"overview_D_{safe(scope)}.png"), dpi=130)

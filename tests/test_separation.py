@@ -50,6 +50,17 @@ class TestMixture(unittest.TestCase):
         self.assertAlmostEqual(m["pos_median_gu"], 20, delta=1.5)
         self.assertAlmostEqual(m["neg_median_gu"], 2, delta=0.5)
 
+    def test_zero_spike_and_tiny_component(self):
+        rng = np.random.default_rng(6)
+        v = np.concatenate([np.zeros(300), rng.normal(3, 0.5, 100000)])
+        m = sep.separation_measures(v)
+        self.assertAlmostEqual(m["zero_share"], 300 / 100300)
+        self.assertGreater(m["mu_neg"], 1)                    # the zeros are not a component
+        t = np.concatenate([rng.normal(3, 0.5, 100000), rng.normal(8, 0.3, 200)])
+        self.assertTrue(sep.separation_measures(t)["degenerate"])
+        b = np.concatenate([rng.normal(0, 1, 50000), rng.normal(6, 1, 50000)])
+        self.assertFalse(sep.separation_measures(b)["degenerate"])
+
     def test_degenerate(self):
         m = sep.separation_measures(np.ones(1000))
         self.assertTrue(np.isnan(m["ashman_d"]))
