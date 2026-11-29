@@ -142,6 +142,8 @@ class TestPairsAndSpill(unittest.TestCase):
         self.assertEqual(s["n_dp_contact"], 1)
         self.assertAlmostEqual(s["dp_contact_share"], 0.5)
         self.assertAlmostEqual(s["spa_touch_spb"], 0.0)
+        self.assertAlmostEqual(s["dp_touch_spb"], 0.5)                # cell 1 touches B-only cell 2
+        self.assertAlmostEqual(s["dp_touch_spa"], 0.5)                # cell 1 touches A-only cell 0
         self.assertAlmostEqual(s["dp_expected"], 9 / 5)
 
     def test_spill_in(self):

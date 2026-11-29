@@ -328,7 +328,11 @@ def _share(a, b):
 def pair_stats(pos_a, pos_b, edges):
     """Double positives of a marker pair and their contacts over ``edges`` (Delaunay, cut).
 
-    contact = the cell has a neighbour single-positive for A or for B. ``dp_contact_share`` (DP cells with
+    contact = the cell has a neighbour single-positive for A or for B. Where one marker fills a tissue compartment
+    (e.g. epithelium) almost every cell there touches its single positives, so ``dp_contact_share`` is then high by
+    layout alone; the side-specific readouts are the fair comparison: ``dp_touch_spb`` (DP touching a B-only cell)
+    against ``spa_touch_spb`` (A-only cells touching a B-only cell), and ``dp_touch_spa`` against ``spb_touch_spa``.
+    DP from B spilling into A cells: ``dp_touch_spb`` > ``spa_touch_spb``. ``dp_contact_share`` (DP cells with
     contact) compares with ``spa_touch_spb`` / ``spb_touch_spa`` (single positives touching the other single
     positive): DP from spill-over / segmentation sit at such contacts far more than single positives do."""
     a, b = np.asarray(pos_a, bool), np.asarray(pos_b, bool)
@@ -343,6 +347,7 @@ def pair_stats(pos_a, pos_b, edges):
                 dp_expected=exp, dp_obs_over_exp=nd / exp if exp else np.nan,
                 n_dp_contact=int((dp & contact).sum()), dp_contact_share=_share(dp, contact),
                 spa_touch_spb=_share(spa, t_b), spb_touch_spa=_share(spb, t_a),
+                dp_touch_spb=_share(dp, t_b), dp_touch_spa=_share(dp, t_a),
                 dp_rate_contact=float(dp[contact].mean()) if contact.any() else np.nan,
                 dp_rate_nocontact=float(dp[~contact].mean()) if (~contact).any() else np.nan)
 
