@@ -296,6 +296,71 @@ better than species.
   exclusivity controls.
 - In marrow/spleen, CD45 is on nearly all cells, so a nested pair with CD45 can't be tested there.
 
+## Factor-adjusted thresholds (added 2026-11-29, evening)
+
+**Method.**
+- Per region and marker, the residual = value minus the median curve of that marker over the common factor.
+  - The factor is the median robust z of all other channels.
+  - The curve is the medians in 50 quantile bins of the factor, interpolated; no linear model.
+- GMM per region on the residuals:
+  - pixel level;
+  - cells, whole-cell mean and best variant (`separation_adjusted.csv`).
+- Pairs and spill-in also with rules `mean_adj` / `best_adj` (thresholds from those fits; `pairs.csv`,
+  `spillin.csv`); `d_*_adj_region_median` in `best_variant.csv`.
+- Function `separation.factor_residual`. A synthetic test checks that it recovers a lineage hidden under a strong
+  shared factor.
+
+**Numbers (medians over regions, then over markers / pairs).**
+
+| | pixel D raw → adj | cell D (mean) raw → adj | markers with higher cell D after adj |
+|---|---|---|---|
+| ITCAIM [rough] | 2.09 → 0.46 | 1.60 → 0.99 | 2 / 37 |
+| multi-cancer [rough] | 2.05 → 0.67 | 1.72 → 0.64 | 2 / 17 |
+| reg011 [Mesmer] | 3.56 → 0.20 | 1.52 → 0.73 | 5 / 32 |
+| reg011 [rough] | 3.56 → 0.20 | 1.54 → 0.60 | 9 / 32 |
+
+| DP observed / expected, rule mean → mean_adj | exclusive | nested |
+|---|---|---|
+| ITCAIM [rough] | 1.23 → 0.87 | 1.16 → 0.99 |
+| multi-cancer [rough] | 1.27 → 1.00 | 1.35 → 1.22 |
+| reg011 [Mesmer] | 1.13 → 0.78 | 1.13 → 1.18 |
+| reg011 [rough] | 1.08 → 0.77 | 1.14 → 1.16 |
+
+- **ITCAIM exclusive pairs after adjustment** (obs/exp, mean_adj) [rough]: CD45/PanCK 0.47, CD4/CD8 0.43,
+  Epcam/CD31 0.80, TCRab/TCRgd 0.83. Still above 1: Ly6g/F4/80 1.44 and CD3e/CD19 1.19 (the two coupled pairs).
+- **Multi-cancer exclusive** [rough]: Pan-CK/CD8 0.70, Pan-CK/CD68 0.65, E-cadherin/CD20 0.70. Among immune pairs:
+  CD8/CD20 1.09, CD8/CD68 1.27, CD20/CD68 1.16, CD20/FOXP3 1.21.
+- **Positive fractions after adjustment**: multi-cancer CD8 8 %, CD68 15 %, CD20 18 % [rough]. ITCAIM CD4 8 %,
+  CD8 17 %. They were 20-80 % before.
+- **Contact, exclusive pairs (mean_adj).**
+  - DP cells with a single-positive neighbour: 77 % (ITCAIM), 94 % (multi-cancer), 94 % (reg011 [Mesmer]).
+  - Single positives touching the other single positive: 21-54 %.
+  - DP rate with vs without contact: multi-cancer 5.0 % vs 1.4 %; ITCAIM 20.5 % vs 43.7 %; reg011 21 % vs 30 %.
+- **Spill-in.** The index falls from 0.37-0.50 to 0.30-0.36. ring - core stays (ITCAIM 0.047, multi-cancer 0.062,
+  reg011 0.081 [Mesmer] / 0.078 [rough]).
+
+**Interpretation.**
+- **The common factor is partly biology.**
+  - At pixel level, removing it takes most of the separation away in all three panels. The pixel "positives" are
+    largely where there is dense, cellular tissue, and that is what the factor measures.
+  - In panels dominated by one lineage the factor *is* that lineage. In reg011 most channels are epithelial
+    glycans / mucins. In the carcinoma cores 6 of 16 channels are epithelial (Pan-CK, EpCAM, E-cadherin, Keratin 14,
+    b-Catenin1, Beta-actin): their cell D falls from 2.0-2.8 to 0.5.
+  - The adjusted values are therefore not suitable for calling single markers positive.
+- **For pairs the adjustment is the right lens.** Exclusive pairs fall below independence and nested pairs stay
+  at or above it, in all four data sets. Before adjustment, both were above 1.
+  - In the multi-cancer TMA the positive fractions become plausible.
+  - There the double positives sit at contacts: 94 % have a single-positive neighbour, and the DP rate is 3.5x
+    higher with contact. That is the expected signature of double positives from spill-over or segmentation, not
+    of real double lineage.
+  - In ITCAIM and reg011, positive fractions remain around 40-60 % for many markers, and the contact readout stays
+    reversed. Single-population markers are still split there.
+- **Mask type.** On reg011 [rough] and [Mesmer] the adjusted pair numbers are the same: exclusive obs/exp 0.77 vs
+  0.78. That agrees with the earlier result: on these pixels the mask changes single-marker separation hardly at
+  all, and pair exclusivity only slightly.
+- **The coupled ITCAIM pairs stay coupled after the adjustment**: Ly6g/F4/80 1.44, CD3e/CD19 1.19. That supports a
+  channel-level cause (see above).
+
 ## Limitations
 - Mesmer on one region only (reg011, gut mucosa, glycan panel). The comparison with Mesmer needs ITCAIM or the
   multi-cancer TMA segmented on the workstation; then re-run `extract` with `--mask-type Mesmer`.
@@ -307,12 +372,14 @@ better than species.
   high (multi-cancer reg023, reg020).
 
 ## Next
-1. ~~Remove the common factor before comparing pairs~~: done (section above). DP rates and contact are still on
-   the GMM thresholds. Next: thresholds on the factor-adjusted values (residual of each marker after the factor),
-   then DP and contact again.
-2. A 1-component vs 2-component test per region (BIC), so that "no second population" is reported rather than
-   split.
-3. Mesmer masks for ITCAIM / multi-cancer from the workstation, then repeat the like-for-like comparison on more
+1. ~~Remove the common factor before comparing pairs~~ and ~~factor-adjusted thresholds~~: done (sections above).
+2. A factor that is technical, not biological: build it only from channels outside the pair's lineages (e.g. for
+   an epithelial vs immune pair, leave out every epithelial and immune channel), or from channels chosen per panel
+   as technical references. Then repeat the adjusted pairs. Adjusted values only for pairs / DP, never for
+   single-marker calls.
+3. A 1-component vs 2-component test per region (BIC), so that "no second population" is reported instead of
+   being split (still the main reason for 40-60 % positive fractions in ITCAIM / reg011).
+4. Mesmer masks for ITCAIM / multi-cancer from the workstation, then repeat the like-for-like comparison on more
    tissues.
-4. Check the large single-marker variant gains in the figures.
-5. CD3e/CD19 and Ly6g/F4/80 coupling: cycle plan and raw cycle images (workstation).
+5. Check the large single-marker variant gains in the figures.
+6. CD3e/CD19 and Ly6g/F4/80 coupling: cycle plan and raw cycle images (workstation).

@@ -394,6 +394,32 @@ def common_factor(Z, exclude=()):
     return np.nanmedian(Z[:, keep], axis=1)
 
 
+def factor_residual(x, cf, n_bins=50, min_per_bin=20):
+    """``x`` minus its median as a function of the common factor ``cf``: the medians of x in ``n_bins`` quantile
+    bins of cf, linearly interpolated (constant beyond the outer bins). Median based, no linear model; NaN where
+    x or cf is NaN."""
+    x, cf = np.asarray(x, np.float64), np.asarray(cf, np.float64)
+    out = np.full(len(x), np.nan)
+    ok = np.isfinite(x) & np.isfinite(cf)
+    if ok.sum() < max(2 * min_per_bin, 50):
+        return out
+    nb = int(max(2, min(n_bins, ok.sum() // min_per_bin)))
+    edges = np.unique(np.quantile(cf[ok], np.linspace(0, 1, nb + 1)))
+    if len(edges) < 3:
+        out[ok] = x[ok] - np.median(x[ok])
+        return out
+    b = np.clip(np.searchsorted(edges, cf[ok], side="right") - 1, 0, len(edges) - 2)
+    xo = x[ok]
+    ctr, med = [], []
+    for i in range(len(edges) - 1):
+        m = b == i
+        if m.any():
+            ctr.append(float(np.median(cf[ok][m])))
+            med.append(float(np.median(xo[m])))
+    out[ok] = xo - np.interp(cf[ok], ctr, med)
+    return out
+
+
 def partial_spearman(x, y, z, n_max=50_000, seed=0):
     """Spearman correlation of x and y and its partial version given z (from the three rank correlations).
     Returns (rho, rho_partial, rho_xz, rho_yz)."""

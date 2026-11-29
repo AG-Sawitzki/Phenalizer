@@ -181,6 +181,18 @@ class TestPartial(unittest.TestCase):
         self.assertGreater(rho, 0.2)                               # raw: the shared factor wins
         self.assertLess(part, -0.2)                                # partial: exclusive lineages anti-correlated
 
+    def test_factor_residual_recovers_lineage(self):
+        rng = np.random.default_rng(9)
+        n = 60000
+        f = rng.normal(0, 1, n)
+        a = rng.random(n) < 0.2
+        x = 1.5 * f + 2 * a + rng.normal(0, 0.4, n)                # lineage hidden under a strong shared factor
+        cf = np.median(f[:, None] + rng.normal(0, 0.3, (n, 15)), axis=1)
+        raw = sep.separation_measures(x)
+        res = sep.separation_measures(sep.factor_residual(x, cf))
+        self.assertGreater(res["ashman_d"], raw["ashman_d"] + 1)
+        self.assertAlmostEqual(res["w_pos"], 0.2, delta=0.05)
+
     def test_nested_stays_positive(self):
         rng = np.random.default_rng(8)
         n = 40000

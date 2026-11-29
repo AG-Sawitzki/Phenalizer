@@ -325,6 +325,45 @@ def analyse(a):
         k = names.index(ch)
         return feats[v][:, k] - per_cell(ch, v, "threshold"), ~per_cell(ch, v, "degenerate").astype(bool)
 
+    # ---- factor-adjusted values: each marker minus its median curve over the common factor (median robust z of all
+    # other channels) of its region; GMM per region on these residuals (pixel level and cells: mean and best variant)
+    t1 = time.time()
+    adj, arows = {}, []
+    adj_vars = {ch: sorted({"mean", best[ch]}) for ch in names}
+    for (ch, v) in [(c, v) for c in names for v in adj_vars[c]]:
+        adj[(ch, v)] = np.full(len(obs), np.nan, np.float32)
+    for r in regions:
+        rm = (reg_arr == r) & keep
+        Zp = sep.robust_z(px_t[r])
+        Zc = sep.robust_z(feats["mean"][rm])
+        gl = px_g[r]
+        for k, ch in enumerate(names):
+            base = dict(dataset=name, mask_type=mask_type, scope=r, marker=ch)
+            res = sep.factor_residual(px_t[r][:, k], sep.common_factor(Zp, (k,)))
+            arows.append({**base, "level": "pixel", "variant": "pixel", **sep.separation_measures(res)})
+            cfc = sep.common_factor(Zc, (k,))
+            for v in adj_vars[ch]:
+                res = sep.factor_residual(feats[v][rm, k], cfc)
+                adj[(ch, v)][rm] = res
+                arows.append({**base, "level": "cell", "variant": v, **sep.separation_measures(res)})
+        del Zp, Zc
+    A = pd.DataFrame(arows)
+    A["degenerate"] = A["degenerate"].astype(bool)
+    A.to_csv(os.path.join(a.out, "separation_adjusted.csv"), index=False)
+    alook = {(r.scope, r.marker, r.variant): r for r in A.itertuples()}
+    print(f"  factor-adjusted measures: {time.time() - t1:.0f} s", flush=True)
+
+    def centred_adj(ch, v):
+        thr_r = np.array([alook[(r, ch, v)].threshold for r in regions])[codes]
+        deg = np.array([bool(alook[(r, ch, v)].degenerate) for r in regions])[codes]
+        x = adj[(ch, v)]
+        return x - thr_r, ~deg & np.isfinite(x)
+
+    def adj_median(ch, v, field="ashman_d"):
+        x = [getattr(alook[(r, ch, v)], field) for r in regions if not alook[(r, ch, v)].degenerate]
+        x = [y for y in x if np.isfinite(y)]
+        return float(np.median(x)) if x else np.nan
+
     pooled = S[(S.scope == "all")].set_index(["marker", "variant"])["ashman_d"]
     pd.DataFrame({"marker": names, "best_variant": [best[c] for c in names],
                   "d_pixel_region_median": [dmed[(c, "pixel")] for c in names],
@@ -333,6 +372,10 @@ def analyse(a):
                   "valley_pixel_region_median": [vmed[(c, "pixel")] for c in names],
                   "valley_mean_region_median": [vmed[(c, "mean")] for c in names],
                   "n_regions_mean_degenerate": [sum(look[(r, c, "mean")].degenerate for r in regions) for c in names],
+                  "d_pixel_adj_region_median": [adj_median(c, "pixel") for c in names],
+                  "d_mean_adj_region_median": [adj_median(c, "mean") for c in names],
+                  "d_best_adj_region_median": [adj_median(c, best[c]) for c in names],
+                  "w_pos_mean_adj_region_median": [adj_median(c, "mean", "w_pos") for c in names],
                   "d_pixel_pooled": [pooled.get((c, "pixel")) for c in names],
                   "d_mean_pooled": [pooled.get((c, "mean")) for c in names]}
                  ).to_csv(os.path.join(a.out, "best_variant.csv"), index=False)
@@ -405,10 +448,11 @@ def analyse(a):
         ka, kb = names.index(p.a), names.index(p.b)
         rho_px = np.nanmedian([rho(px_t[r][:, ka], px_t[r][:, kb]) for r in regions])
         part_px = partial_by_region(lambda r: px_t[r], (ka, kb))
-        for rule in ("mean", "best"):
-            va, vb = (("mean", "mean") if rule == "mean" else (best[p.a], best[p.b]))
-            ca, oka = centred(p.a, va)
-            cb, okb = centred(p.b, vb)
+        for rule in ("mean", "best", "mean_adj", "best_adj"):
+            va, vb = (("mean", "mean") if rule.startswith("mean") else (best[p.a], best[p.b]))
+            is_adj = rule.endswith("_adj")
+            ca, oka = (centred_adj if is_adj else centred)(p.a, va)
+            cb, okb = (centred_adj if is_adj else centred)(p.b, vb)
             pa, pb = ca > 0, cb > 0
             for kind, val, m in pair_scopes:
                 sel = m & keep & oka & okb
@@ -420,7 +464,9 @@ def analyse(a):
                 s = sep.pair_stats(pa[sel], pb[sel], ren[e])
                 s["rho_cell"] = rho(feats[va][sel, ka], feats[vb][sel, kb]) if len(np.unique(reg_arr[sel])) == 1 else \
                     rho(ca[sel], cb[sel])
-                if kind == "all":
+                if is_adj:
+                    s["rho_cell"] = rho(ca[sel], cb[sel])          # residuals: factor already removed
+                if kind == "all" and not is_adj:
                     s["rho_cell_region_median"] = float(np.nanmedian(
                         [rho(feats[va][sel & (reg_arr == r), ka], feats[vb][sel & (reg_arr == r), kb]) for r in regions]))
                     s["rho_pixel_region_median"] = float(rho_px)
@@ -430,8 +476,11 @@ def analyse(a):
                                                          feats[vb][sel & (reg_arr == r), kb]))
                     s.update({f"cell_{k}": v for k, v in pc.items()})
                 prow.append(dict(dataset=name, mask_type=mask_type, type=p.type, a=p.a, b=p.b, rule=rule,
-                                 variant_a=va, variant_b=vb, d_a=dmed[(p.a, va)], d_b=dmed[(p.b, vb)],
-                                 valley_a=vmed[(p.a, va)], valley_b=vmed[(p.b, vb)],
+                                 variant_a=va, variant_b=vb,
+                                 d_a=adj_median(p.a, va) if is_adj else dmed[(p.a, va)],
+                                 d_b=adj_median(p.b, vb) if is_adj else dmed[(p.b, vb)],
+                                 valley_a=adj_median(p.a, va, "valley") if is_adj else vmed[(p.a, va)],
+                                 valley_b=adj_median(p.b, vb, "valley") if is_adj else vmed[(p.b, vb)],
                                  n_regions=int(len(np.unique(reg_arr[sel]))),
                                  n_dropped_degenerate=int((m & keep & ~(oka & okb)).sum()),
                                  scope_kind=kind, scope=val, **s))
@@ -440,9 +489,9 @@ def analyse(a):
     # ---- spill-in per marker (values relative to the region threshold)
     srow = []
     for k, ch in enumerate(names):
-        for rule in ("mean", "best"):
-            v = "mean" if rule == "mean" else best[ch]
-            c, ok = centred(ch, v)
+        for rule in ("mean", "best", "mean_adj", "best_adj"):
+            v = "mean" if rule.startswith("mean") else best[ch]
+            c, ok = (centred_adj if rule.endswith("_adj") else centred)(ch, v)
             for kind, val, m in pair_scopes:
                 sel = m & keep & ok
                 if not sel.any():
@@ -452,7 +501,8 @@ def analyse(a):
                 e = tk[sel[tk[:, 0]] & sel[tk[:, 1]]] if len(tk) else tk
                 s = sep.spill_in(c[sel], c[sel] > 0, ren[e], feats["ring"][sel, k], feats["core"][sel, k])
                 srow.append(dict(dataset=name, mask_type=mask_type, marker=ch, rule=rule, variant=v,
-                                 d=dmed[(ch, v)], scope_kind=kind, scope=val, **s))
+                                 d=adj_median(ch, v) if rule.endswith("_adj") else dmed[(ch, v)],
+                                 scope_kind=kind, scope=val, **s))
     pd.DataFrame(srow).to_csv(os.path.join(a.out, "spillin.csv"), index=False)
 
     # ---- mask quality
