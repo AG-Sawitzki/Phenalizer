@@ -236,6 +236,7 @@ def short(region):
 def analyse(a):
     import numpy as np
     import pandas as pd
+    from scipy import stats
     from phenalizer import annotations as ann
     from phenalizer import hops
     with open(os.path.join(a.out, "config.json")) as f:
@@ -269,44 +270,71 @@ def analyse(a):
         scopes[r] = [r]
     reg_arr = obs["unique_region"].to_numpy()
 
-    # ---- separation measures
-    rows = []
-    t1 = time.time()
-    for scope, rs in scopes.items():
-        cm = np.isin(reg_arr, rs) & keep
-        pt = np.concatenate([px_t[r] for r in rs])
-        pg = np.concatenate([px_g[r] for r in rs])
-        for k, ch in enumerate(names):
-            base = dict(dataset=name, mask_type=mask_type, scope=scope, marker=ch)
-            m = sep.separation_measures(pt[:, k], pg[:, k])
-            rows.append({**base, "level": "pixel", "variant": "pixel", **m})
-            for v in sep.VARIANTS:
-                m = sep.separation_measures(feats[v][cm, k], pg[:, k])
-                rows.append({**base, "level": "cell", "variant": v, **m})
-        print(f"  measures {scope}: {time.time() - t1:.0f} s", flush=True)
-    S = pd.DataFrame(rows)
-    pooled_px = S[(S.scope == "all") & (S.variant == "pixel")].set_index("marker")["ashman_d"]
-    pxd = S[S.variant == "pixel"][["scope", "marker", "ashman_d"]].rename(columns={"ashman_d": "d_pixel"})
-    S = S.merge(pxd, on=["scope", "marker"], how="left")
-    S["d_over_pixel"] = S["ashman_d"] / S["d_pixel"]
-    S.to_csv(os.path.join(a.out, "separation.csv"), index=False)
+    # ---- separation measures (per scope; pooled scopes include shifts between regions)
+    mpath = os.path.join(a.out, "separation.csv")
+    if a.reuse_measures and os.path.isfile(mpath):
+        S = pd.read_csv(mpath)
+        print(f"  measures read from {mpath}", flush=True)
+    else:
+        rows = []
+        t1 = time.time()
+        for scope, rs in scopes.items():
+            cm = np.isin(reg_arr, rs) & keep
+            pt = np.concatenate([px_t[r] for r in rs])
+            pg = np.concatenate([px_g[r] for r in rs])
+            for k, ch in enumerate(names):
+                base = dict(dataset=name, mask_type=mask_type, scope=scope,
+                            scope_kind="region" if scope in meta else "pooled", marker=ch)
+                m = sep.separation_measures(pt[:, k], pg[:, k])
+                rows.append({**base, "level": "pixel", "variant": "pixel", **m})
+                for v in sep.VARIANTS:
+                    m = sep.separation_measures(feats[v][cm, k], pg[:, k])
+                    rows.append({**base, "level": "cell", "variant": v, **m})
+            print(f"  measures {scope}: {time.time() - t1:.0f} s", flush=True)
+        S = pd.DataFrame(rows)
+        pxd = S[S.variant == "pixel"][["scope", "marker", "ashman_d"]].rename(columns={"ashman_d": "d_pixel"})
+        S = S.merge(pxd, on=["scope", "marker"], how="left")
+        S["d_over_pixel"] = S["ashman_d"] / S["d_pixel"]
+        S.to_csv(mpath, index=False)
+    S["degenerate"] = S["degenerate"].astype(bool)
 
-    allc = S[(S.scope == "all") & (S.level == "cell")]
+    # ---- per-region thresholds: the region is the unit (pooled fits mostly separate bright from dim regions)
+    R = S[S.scope.isin(regions)]
+    look = {(r.scope, r.marker, r.variant): r for r in R.itertuples()}
+    codes = pd.Categorical(reg_arr, categories=regions).codes
+
+    def per_cell(ch, v, field):
+        return np.array([getattr(look[(r, ch, v)], field) for r in regions])[codes]
+
+    def region_median(ch, v, field):
+        x = [getattr(look[(r, ch, v)], field) for r in regions if not look[(r, ch, v)].degenerate]
+        x = [y for y in x if np.isfinite(y)]
+        return float(np.median(x)) if x else np.nan
+
     best = {}
     for ch in names:
-        sub = allc[(allc.marker == ch) & np.isfinite(allc.ashman_d) & ~allc.degenerate.astype(bool)]
-        best[ch] = sub.loc[sub.ashman_d.idxmax(), "variant"] if len(sub) else "mean"
-    thr = {(ch, v): float(allc[(allc.marker == ch) & (allc.variant == v)]["threshold"].iloc[0])
-           for ch in names for v in sep.VARIANTS}
-    dval = {(ch, v): float(allc[(allc.marker == ch) & (allc.variant == v)]["ashman_d"].iloc[0])
-            for ch in names for v in sep.VARIANTS}
-    vval = {(ch, v): float(allc[(allc.marker == ch) & (allc.variant == v)]["valley"].iloc[0])
-            for ch in names for v in sep.VARIANTS}
+        dm = {v: region_median(ch, v, "ashman_d") for v in sep.VARIANTS
+              if sum(not look[(r, ch, v)].degenerate for r in regions) >= max(1, len(regions) / 2)}
+        dm = {v: d for v, d in dm.items() if np.isfinite(d)}
+        best[ch] = max(dm, key=dm.get) if dm else "mean"
+    dmed = {(ch, v): region_median(ch, v, "ashman_d") for ch in names for v in LEVELS}
+    vmed = {(ch, v): region_median(ch, v, "valley") for ch in names for v in LEVELS}
+
+    def centred(ch, v):
+        """Cell values minus the threshold of the cell's region, and False where that region's fit is degenerate."""
+        k = names.index(ch)
+        return feats[v][:, k] - per_cell(ch, v, "threshold"), ~per_cell(ch, v, "degenerate").astype(bool)
+
+    pooled = S[(S.scope == "all")].set_index(["marker", "variant"])["ashman_d"]
     pd.DataFrame({"marker": names, "best_variant": [best[c] for c in names],
-                  "d_pixel": [pooled_px.get(c) for c in names],
-                  "d_mean": [float(allc[(allc.marker == c) & (allc.variant == "mean")]["ashman_d"].iloc[0]) for c in names],
-                  "d_best": [float(allc[(allc.marker == c) & (allc.variant == best[c])]["ashman_d"].iloc[0]) for c in names],
-                  "thr_mean": [thr[(c, "mean")] for c in names], "thr_best": [thr[(c, best[c])] for c in names]}
+                  "d_pixel_region_median": [dmed[(c, "pixel")] for c in names],
+                  "d_mean_region_median": [dmed[(c, "mean")] for c in names],
+                  "d_best_region_median": [dmed[(c, best[c])] for c in names],
+                  "valley_pixel_region_median": [vmed[(c, "pixel")] for c in names],
+                  "valley_mean_region_median": [vmed[(c, "mean")] for c in names],
+                  "n_regions_mean_degenerate": [sum(look[(r, c, "mean")].degenerate for r in regions) for c in names],
+                  "d_pixel_pooled": [pooled.get((c, "pixel")) for c in names],
+                  "d_mean_pooled": [pooled.get((c, "mean")) for c in names]}
                  ).to_csv(os.path.join(a.out, "best_variant.csv"), index=False)
 
     # ---- graph (Delaunay, cut rules of hops.py) per region over the kept cells
@@ -337,43 +365,67 @@ def analyse(a):
                 pair_scopes.append((c, val, m))
     prow = []
     P = pd.read_csv(a.pairs) if a.pairs else pd.DataFrame(columns=["type", "a", "b"])
+    rng = np.random.default_rng(0)
+
+    def rho(x, y, n_max=50_000):
+        ok = np.isfinite(x) & np.isfinite(y)
+        x, y = x[ok], y[ok]
+        if len(x) < 50:
+            return np.nan
+        if len(x) > n_max:
+            i = rng.choice(len(x), n_max, replace=False)
+            x, y = x[i], y[i]
+        return float(stats.spearmanr(x, y)[0])
+
     for _, p in P.iterrows():
         if p.a not in names or p.b not in names:
             print(f"  WARNING pair {p.a} / {p.b}: channel not in the panel", flush=True)
             continue
         ka, kb = names.index(p.a), names.index(p.b)
+        rho_px = np.nanmedian([rho(px_t[r][:, ka], px_t[r][:, kb]) for r in regions])
         for rule in ("mean", "best"):
             va, vb = (("mean", "mean") if rule == "mean" else (best[p.a], best[p.b]))
-            pa = feats[va][:, ka] > thr[(p.a, va)]
-            pb = feats[vb][:, kb] > thr[(p.b, vb)]
+            ca, oka = centred(p.a, va)
+            cb, okb = centred(p.b, vb)
+            pa, pb = ca > 0, cb > 0
             for kind, val, m in pair_scopes:
-                sel = m & keep
-                # edges inside the selection; indices renumbered
+                sel = m & keep & oka & okb
+                if not sel.any():
+                    continue
                 ren = np.full(len(obs), -1)
                 ren[sel] = np.arange(sel.sum())
                 e = edges[sel[edges[:, 0]] & sel[edges[:, 1]]]
                 s = sep.pair_stats(pa[sel], pb[sel], ren[e])
+                s["rho_cell"] = rho(feats[va][sel, ka], feats[vb][sel, kb]) if len(np.unique(reg_arr[sel])) == 1 else \
+                    rho(ca[sel], cb[sel])
+                if kind == "all":
+                    s["rho_cell_region_median"] = float(np.nanmedian(
+                        [rho(feats[va][sel & (reg_arr == r), ka], feats[vb][sel & (reg_arr == r), kb]) for r in regions]))
+                    s["rho_pixel_region_median"] = float(rho_px)
                 prow.append(dict(dataset=name, mask_type=mask_type, type=p.type, a=p.a, b=p.b, rule=rule,
-                                 variant_a=va, variant_b=vb, thr_a=thr[(p.a, va)], thr_b=thr[(p.b, vb)],
-                                 d_a=dval[(p.a, va)], d_b=dval[(p.b, vb)], valley_a=vval[(p.a, va)],
-                                 valley_b=vval[(p.b, vb)],
+                                 variant_a=va, variant_b=vb, d_a=dmed[(p.a, va)], d_b=dmed[(p.b, vb)],
+                                 valley_a=vmed[(p.a, va)], valley_b=vmed[(p.b, vb)],
+                                 n_regions=int(len(np.unique(reg_arr[sel]))),
+                                 n_dropped_degenerate=int((m & keep & ~(oka & okb)).sum()),
                                  scope_kind=kind, scope=val, **s))
     pd.DataFrame(prow).to_csv(os.path.join(a.out, "pairs.csv"), index=False)
 
-    # ---- spill-in per marker
+    # ---- spill-in per marker (values relative to the region threshold)
     srow = []
     for k, ch in enumerate(names):
         for rule in ("mean", "best"):
             v = "mean" if rule == "mean" else best[ch]
-            pos = feats[v][:, k] > thr[(ch, v)]
+            c, ok = centred(ch, v)
             for kind, val, m in pair_scopes:
-                sel = m & keep
+                sel = m & keep & ok
+                if not sel.any():
+                    continue
                 ren = np.full(len(obs), -1)
                 ren[sel] = np.arange(sel.sum())
                 e = tk[sel[tk[:, 0]] & sel[tk[:, 1]]] if len(tk) else tk
-                s = sep.spill_in(feats[v][sel, k], pos[sel], ren[e], feats["ring"][sel, k], feats["core"][sel, k])
+                s = sep.spill_in(c[sel], c[sel] > 0, ren[e], feats["ring"][sel, k], feats["core"][sel, k])
                 srow.append(dict(dataset=name, mask_type=mask_type, marker=ch, rule=rule, variant=v,
-                                 threshold=thr[(ch, v)], scope_kind=kind, scope=val, **s))
+                                 d=dmed[(ch, v)], scope_kind=kind, scope=val, **s))
     pd.DataFrame(srow).to_csv(os.path.join(a.out, "spillin.csv"), index=False)
 
     # ---- mask quality
@@ -427,8 +479,8 @@ def analyse(a):
 
     # ---- figures
     if not a.no_figures:
-        figures(a.out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_arr, scopes, meta, best, thr,
-                edges, P)
+        figures(a.out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_arr, scopes, meta, best, centred,
+                edges, P, dmed)
     print(f"{name}: done ({time.time() - t0:.0f} s)", flush=True)
 
 
@@ -438,7 +490,8 @@ VAR_COLORS = {"mean": "#003754", "erode1": "#009AA9", "erode2": "#7876B6", "core
               "median": "#EA5451", "p90": "#2ca02c"}
 
 
-def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_arr, scopes, meta, best, thr, edges, P):
+def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_arr, scopes, meta, best, centred, edges, P,
+            dmed):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -448,7 +501,30 @@ def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_ar
     os.makedirs(os.path.join(fd, "pairs"), exist_ok=True)
     panel_scopes = [s for s in scopes if s not in meta]          # all + groups
     for k, ch in enumerate(names):
-        fig, axes = plt.subplots(1, len(panel_scopes), figsize=(max(8.0, 5.5 * len(panel_scopes)), 4.6), squeeze=False)
+        fig, axes = plt.subplots(1, len(panel_scopes) + 1, figsize=(5.5 * (len(panel_scopes) + 1), 4.6), squeeze=False)
+        ax = axes[0, -1]
+        rthr = S[(S.marker == ch) & S.scope.isin(list(meta))].set_index(["scope", "variant"])
+        pt = np.concatenate([px_t[r][:, k] - rthr.loc[(r, "pixel"), "threshold"] for r in meta
+                             if not rthr.loc[(r, "pixel"), "degenerate"]] or [np.zeros(0)])
+        curves = [(pt, "tissue px", dict(color="k", lw=2))]
+        for v in sep.VARIANTS:
+            c, ok = centred(ch, v)
+            curves.append((c[ok & keep], f"cell {v}", dict(color=VAR_COLORS[v], lw=1)))
+        allv = np.concatenate([c for c, *_ in curves])
+        allv = allv[np.isfinite(allv)]
+        if len(allv):
+            bins = np.linspace(*np.quantile(allv, [0.001, 0.999]), 150)
+            for vals, lab, kw in curves:
+                vals = vals[np.isfinite(vals)]
+                if len(vals):
+                    h, e = np.histogram(vals, bins=bins, density=True)
+                    ax.plot(0.5 * (e[1:] + e[:-1]), h, label=f"{lab} D~{dmed[(ch, lab.split()[-1] if lab != 'tissue px' else 'pixel')]:.2f}", **kw)
+            ax.axvline(0, color="k", ls=":", lw=1)
+            ax.set_yscale("log")
+            ax.set_ylim(bottom=1e-3)
+            ax.legend(fontsize=6.5)
+        ax.set_xlabel("asinh - GMM threshold of the region (per level)")
+        ax.set_title("all regions, each centred on its own threshold (D~ = median over regions)", fontsize=9)
         for ax, scope in zip(axes[0], panel_scopes):
             rs = scopes[scope]
             cm = np.isin(reg_arr, rs) & keep
@@ -472,7 +548,7 @@ def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_ar
             ax.set_yscale("log")
             ax.set_ylim(bottom=1e-3)
             ax.set_xlabel(f"asinh({ch} / cf)")
-            ax.set_title(f"{scope} ({cm.sum()} cells)", fontsize=9)
+            ax.set_title(f"{scope} ({cm.sum()} cells), pooled: includes shifts between regions", fontsize=9)
             ax.legend(fontsize=6.5)
         fig.suptitle(f"{name}: {ch}; tissue pixels (no segmentation) vs cell variants ({mask_type} masks)\n"
                      "dotted: GMM thresholds (pixel, cell mean); * best cell variant (highest D)", fontsize=9)
@@ -523,11 +599,16 @@ def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_ar
         fig, axes = plt.subplots(2, 2, figsize=(9, 8.5))
         for row, rule in enumerate(("mean", "best")):
             va, vb = ("mean", "mean") if rule == "mean" else (best[p.a], best[p.b])
-            xa, xb = feats[va][:, ka], feats[vb][:, kb]
-            pa, pb = xa > thr[(p.a, va)], xb > thr[(p.b, vb)]
+            xa, oka = centred(p.a, va)
+            xb, okb = centred(p.b, vb)
+            pa, pb = xa > 0, xb > 0
             contact = sep.touches(edges, pa & ~pb, len(xa)) | sep.touches(edges, pb & ~pa, len(xa))
-            ok = keep & np.isfinite(xa) & np.isfinite(xb)
-            ext = (*np.nanquantile(xa[ok], [0.001, 0.999]), *np.nanquantile(xb[ok], [0.001, 0.999]))
+            ok = keep & oka & okb & np.isfinite(xa) & np.isfinite(xb)
+            if ok.sum() < 10:
+                for ax in axes[row]:
+                    ax.set_title(f"{rule}: degenerate fit in every region", fontsize=9)
+                continue
+            ext = tuple(np.quantile(xa[ok], [0.001, 0.999])) + tuple(np.quantile(xb[ok], [0.001, 0.999]))
             for col, (lab, m) in enumerate((("contact", ok & contact), ("no contact", ok & ~contact))):
                 ax = axes[row, col]
                 ii = np.flatnonzero(m)
@@ -536,13 +617,14 @@ def figures(out, name, mask_type, names, S, feats, px_t, px_g, obs, keep, reg_ar
                 dp = (pa & pb)[m].mean() if m.any() else np.nan
                 if len(ii):
                     ax.hexbin(xa[ii], xb[ii], gridsize=70, bins="log", extent=ext, cmap="viridis", mincnt=1)
-                ax.axvline(thr[(p.a, va)], color="#EA5451", lw=1)
-                ax.axhline(thr[(p.b, vb)], color="#EA5451", lw=1)
-                ax.set_xlabel(f"{p.a} ({va})")
-                ax.set_ylabel(f"{p.b} ({vb})")
+                ax.axvline(0, color="#EA5451", lw=1)
+                ax.axhline(0, color="#EA5451", lw=1)
+                ax.set_xlabel(f"{p.a} ({va}, D {dmed[(p.a, va)]:.1f}) - region threshold")
+                ax.set_ylabel(f"{p.b} ({vb}, D {dmed[(p.b, vb)]:.1f}) - region threshold")
                 ax.set_title(f"{rule}: {lab} (n={m.sum()}, DP {100 * dp:.2f} %)", fontsize=9)
-        fig.suptitle(f"{name}: {p.type} pair {p.a} / {p.b} ({mask_type} masks); contact = Delaunay neighbour "
-                     "single-positive for either marker", fontsize=9)
+        fig.suptitle(f"{name}: {p.type} pair {p.a} / {p.b} ({mask_type} masks); asinh minus the GMM threshold of each\n"
+                     "cell's region (D = median over regions); contact = Delaunay neighbour single-positive for either marker",
+                     fontsize=9)
         fig.tight_layout()
         fig.savefig(os.path.join(fd, "pairs", f"{p.type}_{safe(p.a)}__{safe(p.b)}.png"), dpi=110)
         plt.close(fig)
@@ -584,6 +666,7 @@ def main(argv=None):
     n.add_argument("--features-check")
     n.add_argument("--min-cells", type=int, default=200, help="smallest compartment for pairs / spill-in")
     n.add_argument("--no-figures", action="store_true")
+    n.add_argument("--reuse-measures", action="store_true", help="read separation.csv instead of fitting again")
     a = ap.parse_args(argv)
     extract(a) if a.cmd == "extract" else analyse(a)
 
