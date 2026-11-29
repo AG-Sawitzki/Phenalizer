@@ -236,6 +236,66 @@ Cell D (mean) [rough]: CD68 1.64 vs 0.82, FoxP3 1.70 vs 0.76, Pan-CK 1.91 vs 2.7
 difference at pixel level, and larger differences at cell level. That fits tissue composition (spleen vs carcinoma)
 better than species.
 
+## Partial correlation: common factor removed (added 2026-11-29, later the same day)
+
+**Method.**
+- Per region, robust z per channel (median, 1.4826 MAD).
+- Common factor = the median z over all channels except the two of the pair, DAPI included. At cell level it is
+  built from the whole-cell mean of all channels; the pair itself uses its rule's variants.
+- Partial Spearman ρ of the pair given (a) the common factor and (b) DAPI alone.
+- Median over regions; columns `{pixel,cell}_rho_partial_{total,dapi}_region_median` and `*_rho_a_total_*` in
+  `pairs.csv`. Functions: `separation.robust_z`, `common_factor`, `partial_spearman`. A synthetic test checks that
+  the factor masks exclusive lineages and that nested pairs stay positive.
+
+**Numbers (median over pairs).**
+- The factor is large. ρ of a marker with it, at pixel level: ITCAIM 0.93, multi-cancer 0.67, reg011 0.77-0.82.
+
+| | pixel ρ excl / nested | pixel partial (factor) excl / nested | pixel partial (DAPI) excl / nested |
+|---|---|---|---|
+| ITCAIM | 0.70 / 0.72 | -0.08 / -0.04 | 0.27 / 0.30 |
+| multi-cancer | 0.52 / 0.60 | 0.01 / 0.34 | 0.42 / 0.51 |
+| reg011 | 0.78 / 0.78 | 0.12 / 0.34 | 0.52 / 0.55 |
+
+| cell partial (factor), excl / nested | rule mean | rule best |
+|---|---|---|
+| ITCAIM [rough] | -0.13 / 0.12 | -0.10 / 0.01 |
+| multi-cancer [rough] | 0.02 / 0.30 | -0.00 / 0.25 |
+| reg011 [Mesmer] | 0.05 / 0.32 | -0.27 / 0.32 |
+| reg011 [rough] | -0.22 / 0.32 | -0.15 / 0.36 |
+
+- **reg011, same pixels, per pair.** Pan-CK vs Vimentin: pixel partial 0.00. Cell partial (best):
+  -0.37 [Mesmer], -0.24 [rough]. The same holds for the other Pan-CK pairs:
+  - Pan-CK/Galectin 10: -0.29 [Mesmer] vs -0.18 [rough];
+  - Pan-CK/CD34: -0.27 [Mesmer] vs -0.15 [rough].
+- **Exclusive pairs that stay positive after the factor (pixel partial).**
+  - ITCAIM CD3e/CD19 0.60: positive in all 18 regions, higher in lung (0.52-0.78) than in marrow/spleen
+    (0.46-0.55), and highest in the cell core (core/core 0.41-0.87) [rough].
+  - ITCAIM Ly6g/F4/80 0.45: in every region.
+  - reg011 E-cadherin/Vimentin 0.37 and E-cadherin/Galectin 10 0.23.
+  - multi-cancer CD20/FOXP3 0.26.
+- CD3e is Cy5 and CD19 is AF 750 (qptiff metadata): not the same filter. The qptiff has no cycle tag.
+- **Nested pairs.** In ITCAIM, CD45 behaves like the factor: CD3e⊂CD45 pixel partial -0.17, CD19⊂CD45 -0.22. In
+  the marrow/spleen punches nearly every cell is CD45+.
+
+**Interpretation.**
+- The shared factor carries most of the raw co-variation at the antibody level. DAPI alone removes only part of
+  it, so it is more than nuclear density.
+- Once it is removed, exclusive pairs fall to about 0 at pixel level, and nested pairs stay positive in the human
+  data (0.34). So the panels do carry lineage information that the raw correlations hid.
+- At cell level, exclusive pairs become as low as or lower than at pixel level. Segmentation does not add mixing
+  once the factor is removed; averaging over cells sharpens the exclusivity.
+- On the same pixels, Mesmer with the best variant gives the most negative exclusive correlations. That is the
+  only mask effect this data shows, and it is consistent with the earlier raw ρ.
+- CD3e/CD19 and Ly6g/F4/80 couple at the antibody level in every ITCAIM punch, most strongly in lung, where T/B
+  contacts are rare. Mixed pixels at cell contacts don't explain that. Candidates:
+  - carry-over between cycles;
+  - a shared non-specific (e.g. nuclear or Fc-mediated) signal;
+  - unmixing / autofluorescence subtraction.
+
+  To check on the workstation: the cycle plan and the raw cycle images. Until then, do not use these two pairs as
+  exclusivity controls.
+- In marrow/spleen, CD45 is on nearly all cells, so a nested pair with CD45 can't be tested there.
+
 ## Limitations
 - Mesmer on one region only (reg011, gut mucosa, glycan panel). The comparison with Mesmer needs ITCAIM or the
   multi-cancer TMA segmented on the workstation; then re-run `extract` with `--mask-type Mesmer`.
@@ -247,11 +307,12 @@ better than species.
   high (multi-cancer reg023, reg020).
 
 ## Next
-1. Remove the common factor before comparing pairs: partial ρ given a per-pixel / per-cell total signal (e.g. the
-   median z over all channels, or DAPI), at pixel and cell level. Without it, exclusive and nested pairs look alike
-   even at pixel level.
+1. ~~Remove the common factor before comparing pairs~~: done (section above). DP rates and contact are still on
+   the GMM thresholds. Next: thresholds on the factor-adjusted values (residual of each marker after the factor),
+   then DP and contact again.
 2. A 1-component vs 2-component test per region (BIC), so that "no second population" is reported rather than
    split.
 3. Mesmer masks for ITCAIM / multi-cancer from the workstation, then repeat the like-for-like comparison on more
    tissues.
 4. Check the large single-marker variant gains in the figures.
+5. CD3e/CD19 and Ly6g/F4/80 coupling: cycle plan and raw cycle images (workstation).

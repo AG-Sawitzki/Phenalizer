@@ -377,12 +377,34 @@ def analyse(a):
             x, y = x[i], y[i]
         return float(stats.spearmanr(x, y)[0])
 
+    dapi_k = names.index("DAPI") if "DAPI" in names else None
+
+    def partial_by_region(matrix, pair, xy=None):
+        """Median over regions of the partial Spearman of the pair given (a) the common factor (median robust z
+        over all other channels, DAPI included) and (b) DAPI. ``matrix(r)``: (n, channels) of region r (the covariate
+        source); ``xy(r)``: the two marker vectors (default: the pair's columns of the matrix)."""
+        out = {k: [] for k in ("rho_partial_total", "rho_a_total", "rho_b_total", "rho_partial_dapi")}
+        for r in regions:
+            M = matrix(r)
+            if len(M) < 50:
+                continue
+            x, y = xy(r) if xy else (M[:, pair[0]], M[:, pair[1]])
+            cf = sep.common_factor(sep.robust_z(M), exclude=pair)
+            _, pt, rxz, ryz = sep.partial_spearman(x, y, cf)
+            out["rho_partial_total"].append(pt)
+            out["rho_a_total"].append(rxz)
+            out["rho_b_total"].append(ryz)
+            if dapi_k is not None and dapi_k not in pair:
+                out["rho_partial_dapi"].append(sep.partial_spearman(x, y, M[:, dapi_k])[1])
+        return {k + "_region_median": float(np.nanmedian(v)) if len(v) else np.nan for k, v in out.items()}
+
     for _, p in P.iterrows():
         if p.a not in names or p.b not in names:
             print(f"  WARNING pair {p.a} / {p.b}: channel not in the panel", flush=True)
             continue
         ka, kb = names.index(p.a), names.index(p.b)
         rho_px = np.nanmedian([rho(px_t[r][:, ka], px_t[r][:, kb]) for r in regions])
+        part_px = partial_by_region(lambda r: px_t[r], (ka, kb))
         for rule in ("mean", "best"):
             va, vb = (("mean", "mean") if rule == "mean" else (best[p.a], best[p.b]))
             ca, oka = centred(p.a, va)
@@ -402,6 +424,11 @@ def analyse(a):
                     s["rho_cell_region_median"] = float(np.nanmedian(
                         [rho(feats[va][sel & (reg_arr == r), ka], feats[vb][sel & (reg_arr == r), kb]) for r in regions]))
                     s["rho_pixel_region_median"] = float(rho_px)
+                    s.update({f"pixel_{k}": v for k, v in part_px.items()})
+                    pc = partial_by_region(lambda r: feats["mean"][sel & (reg_arr == r)], (ka, kb),
+                                           xy=lambda r: (feats[va][sel & (reg_arr == r), ka],
+                                                         feats[vb][sel & (reg_arr == r), kb]))
+                    s.update({f"cell_{k}": v for k, v in pc.items()})
                 prow.append(dict(dataset=name, mask_type=mask_type, type=p.type, a=p.a, b=p.b, rule=rule,
                                  variant_a=va, variant_b=vb, d_a=dmed[(p.a, va)], d_b=dmed[(p.b, vb)],
                                  valley_a=vmed[(p.a, va)], valley_b=vmed[(p.b, vb)],

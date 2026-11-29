@@ -377,6 +377,40 @@ def spill_in(values, pos, adjacency, ring=None, core=None):
     return out
 
 
+# --------------------------------------------------------------------------------------------- co-variation
+
+def robust_z(M):
+    """Column-wise (x - median) / (1.4826 MAD) of a (n, channels) matrix; NaN-aware."""
+    M = np.asarray(M, np.float64)
+    med = np.nanmedian(M, axis=0)
+    mad = 1.4826 * np.nanmedian(np.abs(M - med), axis=0)
+    return (M - med) / np.where(mad > 0, mad, np.nan)
+
+
+def common_factor(Z, exclude=()):
+    """Per row the median robust z over the columns not in ``exclude``: the signal that all channels share
+    (cell / tissue density, thickness, autofluorescence)."""
+    keep = [j for j in range(Z.shape[1]) if j not in set(exclude)]
+    return np.nanmedian(Z[:, keep], axis=1)
+
+
+def partial_spearman(x, y, z, n_max=50_000, seed=0):
+    """Spearman correlation of x and y and its partial version given z (from the three rank correlations).
+    Returns (rho, rho_partial, rho_xz, rho_yz)."""
+    x, y, z = (np.asarray(a, np.float64) for a in (x, y, z))
+    ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    x, y, z = x[ok], y[ok], z[ok]
+    if len(x) < 50:
+        return (np.nan,) * 4
+    if len(x) > n_max:
+        i = np.random.default_rng(seed).choice(len(x), n_max, replace=False)
+        x, y, z = x[i], y[i], z[i]
+    r = np.corrcoef(np.vstack([stats.rankdata(x), stats.rankdata(y), stats.rankdata(z)]))
+    rxy, rxz, ryz = r[0, 1], r[0, 2], r[1, 2]
+    den = np.sqrt(max((1 - rxz ** 2) * (1 - ryz ** 2), 0.0))
+    return float(rxy), float((rxy - rxz * ryz) / den) if den > 0 else np.nan, float(rxz), float(ryz)
+
+
 # --------------------------------------------------------------------------------------------- mask quality
 
 def mask_quality(area_px, px_um, dapi_p90=None, dapi_threshold=None, small_um2=25.0, large_um2=400.0):

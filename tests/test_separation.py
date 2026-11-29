@@ -165,6 +165,34 @@ class TestPairsAndSpill(unittest.TestCase):
         self.assertEqual(t.tolist(), [False, False, False, True])
 
 
+class TestPartial(unittest.TestCase):
+    def test_common_factor_removed(self):
+        rng = np.random.default_rng(7)
+        n = 40000
+        f = rng.normal(0, 1, n)                                    # shared density / thickness
+        a = rng.random(n) < 0.3                                    # lineage A ...
+        b = ~a & (rng.random(n) < 0.4)                             # ... and B, exclusive
+        x = f + 2 * a + rng.normal(0, 0.5, n)
+        y = f + 2 * b + rng.normal(0, 0.5, n)
+        others = f[:, None] + rng.normal(0, 0.5, (n, 10))
+        Z = sep.robust_z(np.column_stack([x, y, others]))
+        cf = sep.common_factor(Z, exclude=(0, 1))
+        rho, part, _, _ = sep.partial_spearman(x, y, cf)
+        self.assertGreater(rho, 0.2)                               # raw: the shared factor wins
+        self.assertLess(part, -0.2)                                # partial: exclusive lineages anti-correlated
+
+    def test_nested_stays_positive(self):
+        rng = np.random.default_rng(8)
+        n = 40000
+        f = rng.normal(0, 1, n)
+        a = rng.random(n) < 0.4
+        sub = a & (rng.random(n) < 0.5)
+        x = f + 2 * sub + rng.normal(0, 0.5, n)
+        y = f + 2 * a + rng.normal(0, 0.5, n)
+        cf = np.median(f[:, None] + rng.normal(0, 0.5, (n, 10)), axis=1)
+        self.assertGreater(sep.partial_spearman(x, y, cf)[1], 0.2)
+
+
 class TestMaskQuality(unittest.TestCase):
     def test_numbers(self):
         q = sep.mask_quality(np.array([40, 100, 400, 2000]), px_um=0.5, dapi_p90=np.array([1, 3, 3, 3.0]),
