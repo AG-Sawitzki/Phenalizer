@@ -3,31 +3,48 @@
 For annotating tissue architecture on the TopGut region images, on your own Windows workstation.
 You need QuPath 0.7.0, WinSCP with access to the HPC, and about 3–4 GB of disk per region.
 
-## 1. Download the images
+> **Trial (TMA5, December 2026).** Everything for the trial is in one folder on the HPC:
+>
+>     /data/cephfs-1/scratch/projects/sawitzki-topgut-pcf/annotation_trial/TMA5/
+>         download/   images and everything else you need (read README.txt there first)
+>         upload/     where your results go
+>
+> This folder is on **scratch: files there are deleted automatically after 13 days.** Download soon,
+> and tell us when you have uploaded: we copy your uploads to permanent storage right away.
 
-In WinSCP, go to
+## 1. Download
 
-    /data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff/01_tissue_extract_ome/<slide>/
+In WinSCP, open `annotation_trial/TMA5/download/` and download the whole folder, e.g. to `D:\topgut\TMA5\`.
+It holds:
 
-and download the regions you want: for each region, both files:
+* `<slide>/`: one image per region, `<unique_region>.ome.tif` (102 channels, named and coloured, DAPI blue),
+  each with `<unique_region>.json` (where the region sits on the slide) and `<unique_region>.display.json`
+  (display ranges). Keep the three files of a region together and leave the names as they are: the name
+  (`<slide>_regNNN`) is how the annotations are matched to the cells later.
+* `TMA5_region_map.png`: the slide with the region numbers. The number on the map is the `NNN` in the
+  image name (region 16 = `..._reg016`).
+* `metadata_template.csv`: one row per region, to fill in (step 4).
+* `qupath_classes.csv`, `create_projects.groovy`, `export_annotations.groovy`, `apply_display_ranges.groovy`,
+  this how-to, and `README.txt` (what is where, size, known image faults).
 
-* `<unique_region>.ome.tif`: the image (102 channels, named and coloured, DAPI blue);
-* `<unique_region>.json`: where the region sits on the slide. Keep it next to the image.
+**Known fault:** in one region one small square of one channel could not be read from the scan and is
+black (0) there; README.txt says which region, channel and pixels. The other channels are fine at that
+spot. Don't read the black square as "no signal".
 
-Put them in one local folder, e.g. `D:\topgut\ome\<slide>\`. Leave the file names as they are: the name
-(`<slide>_regNNN`) is how the annotations are matched to the cells later.
+You can also download only some regions: take the three files of each region you want, plus the files
+next to `<slide>/`.
 
-## 2. Create the QuPath projects (once, and again after downloading more regions)
+## 2. Create the QuPath project (once, and again after downloading more regions)
 
-The scripts are in the repository under `tools/qupath/` (ask for them if you don't have the repository).
+1. Open QuPath, then **Automate > Script editor**, then **File > Open** and choose `create_projects.groovy`
+   from your download folder.
+2. At the top, set the folders and the class file, with forward slashes:
 
-1. Open QuPath, then **Automate > Script editor**, then **File > Open** and choose `create_projects.groovy`.
-2. At the top, set the two folders, with forward slashes:
-
-       String IMAGES_DIR = 'D:/topgut/ome'
+       String IMAGES_DIR = 'D:/topgut/TMA5'
        String PROJECTS_DIR = 'D:/topgut/qupath'
+       String CLASSES_FILE = 'D:/topgut/TMA5/qupath_classes.csv'
 
-3. Click **Run**. You get one project per TMA: `D:\topgut\qupath\<slide>\project.qpproj`.
+3. Click **Run**. You get one project with all TMA5 regions: `D:\topgut\qupath\<slide>\project.qpproj`.
 4. **File > Open project** and choose that `project.qpproj`.
 
 Run the script again after downloading more regions: it adds only the new images and keeps everything
@@ -83,7 +100,17 @@ the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop 
   range. This only changes the display, never the data. The projects come with a range per channel
   already set (10th to 99.95th percentile of that region's pixels); change it freely.
 
-## 4. Export the annotations
+## 4. Fill in the metadata
+
+Open `metadata_template.csv` (Excel is fine) and fill in the empty columns for the regions you have
+open in QuPath. The image name in QuPath is the `unique_region` column; `region` is the number on the
+region map.
+
+* Don't change `qptiff_file`, `region` or `unique_region`, and don't rename or delete columns. Leave a cell
+  empty if you don't know the value.
+* Save as CSV (comma or semicolon separated, both work) under the name `metadata_TMA5.csv`.
+
+## 5. Export the annotations
 
 1. With the project open, go to **Automate > Script editor**, open `export_annotations.groovy`, then **Run**.
    Use Run, not "Run for project".
@@ -93,20 +120,20 @@ the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop 
 3. Check the warnings in the script output or in `export_summary.csv`. "unclassified annotation"
    means an annotation has no class: give it one, save, export again.
 
-## 5. Upload
+## 6. Upload
 
-Proposed location (not confirmed yet):
-
-    /data/cephfs-1/work/projects/sawitzki-topgut-pcf/annotations/qupath_v1/<slide>/
-
-Upload into it with WinSCP:
+With WinSCP, upload into `annotation_trial/TMA5/upload/`:
 
 1. the GeoJSON files and `export_summary.csv` from `annotations_geojson\`;
-2. the project as a zip: right-click the project folder `D:\topgut\qupath\<slide>`, then
+2. `metadata_TMA5.csv`;
+3. the project as a zip: right-click the project folder `D:\topgut\qupath\<slide>`, then
    **Send to > Compressed (zipped) folder**, and upload `<slide>.zip`. The images are not in the project
    folder, so the zip stays small. Don't put the `.ome.tif` files into the zip; they are on the HPC already.
 
-Upload again after more work: the new files replace the old ones (same names).
+**Then tell us**: we copy the upload folder to permanent storage
+(`/data/cephfs-1/work/projects/sawitzki-topgut-pcf/annotations/qupath_v1/TMA5/`) right away, because
+scratch is cleared after 13 days. Upload again after more work: the new files replace the old ones (same
+names); the copy on permanent storage keeps the earlier versions.
 
 ## Questions / problems
 

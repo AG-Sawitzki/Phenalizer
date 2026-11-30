@@ -53,6 +53,29 @@
 - ITCAIM channel colours: lineage table `projects/ITCAIM/channel_colors.csv` (now tab20 in channel order);
   apply by re-conversion or by setting colours in `apply_display_ranges.groovy`.
 
+## QuPath annotation trial (TMA5; tools/hpc/annotation_trial.sh)
+
+- Trial folder on scratch (`annotation_trial/TMA5/download|upload`, purged after 13 days): copy every upload
+  to work at once (`annotation_trial.sh copy-uploads TMA5`).
+- Move the down/upload folders to cephfs-2 once the .temp files are gone there: change `TRIAL_BASE` in
+  `tools/hpc/annotation_trial.conf` (the only place the paths are set).
+- Final list of metadata columns (template proposal: tissue_type, patient_id, condition, seg_category, notes).
+- TMA5 reg016, page 91 = **CD68** (the qptiff's name; channelnames.txt says CD117, see below): one 512 px tile
+  unreadable in the qptiff (tile 3247), zero in the crop. Cells there have CD68 = 0: drop or flag them in 03.1
+  (region pixels x 1856-2368, y 2304-2816) before CD68 levels.
+
+## Channel order differs between slides (found 2026-11-30, urgent)
+
+- TMA5's qptiff has its pages 62-95 in another order than channelnames.txt (Caveolin is page 95, AF 750,
+  not page 62; pages 62-94 are shifted by one). The page filters confirm the qptiff names: page 62 was
+  imaged with Cy5, Caveolin's reporter is AF 750 on every slide. TMA2 matches channelnames.txt.
+- The pipeline names page k of every slide after line k of channelnames.txt, so TMA5's feature columns for
+  these 34 markers are mislabelled (02 ff.). Check all slides on the HPC:
+  `python tools/check_channel_order.py --qptiff-dir /data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff`.
+- Fix to decide: per-slide channel names (from each qptiff) in 02/03.1, or reorder the pages of the
+  affected slides' crops to the channelnames.txt order. The OME-TIFFs of the trial use the qptiff names
+  (`OME_NAMES=qptiff`); `region_to_ome.py --names check` (default) stops on such a slide.
+
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 
 - Done, merged into main 2026-11-27: tile-wise reader with per-tile error log, row numbering, region map
