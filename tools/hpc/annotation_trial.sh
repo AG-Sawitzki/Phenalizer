@@ -25,7 +25,7 @@ echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" r
 PREP=(python "$WT/tools/prepare_annotation_trial.py")
 COMMON=(--tma "$tma" --crops "$CROPS_DIR" --qptiff-dir "$QPTIFF_DIR" --trial "${TRIAL:-}" --archive "$ARCHIVE_BASE/${tma:-}")
 OME=(python "$WT/tools/region_to_ome.py" --crops "$CROPS_DIR" --qptiff-dir "$QPTIFF_DIR" --out-root "${TRIAL:-}/download"
-     --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv")
+     --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv" --names "$OME_NAMES")
 
 case $cmd in
 metadata)
@@ -41,7 +41,7 @@ submit)
     [ "$n" -gt 0 ] || { echo "nothing to do: every region is done"; exit 0; }
     mkdir -p "$TRIAL/logs"
     cd "$WT"   # SLURM_SUBMIT_DIR = worktree (the sbatch puts it on PYTHONPATH)
-    sbatch --export=ALL,OUT_ROOT="$TRIAL/download" --job-name="ome_$tma" \
+    sbatch --export=ALL,OUT_ROOT="$TRIAL/download",OME_NAMES="$OME_NAMES" --job-name="ome_$tma" \
         --output="$TRIAL/logs/ome_%A_%a.log" --array=1-"$n"%10 tools/hpc/ome_convert.sbatch "$L" ;;
 results)
     shopt -s nullglob; logs=("$TRIAL"/logs/ome_*.log)

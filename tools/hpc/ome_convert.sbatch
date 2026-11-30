@@ -20,6 +20,7 @@
 #
 # OUT_ROOT (environment) overrides the output root, e.g. the annotation trial (tools/hpc/annotation_trial.sh
 # submits with OUT_ROOT=<trial>/download and --output=<trial>/logs/...). Default: $Q/01_tissue_extract_ome.
+# OME_NAMES (environment): channel-name source for region_to_ome.py --names (default check).
 # Every task ends with one line "TASK_RESULT <task> <ok|FAILED> <exit code>" (grep the logs for it).
 #
 # Resubmitting the same list is safe: regions already done (OME-TIFF + verified sidecar) are skipped. To retry
@@ -33,6 +34,7 @@ list=${1:-}
 WT=$SLURM_SUBMIT_DIR
 Q=/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff
 OUT_ROOT=${OUT_ROOT:-$Q/01_tissue_extract_ome}
+OME_NAMES=${OME_NAMES:-check}   # channel names: check (channelnames.txt = qptiff, else stop) | qptiff | txt
 trap 'rc=$?; echo "TASK_RESULT ${SLURM_ARRAY_TASK_ID} $([ $rc = 0 ] && echo ok || echo FAILED) $rc"' EXIT
 source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
@@ -41,4 +43,4 @@ python -c "import phenalizer; print('phenalizer from', phenalizer.__file__)"
 python "$WT/tools/region_to_ome.py" \
     --crops "$Q/01_tissue_extract" --qptiff-dir "$Q" --out-root "$OUT_ROOT" \
     --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv" \
-    --region-list "$list" --task-id "$SLURM_ARRAY_TASK_ID" --workers "${SLURM_CPUS_PER_TASK:-4}"
+    --names "$OME_NAMES" --region-list "$list" --task-id "$SLURM_ARRAY_TASK_ID" --workers "${SLURM_CPUS_PER_TASK:-4}"

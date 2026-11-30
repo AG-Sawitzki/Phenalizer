@@ -141,9 +141,10 @@ def readme(tma, stem, trial, off, tiles, notes, st, archive):
         "  create_projects.groovy     builds the QuPath project from your local copy of the images",
         "  export_annotations.groovy  writes one GeoJSON per region + export_summary.csv",
         "  apply_display_ranges.groovy  only if display ranges need setting again",
-        "  qupath_annotation_howto.md the how-to (steps 1-5)",
+        "  qupath_annotation_howto.md the how-to (steps 1-6)",
         "upload/",
-        "  put here: the GeoJSON files, export_summary.csv, the zipped QuPath project folder (no images)",
+        f"  put here: the GeoJSON files, export_summary.csv, metadata_{tma}.csv (the filled template),",
+        "            the zipped QuPath project folder (no images)",
         "",
         "Image name = unique_region = <slide>_regNNN; NNN is the region number on the region map.",
         "",
@@ -183,7 +184,13 @@ def main():
 
     stem = find_slide(args.crops, args.tma)
     off = check_crops(args.crops, stem)
-    channels = ome.read_channelnames(os.path.join(args.qptiff_dir, "channelnames.txt"))
+    # channel names of this slide from its qptiff (the instrument's name per page); channelnames.txt is not the
+    # page order of every slide (TMA5 differs in pages 62-95, see tools/check_channel_order.py)
+    channels = ome.qptiff_biomarkers(os.path.join(args.qptiff_dir, f"{stem}.qptiff"))
+    txt = ome.read_channelnames(os.path.join(args.qptiff_dir, "channelnames.txt"))
+    order_note = ("channel order = channelnames.txt" if channels == txt else
+                  f"channel order differs from channelnames.txt in {sum(a != b for a, b in zip(channels, txt))} pages: "
+                  "the images use this slide's own qptiff names")
     map_src = os.path.join(args.crops, f"{stem}_region_map.png")
     if not os.path.isfile(map_src):
         raise TrialError(f"no region map {map_src}")
@@ -192,6 +199,7 @@ def main():
                                 + [r + ".tif" for r in off["region"]]))
     tiles, tnote = damaged_tiles(args.crops, stem, off, channels)
     notes.append(tnote)
+    notes.append(order_note)
     dl, up, lists = (os.path.join(args.trial, d) for d in ("download", "upload", "lists"))
 
     if args.action == "prepare":
