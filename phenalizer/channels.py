@@ -130,3 +130,133 @@ def write_all_slide_channelnames(data_path, out_dir=None, reference=None):
     df = pd.DataFrame(out)
     df["first_diff_page"] = df["first_diff_page"].astype("Int64")
     return df
+
+
+# ------------------------------------------------------------------ per-region lookup and the project order
+# Every notebook and tool takes the channel names of a region from its slide's <slide>_channelnames.txt in
+# data_path (written by notebook 00). The single channelnames.txt is not read by the pipeline any more.
+
+REGION_RE = re.compile(r"^(?P<slide>.+?)_reg(?P<num>\d+)(?:_features\.csv|\.ome\.tif|\.tif|\.tiff)?$")
+
+
+def region_slide(name):
+    """Slide stem of a region: ``<slide>_regNNN`` (also a .tif, .ome.tif or _features.csv file name or path)."""
+    base = os.path.basename(str(name))
+    m = REGION_RE.match(base)
+    if not m:
+        raise ChannelNameError(f"not a region name (<slide>_regNNN): {base}")
+    return m.group("slide")
+
+
+def slide_file(data_path, slide):
+    return os.path.join(str(data_path), slide + SUFFIX)
+
+
+def slide_channels(data_path, slide):
+    """Channel names of a slide (line k = page k), from ``<data_path>/<slide>_channelnames.txt``."""
+    path = slide_file(data_path, slide)
+    if not os.path.isfile(path):
+        raise ChannelNameError(
+            f"no channel file for slide {slide!r}: {path}\n"
+            "Write the per-slide channel files first: notebook 00 (per-slide cell) or "
+            f"python tools/write_slide_channelnames.py --qptiff-dir {data_path}")
+    names = read_slide_channelnames(path)
+    keys = [re.sub(r"\s+", "", n).lower() for n in names]
+    if len(set(keys)) != len(keys):
+        raise ChannelNameError(f"{path}: a channel name occurs more than once")
+    return names
+
+
+def region_channels_file(data_path, region):
+    """Path of the channel file of ``region`` (a unique_region or region TIFF name); stops if it is missing."""
+    slide_channels(data_path, region_slide(region))          # checks that it exists and is valid
+    return slide_file(data_path, region_slide(region))
+
+
+def region_channels(data_path, region):
+    """Channel names of the slide ``region`` comes from (line k = page k of the region TIFF)."""
+    return slide_channels(data_path, region_slide(region))
+
+
+def pages_of(names, wanted, where=""):
+    """Page index of every name in ``wanted`` within ``names`` (one slide's list); stops on a missing name."""
+    missing = [w for w in wanted if w not in names]
+    if missing:
+        raise ChannelNameError(f"{where}channels not found: {missing}")
+    return [names.index(w) for w in wanted]
+
+
+def _ranked(slide_names, key):
+    """Groups of slides by ``key(names)``, most slides first; on a tie the group whose first slide sorts first."""
+    groups = {}
+    for s in sorted(slide_names):
+        groups.setdefault(key(slide_names[s]), []).append(s)
+    return sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[1][0]))
+
+
+def check_marker_sets(slide_names):
+    """All slides must have the same set of markers; a different order is fine (and reported).
+
+    ``slide_names``: {slide: [names]}. Stops with one line per slide and marker (added or missing, compared
+    with the marker set of most slides). Returns a table: slide, n_channels, order (A = the project order,
+    the order of most slides), same_order_as_project.
+    """
+    import pandas as pd
+
+    if not slide_names:
+        raise ChannelNameError("no slides given")
+    common = set(_ranked(slide_names, frozenset)[0][0])
+    problems = []
+    for s in sorted(slide_names):
+        n = set(slide_names[s])
+        if n - common:
+            problems.append(f"  {s}: markers not on the other slides: {sorted(n - common)}")
+        if common - n:
+            problems.append(f"  {s}: markers missing on this slide: {sorted(common - n)}")
+    if problems:
+        raise ChannelNameError("the slides do not have the same set of markers:\n" + "\n".join(problems))
+    letter = {order: chr(ord("A") + i) for i, (order, _) in enumerate(_ranked(slide_names, tuple))}
+    proj = project_order(slide_names)
+    return pd.DataFrame([dict(slide=s, n_channels=len(slide_names[s]), order=letter[tuple(slide_names[s])],
+                              same_order_as_project=list(slide_names[s]) == proj) for s in sorted(slide_names)])
+
+
+def project_order(slide_names):
+    """The project's column order: the page order shared by most slides; on a tie, the order of the slide
+    that sorts first by name. One slide (test_run): its own order."""
+    return list(_ranked(slide_names, tuple)[0][0])
+
+
+def project_channels(data_path, slides):
+    """{slide: names} for ``slides`` (from their channel files), the marker-set check, and the project order."""
+    names = {s: slide_channels(data_path, s) for s in sorted(set(slides))}
+    table = check_marker_sets(names)
+    return names, project_order(names), table
+
+
+def align_channel_columns(df, order, where=""):
+    """Put the channel columns of ``df`` in the project ``order``; other columns keep their place.
+
+    The channel columns are those named in ``order``. Stops if ``df`` lacks one of them. Columns are matched by
+    name only, so a table written in another slide's page order gets the same column order.
+    """
+    cols = list(df.columns)
+    missing = [c for c in order if c not in cols]
+    if missing:
+        raise ChannelNameError(f"{where}channel columns missing: {missing}")
+    slots = [i for i, c in enumerate(cols) if c in set(order)]
+    new = list(cols)
+    for i, c in zip(slots, order):
+        new[i] = c
+    return df[new] if new != cols else df
+
+
+def check_feature_table(columns, slide_names, where=""):
+    """The channel columns of a region's feature table (in table order) must be its slide's names, in page
+    order (SPACEc writes them in channel_file order). Stops otherwise."""
+    present = [c for c in columns if c in set(slide_names)]
+    if present != list(slide_names):
+        missing = [c for c in slide_names if c not in present]
+        raise ChannelNameError(
+            f"{where}feature-table channels are not the slide's channels in page order"
+            + (f" (missing: {missing})" if missing else " (order differs: made with another channel file?)"))
