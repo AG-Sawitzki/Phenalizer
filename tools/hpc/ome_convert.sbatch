@@ -18,6 +18,10 @@
 #   with ARGS="--crops $Q/01_tissue_extract --qptiff-dir $Q --out-root $Q/01_tissue_extract_ome
 #              --colors projects/TopGut_PCF_analysis/channel_colors.csv",  Q=/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff
 #
+# OUT_ROOT (environment) overrides the output root, e.g. the annotation trial (tools/hpc/annotation_trial.sh
+# submits with OUT_ROOT=<trial>/download and --output=<trial>/logs/...). Default: $Q/01_tissue_extract_ome.
+# Every task ends with one line "TASK_RESULT <task> <ok|FAILED> <exit code>" (grep the logs for it).
+#
 # Resubmitting the same list is safe: regions already done (OME-TIFF + verified sidecar) are skipped. To retry
 # only failures, write a new list with --todo. Output: $Q/01_tissue_extract_ome/<slide>/<unique_region>.ome.tif + .json;
 # + <unique_region>.display.json (QuPath display ranges; regions done before get it when the list is run again);
@@ -28,11 +32,13 @@ list=${1:-}
 [ -n "${SLURM_ARRAY_TASK_ID:-}" ] || { echo "ERROR: submit as an array (--array=1-<n>)"; exit 1; }
 WT=$SLURM_SUBMIT_DIR
 Q=/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff
+OUT_ROOT=${OUT_ROOT:-$Q/01_tissue_extract_ome}
+trap 'rc=$?; echo "TASK_RESULT ${SLURM_ARRAY_TASK_ID} $([ $rc = 0 ] && echo ok || echo FAILED) $rc"' EXIT
 source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
-echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); task $SLURM_ARRAY_TASK_ID of $list"
+echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); task $SLURM_ARRAY_TASK_ID of $list; out-root $OUT_ROOT"
 python -c "import phenalizer; print('phenalizer from', phenalizer.__file__)"
 python "$WT/tools/region_to_ome.py" \
-    --crops "$Q/01_tissue_extract" --qptiff-dir "$Q" --out-root "$Q/01_tissue_extract_ome" \
+    --crops "$Q/01_tissue_extract" --qptiff-dir "$Q" --out-root "$OUT_ROOT" \
     --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv" \
     --region-list "$list" --task-id "$SLURM_ARRAY_TASK_ID" --workers "${SLURM_CPUS_PER_TASK:-4}"
