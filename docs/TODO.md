@@ -60,21 +60,28 @@
 - Move the down/upload folders to cephfs-2 once the .temp files are gone there: change `TRIAL_BASE` in
   `tools/hpc/annotation_trial.conf` (the only place the paths are set).
 - Final list of metadata columns (template proposal: tissue_type, patient_id, condition, seg_category, notes).
-- TMA5 reg016, page 91 = **CD68** (the qptiff's name; channelnames.txt says CD117, see below): one 512 px tile
+- TMA5 reg016, page 91 = **CD68** (TMA5's qptiff and the HPC channelnames.txt; the D: copy says CD117): one 512 px tile
   unreadable in the qptiff (tile 3247), zero in the crop. Cells there have CD68 = 0: drop or flag them in 03.1
   (region pixels x 1856-2368, y 2304-2816) before CD68 levels.
 
 ## Channel order differs between slides (found 2026-11-30, urgent)
 
-- TMA5's qptiff has its pages 62-95 in another order than channelnames.txt (Caveolin is page 95, AF 750,
-  not page 62; pages 62-94 are shifted by one). The page filters confirm the qptiff names: page 62 was
-  imaged with Cy5, Caveolin's reporter is AF 750 on every slide. TMA2 matches channelnames.txt.
-- The pipeline names page k of every slide after line k of channelnames.txt, so TMA5's feature columns for
-  these 34 markers are mislabelled (02 ff.). Check all slides on the HPC:
-  `python tools/check_channel_order.py --qptiff-dir /data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff`.
-- Fix to decide: per-slide channel names (from each qptiff) in 02/03.1, or reorder the pages of the
-  affected slides' crops to the channelnames.txt order. The OME-TIFFs of the trial use the qptiff names
-  (`OME_NAMES=qptiff`); `region_to_ome.py --names check` (default) stops on such a slide.
+- `tools/check_channel_order.py` on the HPC (2026-11-30, all 10 TopGut qptiffs; differing pages in
+  `/data/cephfs-1/work/projects/sawitzki-topgut-pcf/channel_order_check.csv`): TMA3-TMA10 match the HPC
+  channelnames.txt; **TMA1 (2nd run) and TMA2 differ in pages 62-95**: their Caveolin cycle (AF 750) was
+  imaged earlier (page 62; page 95 on the other slides), so pages 62-94 hold the next marker of the list.
+  The page filters confirm the qptiff names on every differing page. Pages 0-61 and 96-101 agree.
+- There are two channelnames.txt: the HPC one (`qptiff/channelnames.txt` on cephfs-2) fits TMA3-10; the copy
+  on D: (`D:\PCF\TOP-GUT\qptiff\channelnames.txt`) has the TMA1/TMA2 order.
+- The pipeline names page k of every slide after line k of channelnames.txt. So: results made with the HPC
+  file have 34 mislabelled markers in TMA1 and TMA2 (among them CD8, CD68, CD14, CD103, CD34, MUC2,
+  Collagen IV); results made with the D: file have them in TMA3-10. Check which file each run used, and
+  whether a membrane or tissue-finding channel lies in pages 62-95 (02.1, 01).
+- Fix to decide: per-slide channel names (from each qptiff's <Biomarker>) in 02/03.1, or new crops of TMA1/TMA2
+  with the pages in the common order (the existing crops stay as they are). One channelnames.txt per order, or
+  none, instead of one file for all slides.
+- OME-TIFFs: the trial uses each qptiff's names (`OME_NAMES=qptiff`); `region_to_ome.py --names check`
+  (default) stops on a slide whose order differs from the channelnames.txt next to it.
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 

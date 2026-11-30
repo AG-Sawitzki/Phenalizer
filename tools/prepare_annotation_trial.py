@@ -185,7 +185,7 @@ def main():
     stem = find_slide(args.crops, args.tma)
     off = check_crops(args.crops, stem)
     # channel names of this slide from its qptiff (the instrument's name per page); channelnames.txt is not the
-    # page order of every slide (TMA5 differs in pages 62-95, see tools/check_channel_order.py)
+    # page order of every slide (TMA1/TMA2 differ in pages 62-95 from TMA3-10, see tools/check_channel_order.py)
     channels = ome.qptiff_biomarkers(os.path.join(args.qptiff_dir, f"{stem}.qptiff"))
     txt = ome.read_channelnames(os.path.join(args.qptiff_dir, "channelnames.txt"))
     order_note = ("channel order = channelnames.txt" if channels == txt else
