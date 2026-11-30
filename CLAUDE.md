@@ -103,6 +103,11 @@ Last updated 2026-11-26.
 - Older files: no asinh layer (use `phenalizer.preprocessing.asinh_layer_from_features`), X = per-region
   z-score taken before the noise filter, cell names repeat across regions (match by region and x/y).
 - Region TIFFs: page k = k-th channel column of the feature table.
+- **Channel order is per slide, not global.** TopGut TMA1/TMA2 have pages 62-95 in another order than TMA3-10
+  (docs/updates/2026-11-30_channel_order.md). `phenalizer/channels.py` (notebook 00, `tools/write_slide_channelnames.py`)
+  writes `<slide>_channelnames.txt` per qptiff into data_path (line k = `<Biomarker>` of full-resolution page k).
+  Notebooks 01-03.1 still read the single `channelnames.txt` (to adapt); never assume it fits every slide:
+  check with `tools/check_channel_order.py` (on branch feature/annotation-trial-tma5).
 
 ## Statistics
 - One value per test unit, never per cell. The test unit is chosen explicitly per analysis:
