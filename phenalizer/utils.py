@@ -165,29 +165,35 @@ def tissue_finding_overview_all_files(
     row_height_in=3.8,
     output_filename="TMA_tissue_find_all_files.png",
 ):
-    """Build tissue-finding overview plots for all qptiff files and return processed images."""
-    channelnames_path = os.path.join(data_path, "channelnames.txt")
+    """Build tissue-finding overview plots for all qptiff files and return processed images.
 
-    with open(channelnames_path) as f:
-        channel_names = [line.strip() for line in f.readlines()]
+    The pages of ``channels_to_use`` are looked up by name per slide, in that slide's
+    ``<slide>_channelnames.txt`` (phenalizer.channels; the page order differs between slides).
+    """
+    from . import channels as chn
 
-    valid_channels = [name for name in channels_to_use if name in channel_names]
-    missing_channels = [name for name in channels_to_use if name not in channel_names]
+    # names per slide; the same marker set on every slide (order may differ)
+    names_by_slide = {chn.slide_stem(f): chn.slide_channels(data_path, chn.slide_stem(f)) for f in file_path}
+    if names_by_slide:
+        chn.check_marker_sets(names_by_slide)
+    any_names = next(iter(names_by_slide.values()), [])
+    valid_channels = [name for name in channels_to_use if name in any_names]
+    missing_channels = [name for name in channels_to_use if name not in any_names]
 
     if missing_channels:
-        print(f"Skipping channels not found in channelnames.txt: {missing_channels}")
+        print(f"Skipping channels not found in the slides' channel files: {missing_channels}")
 
     if not valid_channels:
         raise ValueError(
-            "None of the requested channels were found in channelnames.txt. "
-            f"Requested: {channels_to_use}. Available: {channel_names}"
+            "None of the requested channels were found in the slides' channel files. "
+            f"Requested: {channels_to_use}. Available: {any_names}"
         )
 
-    slice_indices = []
-    for name in valid_channels:
-        idx = channel_names.index(name)
-        slice_indices.append(idx)
-        print(f"{name} -> page {idx}")
+    slice_indices_by_file = {}
+    for f in file_path:
+        idx = chn.pages_of(names_by_slide[chn.slide_stem(f)], valid_channels, where=f"{os.path.basename(f)}: ")
+        slice_indices_by_file[f] = idx
+        print(f"{os.path.basename(f)}: " + ", ".join(f"{n} -> page {i}" for n, i in zip(valid_channels, idx)))
 
     n_files = len(file_path)
     if n_files == 0:
@@ -215,7 +221,7 @@ def tissue_finding_overview_all_files(
         # running maximum: the same image as np.max(np.stack(pages)), with one page in memory instead of all
         combined = None
         with tifffile.TiffFile(active_file_path) as tif:
-            for i in slice_indices:
+            for i in slice_indices_by_file[active_file_path]:
                 page = tif.pages[i].asarray()
                 combined = page if combined is None else np.maximum(combined, page, out=combined)
                 del page
@@ -1049,7 +1055,7 @@ def membrane_channel_setup(
     tissue_extract_dir_01 : str
         Directory containing tif ROIs.
     data_path : str
-        Directory containing channelnames.txt.
+        Directory containing the per-slide channel files <slide>_channelnames.txt.
     segmentation_dir_02 : str
         Segmentation output root used for preview plot folder.
     colormap : str
@@ -1085,8 +1091,8 @@ def membrane_channel_setup(
     stem = os.path.splitext(tif)[0]
 
     img = skimage.io.imread(os.path.join(tissue_extract_dir_01, tif))
-    with open(os.path.join(data_path, "channelnames.txt"), "r") as f:
-        channel_names = f.read().splitlines()
+    from . import channels as chn
+    channel_names = chn.region_channels(data_path, tif)   # this region's slide (page order differs between slides)
 
     image_dict, _ = sp._shared.segmentation.format_CODEX(
         image=img,
@@ -1228,7 +1234,7 @@ def batch_segment_pickle_plot_then_store(
     tissue_extract_dir_01 : str
         Directory containing tif ROIs.
     data_path : str
-        Directory containing channelnames.txt.
+        Directory containing the per-slide channel files <slide>_channelnames.txt.
     segmentation_dir_02 : str
         Output directory for segmentation artifacts from SPACEc.
     pickle_dir : str
@@ -1345,11 +1351,13 @@ def batch_segment_pickle_plot_then_store(
 
         stem = os.path.splitext(tif)[0]
         output_key = stem.split("_X")[0]
+        from . import channels as chn
+        region_channel_file = chn.region_channels_file(data_path, tif)
 
         # 1) Segment current ROI.
         seg_output = sp.tl.cell_segmentation(
             file_name=os.path.join(tissue_extract_dir_01, tif),
-            channel_file=os.path.join(data_path, "channelnames.txt"),
+            channel_file=region_channel_file,   # this region's slide: <slide>_channelnames.txt
             output_dir=segmentation_dir_02,
             seg_method=seg_method,
             nuclei_channel=nuclei_channel,
