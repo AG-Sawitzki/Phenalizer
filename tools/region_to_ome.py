@@ -5,7 +5,7 @@ Output: ``<out-root>/<slide>/<unique_region>.ome.tif`` + ``<unique_region>.json`
 pixel size, channels, source, verification). The crops are only read. See phenalizer/ome.py.
 
 Per slide the tool needs, in ``--qptiff-dir``: ``<slide>.qptiff`` (pixel size, biomarker names) and
-``channelnames.txt``; in ``--crops``: ``<slide>_region_offsets.csv`` (extractor v2, region_map: true).
+``<slide>_channelnames.txt`` (notebook 00, phenalizer.channels); in ``--crops``: ``<slide>_region_offsets.csv`` (extractor v2, region_map: true).
 
 Select regions (union of the options; names are unique_region = crop file name without .tif):
     --regions NAME [NAME ...]   --region-list FILE (one per line, # comments)   --slide STEM [STEM ...]
@@ -31,7 +31,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from phenalizer import ome  # noqa: E402
+from phenalizer import channels, ome  # noqa: E402
 
 
 def selected_regions(args):
@@ -97,7 +97,7 @@ def convert(args, region):
     ome.convert_region(
         src, odir,
         qptiff_path=os.path.join(args.qptiff_dir, f"{stem}.qptiff"),
-        channelnames_path=os.path.join(args.qptiff_dir, "channelnames.txt"),
+        channelnames_path=channels.slide_file(args.qptiff_dir, stem),   # this slide's own channel file
         offsets_csv=offsets if os.path.isfile(offsets) else None,
         names_source=args.names, colors_table=colors_table(args), maxworkers=args.workers, verify_pixels=not args.no_verify,
         overwrite=True)
@@ -134,7 +134,7 @@ def estimate(args, regions):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--crops", required=True, help="folder with <slide>_regNNN.tif and <slide>_region_offsets.csv")
-    ap.add_argument("--qptiff-dir", required=True, help="folder with <slide>.qptiff and channelnames.txt")
+    ap.add_argument("--qptiff-dir", required=True, help="folder with <slide>.qptiff and <slide>_channelnames.txt")
     ap.add_argument("--out-root", required=True, help="output root; files go to <out-root>/<slide>/")
     ap.add_argument("--colors", help="colour table (marker, color_rgb_hex), e.g. projects/TopGut_PCF_analysis/channel_colors.csv; "
                     "without it every channel is white except DAPI (blue)")
@@ -148,7 +148,8 @@ def main():
     ap.add_argument("--estimate", action="store_true")
     ap.add_argument("--ratio", type=float, default=0.65, help="output/crop size ratio for --estimate before any region is done")
     ap.add_argument("--names", choices=("check", "txt", "qptiff"), default="check",
-                    help="channel names: channelnames.txt checked against the qptiff (default), or one source only")
+                    help="channel names: check (default) = the slide's <slide>_channelnames.txt, checked against the "
+                         "qptiff's <Biomarker> per page; txt = that file only; qptiff = the qptiff only")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 0)) or None)
     ap.add_argument("--force", action="store_true", help="convert again even if done")
     ap.add_argument("--no-verify", action="store_true", help="skip the pixel comparison with the crop")
