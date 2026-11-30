@@ -20,8 +20,8 @@ earlier results bit for bit. Project values are being moved out of the notebooks
 | `notebooks/` | Template notebooks 00 to 04. Start a new project by copying these. |
 | `projects/<name>/` | One folder per project: `settings.yaml` (all project values), `config.hpc.yaml` and `config.wsl.yaml` (paths), and copies of the notebooks. `local_wsl/` holds older local notebook versions for reference. |
 | `envs/` | Exports of the spacec conda environment (September 2026). |
-| `tools/` | `sync_notebooks.py` (copy master notebooks into the projects), `compare_runs.py` (compare two runs), notebook output stripping for git. |
-| `docs/` | `GIT_BASICS.md` (the vocabulary and the daily routine), `MIGRATION.md` (what came from where, what is still open). |
+| `tools/` | `sync_notebooks.py` (copy master notebooks into the projects), `compare_runs.py` (compare two runs), notebook output stripping for git, `region_to_ome.py` (region crops -> OME-TIFF for QuPath/Fiji; SLURM: `hpc/ome_convert.sbatch`), `qupath/` (QuPath project and annotation export scripts). |
+| `docs/` | `GIT_BASICS.md` (the vocabulary and the daily routine), `MIGRATION.md` (what came from where, what is still open), [`EXTERNAL_TOOLS.md`](docs/EXTERNAL_TOOLS.md) (QuPath, Fiji: versions and scripts), [`qupath_annotation_howto.md`](docs/qupath_annotation_howto.md) (annotating region images). |
 
 ## Set up a machine (once per machine)
 

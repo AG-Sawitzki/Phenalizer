@@ -1,0 +1,37 @@
+#!/bin/bash
+#SBATCH --job-name=ome
+#SBATCH --time=01:00:00
+#SBATCH --mem=8G
+#SBATCH --cpus-per-task=4
+#SBATCH --output=ome_%A_%a.log
+# Region crops -> OME-TIFF for QuPath/Fiji (tools/region_to_ome.py), one array task per region.
+# Submit from the worktree root (the worktree goes on PYTHONPATH):
+#
+#   L=lists/ome_<name>.txt; mkdir -p lists
+#   # 1. region list: --regions / --region-list / --slide <stem> ... ; --todo leaves out regions already done
+#   python tools/region_to_ome.py $ARGS --slide <stem> [<stem> ...] --write-list $L --todo
+#   # 2. size first (cephfs-2 is tight): projected output vs free space
+#   python tools/region_to_ome.py $ARGS --region-list $L --estimate
+#   # 3. submit; %10 = at most 10 tasks at once
+#   sbatch --array=1-$(wc -l < $L)%10 tools/hpc/ome_convert.sbatch $L
+#
+#   with ARGS="--crops $Q/01_tissue_extract --qptiff-dir $Q --out-root $Q/01_tissue_extract_ome
+#              --colors projects/TopGut_PCF_analysis/channel_colors.csv",  Q=/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff
+#
+# Resubmitting the same list is safe: regions already done (OME-TIFF + verified sidecar) are skipped. To retry
+# only failures, write a new list with --todo. Output: $Q/01_tissue_extract_ome/<slide>/<unique_region>.ome.tif + .json;
+# the crops in 01_tissue_extract are only read.
+set -euo pipefail
+list=${1:-}
+[ -f "$list" ] || { echo "usage: sbatch --array=1-<n> tools/hpc/ome_convert.sbatch <region list>"; exit 1; }
+[ -n "${SLURM_ARRAY_TASK_ID:-}" ] || { echo "ERROR: submit as an array (--array=1-<n>)"; exit 1; }
+WT=$SLURM_SUBMIT_DIR
+Q=/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff
+source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
+export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
+echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); task $SLURM_ARRAY_TASK_ID of $list"
+python -c "import phenalizer; print('phenalizer from', phenalizer.__file__)"
+python "$WT/tools/region_to_ome.py" \
+    --crops "$Q/01_tissue_extract" --qptiff-dir "$Q" --out-root "$Q/01_tissue_extract_ome" \
+    --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv" \
+    --region-list "$list" --task-id "$SLURM_ARRAY_TASK_ID" --workers "${SLURM_CPUS_PER_TASK:-4}"
