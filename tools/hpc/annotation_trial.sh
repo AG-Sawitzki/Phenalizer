@@ -1,7 +1,7 @@
 #!/bin/bash
 # QuPath annotation trial on the HPC, one TMA at a time. Run from the worktree root on a login node:
 #
-#   bash tools/hpc/annotation_trial.sh metadata              all-TMA template -> $TOPGUT_ROOT/metadata_template.csv
+#   bash tools/hpc/annotation_trial.sh metadata              all-slide template -> $PROJECT_ROOT/metadata_template.csv
 #   bash tools/hpc/annotation_trial.sh prepare  TMA5         download/ upload/ lists/: map, template, scripts, README
 #   bash tools/hpc/annotation_trial.sh estimate TMA5         size and free space before converting
 #   bash tools/hpc/annotation_trial.sh submit   TMA5         SLURM array, one task per region not done yet
@@ -16,20 +16,25 @@ source "${ANNOTATION_TRIAL_CONF:-$WT/tools/hpc/annotation_trial.conf}"
 cmd=${1:-}; tma=${2:-}
 [ -n "$cmd" ] || { sed -n 2,10p "$0"; exit 1; }
 if [ "$cmd" != metadata ]; then
-    [[ "$tma" =~ ^TMA[0-9]+$ ]] || { echo "ERROR: give the TMA, e.g. TMA5"; exit 1; }
+    [[ "$tma" =~ ^[A-Za-z0-9-]+$ ]] || { echo "ERROR: give the slide tag (the slide whose name contains _<tag>_), e.g. TMA5"; exit 1; }
     TRIAL=$TRIAL_BASE/$tma
 fi
 if [ -n "${ENV_ACTIVATE:-}" ]; then set +u; source "$ENV_ACTIVATE" spacec; set -u; fi
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
+PROJECT=${PROJECT:-TopGut_PCF_analysis}; ANNOTATOR=${ANNOTATOR:-}; PROJECT_ROOT=${PROJECT_ROOT:-${TOPGUT_ROOT:-}}
+COLORS=$WT/projects/$PROJECT/channel_colors.csv
+COLOR_ARGS=(); [ -f "$COLORS" ] && COLOR_ARGS=(--colors "$COLORS")
 echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); phenalizer from $(python -c 'import phenalizer,os;print(os.path.dirname(phenalizer.__file__))')"
 PREP=(python "$WT/tools/prepare_annotation_trial.py")
-COMMON=(--tma "$tma" --crops "$CROPS_DIR" --qptiff-dir "$QPTIFF_DIR" --trial "${TRIAL:-}" --archive "$ARCHIVE_BASE/${tma:-}")
+COMMON=(--tma "$tma" --crops "$CROPS_DIR" --qptiff-dir "$QPTIFF_DIR" --trial "${TRIAL:-}" --archive "$ARCHIVE_BASE/${tma:-}"
+        --project "$PROJECT" --annotator "$ANNOTATOR")
 OME=(python "$WT/tools/region_to_ome.py" --crops "$CROPS_DIR" --qptiff-dir "$QPTIFF_DIR" --out-root "${TRIAL:-}/download"
-     --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv" --names "$OME_NAMES")
+     "${COLOR_ARGS[@]}" --names "$OME_NAMES")
 
 case $cmd in
 metadata)
-    python "$WT/tools/make_metadata_template.py" --crops "$CROPS_DIR" --out "$TOPGUT_ROOT/metadata_template.csv" ;;
+    [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf"; exit 1; }
+    python "$WT/tools/make_metadata_template.py" --crops "$CROPS_DIR" --out "$PROJECT_ROOT/metadata_template.csv" ;;
 prepare)
     "${PREP[@]}" prepare "${COMMON[@]}" ;;
 estimate)
@@ -41,7 +46,7 @@ submit)
     [ "$n" -gt 0 ] || { echo "nothing to do: every region is done"; exit 0; }
     mkdir -p "$TRIAL/logs"
     cd "$WT"   # SLURM_SUBMIT_DIR = worktree (the sbatch puts it on PYTHONPATH)
-    sbatch --export=ALL,OUT_ROOT="$TRIAL/download",OME_NAMES="$OME_NAMES" --job-name="ome_$tma" \
+    sbatch --export=ALL,OUT_ROOT="$TRIAL/download",OME_NAMES="$OME_NAMES",QPTIFF_DIR="$QPTIFF_DIR",CROPS_DIR="$CROPS_DIR",COLORS="$([ -f "$COLORS" ] && echo "$COLORS")" --job-name="ome_$tma" \
         --output="$TRIAL/logs/ome_%A_%a.log" --array=1-"$n"%10 tools/hpc/ome_convert.sbatch "$L" ;;
 results)
     shopt -s nullglob; logs=("$TRIAL"/logs/ome_*.log)

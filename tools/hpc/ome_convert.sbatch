@@ -21,6 +21,7 @@
 # OUT_ROOT (environment) overrides the output root, e.g. the annotation trial (tools/hpc/annotation_trial.sh
 # submits with OUT_ROOT=<trial>/download and --output=<trial>/logs/...). Default: $Q/01_tissue_extract_ome.
 # OME_NAMES (environment): channel-name source for region_to_ome.py --names (default check).
+# QPTIFF_DIR, CROPS_DIR, COLORS (environment) override the TopGut defaults (another project; COLORS= : none).
 # Every task ends with one line "TASK_RESULT <task> <ok|FAILED> <exit code>" (grep the logs for it).
 #
 # Resubmitting the same list is safe: regions already done (OME-TIFF + verified sidecar) are skipped. To retry
@@ -32,8 +33,11 @@ list=${1:-}
 [ -f "$list" ] || { echo "usage: sbatch --array=1-<n> tools/hpc/ome_convert.sbatch <region list>"; exit 1; }
 [ -n "${SLURM_ARRAY_TASK_ID:-}" ] || { echo "ERROR: submit as an array (--array=1-<n>)"; exit 1; }
 WT=$SLURM_SUBMIT_DIR
-Q=/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff
+Q=${QPTIFF_DIR:-/data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff}
+CROPS=${CROPS_DIR:-$Q/01_tissue_extract}
 OUT_ROOT=${OUT_ROOT:-$Q/01_tissue_extract_ome}
+COLORS=${COLORS-$WT/projects/TopGut_PCF_analysis/channel_colors.csv}   # COLORS= (empty): no colour table
+COLOR_ARGS=(); [ -n "$COLORS" ] && COLOR_ARGS=(--colors "$COLORS")
 OME_NAMES=${OME_NAMES:-check}   # channel names: check (channelnames.txt = qptiff, else stop) | qptiff | txt
 trap 'rc=$?; echo "TASK_RESULT ${SLURM_ARRAY_TASK_ID} $([ $rc = 0 ] && echo ok || echo FAILED) $rc"' EXIT
 source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
@@ -41,6 +45,5 @@ export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); task $SLURM_ARRAY_TASK_ID of $list; out-root $OUT_ROOT"
 python -c "import phenalizer; print('phenalizer from', phenalizer.__file__)"
 python "$WT/tools/region_to_ome.py" \
-    --crops "$Q/01_tissue_extract" --qptiff-dir "$Q" --out-root "$OUT_ROOT" \
-    --colors "$WT/projects/TopGut_PCF_analysis/channel_colors.csv" \
+    --crops "$CROPS" --qptiff-dir "$Q" --out-root "$OUT_ROOT" "${COLOR_ARGS[@]}" \
     --names "$OME_NAMES" --region-list "$list" --task-id "$SLURM_ARRAY_TASK_ID" --workers "${SLURM_CPUS_PER_TASK:-4}"

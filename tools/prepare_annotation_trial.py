@@ -40,7 +40,7 @@ _spec.loader.exec_module(mmt)
 
 SCRIPTS = ["tools/qupath/create_projects.groovy", "tools/qupath/export_annotations.groovy",
            "tools/qupath/apply_display_ranges.groovy", "docs/qupath_annotation_howto.md"]
-CLASSES = "projects/TopGut_PCF_analysis/qupath_classes.csv"
+DEFAULT_PROJECT = "TopGut_PCF_analysis"      # projects/<project>/qupath_classes.csv (+ channel_colors.csv if any)
 PURGE_DAYS = 13
 
 
@@ -48,10 +48,11 @@ class TrialError(RuntimeError):
     pass
 
 
-def find_slide(crops, tma):
-    hits = sorted(glob.glob(os.path.join(glob.escape(crops), f"*_{tma}_*{mmt.OFFSETS_SUFFIX}")))
+def find_slide(crops, tag):
+    """The one slide whose offsets file name contains _<tag>_ (e.g. TMA5; TMA1 does not match TMA10)."""
+    hits = sorted(glob.glob(os.path.join(glob.escape(crops), f"*_{glob.escape(tag)}_*{mmt.OFFSETS_SUFFIX}")))
     if len(hits) != 1:
-        raise TrialError(f"{len(hits)} offsets files match *_{tma}_*{mmt.OFFSETS_SUFFIX} in {crops}: {hits}")
+        raise TrialError(f"{len(hits)} offsets files match *_{tag}_*{mmt.OFFSETS_SUFFIX} in {crops}: {hits}")
     return os.path.basename(hits[0])[: -len(mmt.OFFSETS_SUFFIX)]
 
 
@@ -122,36 +123,83 @@ def status(trial, stem, off):
                 missing=missing)
 
 
-def readme(tma, stem, trial, off, tiles, notes, st, archive):
+def what_to_do(tag, stem, project, annotator, n_channels, colored):
+    """The annotator's steps (README.txt). Paths are examples on a local Windows drive."""
+    local = f"D:/annotation/{tag}"
+    proj = "D:/annotation/qupath"
+    return [
+        "WHAT TO DO" + (f" (for {annotator})" if annotator else ""),
+        "==========",
+        f"1. Download this download/ folder (WinSCP) to a FAST LOCAL drive (SSD, not a network drive), e.g. {local}/",
+        f"   (all {tag} regions, or a few: the 3 files of each region you want + the files next to {stem}/).",
+        "   Keep <unique_region>.ome.tif, .json and .display.json of a region together, and keep the names.",
+        "   Do not move the folder after step 2: the QuPath project stores where the images are.",
+        "2. QuPath 0.7.0: Automate > Script editor > File > Open > create_projects.groovy. Set at the top:",
+        f"       String IMAGES_DIR   = '{local}'",
+        f"       String PROJECTS_DIR = '{proj}'",
+        f"       String CLASSES_FILE = '{local}/qupath_classes.csv'",
+        f"   Run. Then File > Open project > {proj}/{stem}/project.qpproj",
+        "   The display ranges are set by this script; apply_display_ranges.groovy is NOT needed (only to reset them).",
+        "3. Annotate. Every annotation needs a class (classes are in the project; see qupath_annotation_howto.md).",
+        "   Tears: polyline from outside the tissue to outside the tissue. All other classes: areas",
+        "   (brush, wand, polygon). Save often (Ctrl+S; QuPath saves per image).",
+        f"4. Fill metadata_template.csv for the regions you annotated; save it as metadata_{tag}.csv",
+        "   (do not change qptiff_file, region, unique_region; Excel is fine).",
+        "5. Export: with the project open, Script editor > export_annotations.groovy > Run (NOT 'Run for project').",
+        f"   It writes {proj}/{stem}/annotations_geojson/ (one .geojson per region + export_summary.csv).",
+        "   Read the warnings at the end (e.g. an annotation without a class), fix, save, export again.",
+        f"6. Zip the project folder {proj}/{stem} (right-click > Send to > Compressed (zipped) folder).",
+        "   The images are not in it, so the zip stays small.",
+        f"7. Upload to upload/ (next to this download/ folder): the .geojson files, export_summary.csv,",
+        f"   metadata_{tag}.csv and the zip.",
+        "8. Tell us that you uploaded: we copy upload/ to permanent storage right away.",
+        "Steps 4-8 can be repeated after every session; a new upload replaces the files of the same name, and the",
+        "copy on permanent storage keeps the earlier versions.",
+        "",
+        f"Images: {n_channels} channels, named after this slide's own qptiff, DAPI blue"
+        + (", the other channels coloured by lineage." if colored else ", the other channels white (no colour table yet)."),
+        "",
+    ]
+
+
+def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored):
     g = 2 ** 30
     lines = [
-        f"QuPath annotation trial {tma}  ({stem})",
+        f"QuPath annotation {tag}  ({stem}), project {project}",
         f"Written {datetime.date.today().isoformat()} by tools/prepare_annotation_trial.py",
         "",
-        f"!! This folder is on SCRATCH: files are PURGED after {PURGE_DAYS} days. Download what you need soon.",
-        "!! Uploads are copied to work (" + archive + ") by us right after each upload; tell us when you upload.",
-        "",
+    ]
+    if "/scratch/" in os.path.abspath(trial):
+        lines += [f"!! This folder is on SCRATCH: files are PURGED after {PURGE_DAYS} days. Download what you need soon.",
+                  "!! Uploads are copied to permanent storage (" + archive + ") by us right after each upload;",
+                  "!! tell us when you upload.", ""]
+    else:
+        lines += ["Uploads are copied to permanent storage (" + archive + ") by us; tell us when you upload.", ""]
+    if st["ome_bytes"]:
+        lines += [f"Download size: {st['ome_bytes'] / g:.1f} GiB for the {st['done']} images "
+                  f"(+ {st['other_bytes'] / 2**20:.1f} MiB other files). Status: {st['done']}/{st['n']} converted and verified.", ""]
+    lines += what_to_do(tag, stem, project, annotator, n_channels, colored)
+    lines += [
+        "WHAT IS WHERE",
+        "=============",
         "download/",
-        f"  {stem}/   {len(off)} regions: <unique_region>.ome.tif (102 channels, named and coloured, DAPI blue),",
+        f"  {stem}/   {len(off)} regions: <unique_region>.ome.tif ({n_channels} channels),",
         "             <unique_region>.json (slide offset, pixel size, channels; keep it next to the image),",
         "             <unique_region>.display.json (display ranges, set by create_projects.groovy)",
-        f"  {tma}_region_map.png      region numbers on the slide (= the number in the image name, regNNN)",
+        f"  {tag}_region_map.png      region numbers on the slide (= the number in the image name, regNNN)",
         "  metadata_template.csv      one row per region: fill in the empty columns for the regions you annotate",
-        "  qupath_classes.csv         annotation classes (set CLASSES_FILE in create_projects.groovy to it)",
+        "  qupath_classes.csv         annotation classes (CLASSES_FILE in create_projects.groovy)",
         "  create_projects.groovy     builds the QuPath project from your local copy of the images",
         "  export_annotations.groovy  writes one GeoJSON per region + export_summary.csv",
-        "  apply_display_ranges.groovy  only if display ranges need setting again",
-        "  qupath_annotation_howto.md the how-to (steps 1-6)",
+        "  apply_display_ranges.groovy  only to reset the display ranges",
+        "  qupath_annotation_howto.md the how-to (classes, how to draw them)",
         "upload/",
-        f"  put here: the GeoJSON files, export_summary.csv, metadata_{tma}.csv (the filled template),",
+        f"  put here: the GeoJSON files, export_summary.csv, metadata_{tag}.csv (the filled template),",
         "            the zipped QuPath project folder (no images)",
         "",
         "Image name = unique_region = <slide>_regNNN; NNN is the region number on the region map.",
         "",
     ]
-    if st["ome_bytes"]:
-        lines += [f"Download size: {st['ome_bytes'] / g:.1f} GiB for the {st['done']} images "
-                  f"(+ {st['other_bytes'] / 2**20:.1f} MiB other files). Status: {st['done']}/{st['n']} converted and verified.", ""]
     if len(tiles):
         lines += ["Damaged tiles (unreadable in the qptiff; filled with 0 = black square in that one channel only):"]
         for _, t in tiles.iterrows():
@@ -175,7 +223,9 @@ def copy_if_changed(src, dst):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("action", choices=("prepare", "status"))
-    ap.add_argument("--tma", required=True, help="e.g. TMA5")
+    ap.add_argument("--tma", required=True, help="slide tag: the slide whose name contains _<tag>_, e.g. TMA5")
+    ap.add_argument("--project", default=DEFAULT_PROJECT, help="projects/<project>/: qupath_classes.csv, channel_colors.csv")
+    ap.add_argument("--annotator", default="", help="name for the README (e.g. Adrian)")
     ap.add_argument("--crops", required=True)
     ap.add_argument("--qptiff-dir", required=True, help="folder with channelnames.txt")
     ap.add_argument("--trial", required=True, help="trial folder for this TMA, e.g. .../annotation_trial/TMA5")
@@ -183,6 +233,10 @@ def main():
     args = ap.parse_args()
 
     stem = find_slide(args.crops, args.tma)
+    classes_src = os.path.join(REPO, "projects", args.project, "qupath_classes.csv")
+    if not os.path.isfile(classes_src):
+        raise TrialError(f"no {classes_src}: the project needs its QuPath classes")
+    colored = os.path.isfile(os.path.join(REPO, "projects", args.project, "channel_colors.csv"))
     off = check_crops(args.crops, stem)
     # channel names of this slide from its qptiff (the instrument's name per page); channelnames.txt is not the
     # page order of every slide (TMA1/TMA2 differ in pages 62-95 from TMA3-10, see tools/check_channel_order.py)
@@ -205,11 +259,11 @@ def main():
     if args.action == "prepare":
         for d in (dl, up, lists, os.path.join(dl, stem)):
             os.makedirs(d, exist_ok=True)
-        changed = [n for s, n in [(map_src, f"{args.tma}_region_map.png"), (os.path.join(REPO, CLASSES), "qupath_classes.csv")]
+        changed = [n for s, n in [(map_src, f"{args.tma}_region_map.png"), (classes_src, "qupath_classes.csv")]
                    + [(os.path.join(REPO, p), os.path.basename(p)) for p in SCRIPTS]
                    if copy_if_changed(s, os.path.join(dl, n))]
         meta_out = os.path.join(dl, "metadata_template.csv")
-        meta = mmt.template([os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX)], only=[args.tma])
+        meta = mmt.template([os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX)])   # this slide's offsets only
         if os.path.exists(meta_out):
             old = pd.read_csv(meta_out, dtype=str, keep_default_na=False)
             if not old[["unique_region"]].equals(meta[["unique_region"]].astype(str)):
@@ -225,7 +279,8 @@ def main():
 
     st = status(args.trial, stem, off)
     with open(os.path.join(dl, "README.txt"), "w") as f:
-        f.write(readme(args.tma, stem, args.trial, off, tiles, notes, st, args.archive))
+        f.write(readme(args.tma, stem, args.trial, off, tiles, notes, st, args.archive, args.project, args.annotator,
+                       len(channels), colored))
     for n in notes:
         print("check:", n)
     if len(tiles):
