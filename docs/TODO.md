@@ -53,6 +53,18 @@
 - ITCAIM channel colours: lineage table `projects/ITCAIM/channel_colors.csv` (now tab20 in channel order);
   apply by re-conversion or by setting colours in `apply_display_ranges.groovy`.
 
+## Per-slide channel names (phenalizer/channels.py)
+
+- Done: notebook 00 / `tools/write_slide_channelnames.py` write `<slide>_channelnames.txt` per qptiff (N files for
+  N slides) next to the qptiffs. Run it on the HPC for TopGut:
+  `python tools/write_slide_channelnames.py --qptiff-dir /data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff`.
+- To do: 01 (tissue overview: name -> page), 02.1 (`membrane_channel_setup`, SPACEc `channel_file` per region =
+  its slide's file), 03.1 (marker columns matched by name; one common column order; stop if a slide's marker set
+  differs). Then decide for existing TopGut results: rename TMA1/TMA2 columns 62-95, or rerun 02 for them.
+  test_run must stay identical (one slide, its file = channelnames.txt).
+- `utils.extract_channel_names_from_qptiff` (single file) dedupes names and reads every page; keep it only for
+  the single channelnames.txt or replace it by `channels.page_channel_names`.
+
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 
 - Done, merged into main 2026-11-27: tile-wise reader with per-tile error log, row numbering, region map
