@@ -48,8 +48,23 @@ Last updated 2026-11-26.
 - OME-TIFFs for QuPath/Fiji: `phenalizer/ome.py`, `tools/region_to_ome.py` (SLURM: `tools/hpc/ome_convert.sbatch`).
   Crops are only read; output `<out-root>/<slide>/<unique_region>.ome.tif` + `.json` sidecar (slide offset,
   pixel size, channels, verified). Colours: `projects/<name>/channel_colors.csv` (DAPI always blue).
+  Display ranges for QuPath: `<unique_region>.display.json` (10th / 99.95th percentile per region), written by
+  `region_to_ome.py` with each conversion or by `tools/display_ranges.py`, set by `create_projects.groovy` / `apply_display_ranges.groovy`.
   QuPath scripts in `tools/qupath/`; classes `<layer>: <label>`, exported as `class: "<layer>:<label>"`.
+  Classes per project: `projects/<name>/qupath_classes.csv` (layer, label, colour, draw area|line, cut_graph,
+  row order = overlap rule); no file = built-in scheme = the TopGut file. `--classes` in the import and hop tools.
   See docs/EXTERNAL_TOOLS.md.
+- Background mask (glass/air): `phenalizer/background.py`, `tools/background_mask.py` -> `<unique_region>.background.geojson`,
+  imported as layer `background: auto` by `tools/qupath/import_objects.groovy`; max channel z < glass median + 6 MAD,
+  > 4 µm from cell masks; lowest in the hierarchy (`hops.SUBORDINATE_LAYERS`): in the hop graph it counts only outside
+  every other drawn area and never cuts an edge that crosses a tear line (applied at hop time, the QuPath layer stays
+  the plain mask). Tests: `tests.test_background`, `tests.test_hops`. See docs/updates/2026-11-28_background_mask.md.
+- QuPath annotations -> cells: `phenalizer/annotations.py`, `tools/import_annotations.py` (writes an h5ad copy
+  with `ann_*` obs columns, `uns["annotations"]`, CSVs, QC PNGs). Tears are lines; pieces come from splitting
+  the cells along them (no tear = one piece). Tests: `python -m unittest tests.test_annotations`.
+- Hop distances: `phenalizer/hops.py`, `tools/compute_hops.py` (Delaunay graph, edges through drawn lumens cut,
+  BFS hops to target cells, -1 = unreachable, -2 = excluded: cells in `exclude` areas leave the graph and the
+  areas cut it like lumens, `--keep-excluded` off; Euclidean distance only within a piece). Tests: `tests.test_hops`.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.

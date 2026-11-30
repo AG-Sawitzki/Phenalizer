@@ -81,7 +81,7 @@ project.getImageList().each { entry ->
     fc.addProperty('type', 'FeatureCollection')
     fc.addProperty('unique_region', region)
     def md = entry.getMetadata()
-    fc.addProperty('slide', md.get('slide'))
+    fc.addProperty('slide', md.get('slide') as String)      // null for images not added by create_projects.groovy
     if (md.get('offset_x_px') != null) {
         def off = new JsonObject()
         off.addProperty('x', md.get('offset_x_px') as long)

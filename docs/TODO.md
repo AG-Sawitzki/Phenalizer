@@ -38,6 +38,21 @@
   `close_px: [10, 15]`, and per region keep the largest value at which the organoid count does not
   drop and the largest organoid does not grow; record the chosen value in the summary.
 
+## Background mask (phenalizer/background.py)
+
+- Test on the multi-cancer TMA (many tissue types) and with Mesmer whole-cell masks; check the 4 µm margin.
+- Read Mesmer masks from the 02.1 pickles (now: .npy/.npz/.tif label masks only).
+- Decide whether the real ITCAIM project gets the layer now (tested on a copy only).
+
+## QuPath display ranges and colours
+
+- Display ranges are per region (10th / 99.95th percentile of that region). Option planned: pool the
+  percentiles over regions of the same tissue type (metadata column, e.g. lung punches vs spleen/bone-marrow
+  controls in ITCAIM), so that regions of one tissue are comparable by eye. Not one range per slide: bright
+  control tissue would make the others look dim.
+- ITCAIM channel colours: lineage table `projects/ITCAIM/channel_colors.csv` (now tab20 in channel order);
+  apply by re-conversion or by setting colours in `apply_display_ranges.groovy`.
+
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 
 - Done, merged into main 2026-11-27: tile-wise reader with per-tile error log, row numbering, region map

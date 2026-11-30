@@ -17,7 +17,9 @@ Then one of:
     --estimate           sizes of the selected crops, projected output size (ratio of the regions done so far)
 
 A region is done when its .ome.tif and .json exist and the sidecar says verified; done regions are skipped
-(``--force`` converts again). Examples:
+(``--force`` converts again). Each conversion also writes ``<unique_region>.display.json`` (QuPath display
+range per channel, 10th / 99.95th percentile; tools/display_ranges.py for other percentiles); a done region
+without one gets it on the next run (``--no-display-ranges``: off). Examples:
 
     python tools/region_to_ome.py --crops $C --qptiff-dir $Q --out-root $O --regions <slide>_reg011
     python tools/region_to_ome.py --crops $C --qptiff-dir $Q --out-root $O --slide <slide> --estimate
@@ -66,12 +68,29 @@ def colors_table(args):
     return _colors.get("t")
 
 
+def display_ranges(args, region, src, odir):
+    """<unique_region>.display.json (QuPath display range per channel, see tools/display_ranges.py) from the crop."""
+    if args.no_display_ranges:
+        return
+    with open(ome.ome_paths(odir, region)[1]) as f:
+        names = json.load(f).get("channels")
+    if names and isinstance(names[0], dict):
+        names = [c.get("name") for c in names]
+    r = ome.channel_display_ranges(src, names=names)
+    ome.write_display_ranges(odir, region, r)
+    print(f"{region}: display ranges ({r['low_percentile']:g}th / {r['high_percentile']:g}th percentile) written")
+
+
 def convert(args, region):
     stem = ome.region_slide_stem(region)
     src = os.path.join(args.crops, region + ".tif")
     odir = out_dir(args, region)
     if ome.is_done(odir, region) and not args.force:
-        print(f"{region}: done, skipped")
+        if not args.no_display_ranges and not os.path.exists(ome.display_path(odir, region)):
+            display_ranges(args, region, src, odir)       # converted before display ranges existed
+            print(f"{region}: done, skipped (display ranges added)")
+        else:
+            print(f"{region}: done, skipped")
         return "skipped"
     # not done (or --force): convert_region writes .part files and replaces .ome.tif / .json only at the end
     offsets = args.offsets or os.path.join(args.crops, f"{stem}_region_offsets.csv")
@@ -84,6 +103,7 @@ def convert(args, region):
         overwrite=True)
     if not os.path.isfile(offsets):
         print(f"WARNING: {offsets} missing: no slide offset in the metadata")
+    display_ranges(args, region, src, odir)
     return "converted"
 
 
@@ -132,6 +152,9 @@ def main():
     ap.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 0)) or None)
     ap.add_argument("--force", action="store_true", help="convert again even if done")
     ap.add_argument("--no-verify", action="store_true", help="skip the pixel comparison with the crop")
+    ap.add_argument("--no-display-ranges", action="store_true",
+                    help="do not write <unique_region>.display.json (QuPath display ranges, 10th / 99.95th percentile "
+                         "per channel; also added to regions already done that have none)")
     args = ap.parse_args()
 
     if os.path.realpath(args.out_root) == os.path.realpath(args.crops):

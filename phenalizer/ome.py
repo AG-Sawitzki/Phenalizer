@@ -367,3 +367,49 @@ def verify(src, ome, names, pixel_size, shapes, colors=None, log=print):
             if not np.array_equal(ser.levels[0].pages[c].asarray(), page.asarray()):
                 raise ConversionError(f"{ome}: channel {c} ({names[c]}) differs from the crop")
     log(f"  verified: {len(names)} channels identical to the crop, metadata as written")
+
+
+# ---------------------------------------------------------------- display ranges for QuPath
+
+DISPLAY_SUFFIX = ".display.json"
+DISPLAY_LOW_PERCENTILE = 10.0
+DISPLAY_HIGH_PERCENTILE = 99.95
+
+
+def display_path(out_dir, unique_region):
+    return os.path.join(out_dir, unique_region + DISPLAY_SUFFIX)
+
+
+def channel_display_ranges(tif_path, names=None, low=DISPLAY_LOW_PERCENTILE, high=DISPLAY_HIGH_PERCENTILE, step=1):
+    """Display range per channel = (``low``, ``high``) percentile of the full-resolution pixels.
+
+    ``tif_path``: a region crop (page k = channel k) or a region OME-TIFF (level 0 of series 0). ``step`` > 1
+    reads every step-th row and column (faster; the 99.95th percentile is then less exact). Display only: the
+    pixel values are not changed. Returns a dict (written by ``write_display_ranges``).
+    """
+    import tifffile
+    with tifffile.TiffFile(tif_path) as tf:
+        pages = tf.series[0].pages if tf.is_ome else tf.pages
+        n = len(pages)
+        if names is not None and len(names) != n:
+            raise ConversionError(f"{tif_path}: {n} channels, {len(names)} names")
+        ch = []
+        for k in range(n):
+            a = pages[k].asarray()[::step, ::step]
+            lo, hi = np.percentile(a, [low, high])
+            if hi <= lo:                      # a flat channel: keep a non-empty range
+                hi = lo + 1
+            ch.append({"index": k, "name": names[k] if names else f"C{k + 1}",
+                       "min": float(lo), "max": float(hi), "dtype_max": float(np.iinfo(a.dtype).max) if a.dtype.kind in "ui" else None})
+    return {"source": os.path.abspath(tif_path), "low_percentile": float(low), "high_percentile": float(high),
+            "step": int(step), "channels": ch,
+            "note": "QuPath display range per channel (display only); applied by tools/qupath/create_projects.groovy "
+                    "to new images and by tools/qupath/apply_display_ranges.groovy to existing ones"}
+
+
+def write_display_ranges(out_dir, unique_region, ranges):
+    path = display_path(out_dir, unique_region)
+    with open(path + ".part", "w") as f:
+        json.dump({"unique_region": unique_region, **ranges}, f, indent=1)
+    os.replace(path + ".part", path)
+    return path

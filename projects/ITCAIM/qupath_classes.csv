@@ -1,0 +1,14 @@
+# ITCAIM (mouse lung): QuPath annotation classes (tools/qupath/create_projects.groovy CLASSES_FILE;
+# phenalizer/annotations.py read_class_scheme). Row order within a layer = overlap rule (first wins).
+# integrity:tear is the only line class. cut_graph: yes = the hop graph (phenalizer/hops.py) does not cross.
+# airway / vessel / alveolar = the LUMEN or air space (wand tool); bronchus = the bronchial wall.
+layer,label,color_rgb_hex,draw,cut_graph,description
+integrity,tear,FFFFFF,line,no,tear through the tissue: polyline drawn past the tissue edge on both ends
+architecture,airway,00C8FF,area,yes,airway lumen (air space of bronchi/bronchioles; wand tool)
+architecture,vessel,EA5451,area,yes,vessel lumen (blood space; wand tool)
+architecture,bronchus,9D7220,area,no,bronchial wall (epithelium and wall around an airway lumen)
+architecture,alveolar,009AA9,area,yes,alveolar air space (no tissue signal; wand tool)
+lymphoid,BALT,7876B6,area,no,bronchus-associated lymphoid tissue
+lymphoid,lymphoid,FFB0AC,area,no,other lymphoid aggregates
+exclude,artifact,808080,area,no,"debris, antibody aggregates, out of focus: dropped from the analysis"
+background,auto,C8C8C8,area,yes,"glass / air: no tissue signal in any channel (tools/background_mask.py, imported with import_objects.groovy; correct by hand)"

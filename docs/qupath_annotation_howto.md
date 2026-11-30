@@ -37,18 +37,41 @@ images are, so a project made on another computer does not find them.
 ## 3. Annotate
 
 The classes are already in the project (**Annotations** tab, class list). Every annotation needs a class.
+The class list comes from the project's `projects/<name>/qupath_classes.csv` (the table below is TopGut's;
+ITCAIM, mouse lung, has airway, vessel, bronchus, alveolar, BALT, lymphoid). `create_projects.groovy` takes
+the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop tool take it as `--classes`.
 
-| Layer | Class | What |
-|---|---|---|
-| 0 | `integrity: piece_01`, `piece_02`, … | each intact tissue piece, numbered 01, 02, … within the region |
-| 0 | `integrity: break` | tear, fold or missing tissue |
-| 1 | `architecture: lumen` | lumen (wand tool) |
-| 1 | `architecture: mucosa` | mucosa |
-| 1 | `architecture: submucosa` | submucosa |
-| – | `exclude: artifact` | debris, antibody aggregates, out of focus: dropped from the analysis |
+| Layer | Class | Draw as | What |
+|---|---|---|---|
+| integrity | `integrity: tear` | **line** | a tear through the tissue (see below) |
+| architecture | `architecture: lumen` | area | lumen (wand tool) |
+| architecture | `architecture: mucosa` | area | mucosa |
+| architecture | `architecture: submucosa` | area | submucosa |
+| architecture | `architecture: lymphoid` | area | lymphoid follicles / aggregates |
+| architecture | `architecture: muscularis` | area | muscularis (mucosae or propria) |
+| pathology | `pathology: adjacent_healthy` | area | adjacent healthy tissue |
+| pathology | `pathology: intestinal_metaplasia` | area | intestinal metaplasia |
+| pathology | `pathology: dysplasia` | area | dysplasia |
+| pathology | `pathology: carcinoma` | area | carcinoma |
+| niche | `niche: perivascular` | area | perivascular niche (around vessels) |
+| exclude | `exclude: artifact` | area | debris, antibody aggregates, out of focus: dropped from the analysis |
 
-* The two layers are drawn independently and may overlap. A mucosa area lies inside an intact piece;
-  that is expected.
+* **Tears:** draw a line along the tear with the **polyline tool**, and let it start and end **outside the
+  tissue**, beyond its edge. The cells are split along the tear lines, and the pieces are numbered
+  automatically; you do not draw the pieces. Without a tear line the whole region is one piece, however
+  sparse the cells are. Each line end is continued straight until the image edge or another tear line,
+  so a line that stops just past the tissue edge still cuts; if that continuation runs through cells,
+  it is reported (the line probably ends too early). Folds or missing tissue: mark the area as
+  `exclude: artifact`.
+* The layers are drawn independently and may overlap: a lymphoid follicle lies inside mucosa, a
+  dysplasia area spans mucosa and submucosa, a perivascular niche lies in submucosa. That is expected. Within one layer, areas should not
+  overlap; where they do, the cell gets the label that ranks first
+  (architecture: lumen > lymphoid > mucosa > submucosa > muscularis; pathology: carcinoma > dysplasia >
+  intestinal metaplasia > adjacent healthy).
+* `background: auto` (if present) is computed, not drawn: glass and air with no signal in any channel. Correct it
+  where it is wrong (brush with Alt removes, brush adds), but don't redraw it; lumens with blood or mucus are
+  not in it and still need `architecture` areas.
+* Draw only what you are sure of. Cells outside every area of a layer get no label for that layer.
 * Lumen with the **wand tool**: pick a channel combination where the
   lumen stands out (e.g. DAPI + Pan-Cytokeratin + E-cadherin).
 * To set a class, select the annotation, choose the class in the list, then **Set class**. Or set the
@@ -57,7 +80,8 @@ The classes are already in the project (**Annotations** tab, class list). Every 
   Tell whoever sent you this guide, so it gets added to the script for everyone.
 * Save often (**Ctrl+S**).
 * Channels: **View > Brightness/Contrast** (Shift+C) to show or hide channels and set their display
-  range. This only changes the display, never the data.
+  range. This only changes the display, never the data. The projects come with a range per channel
+  already set (10th to 99.95th percentile of that region's pixels); change it freely.
 
 ## 4. Export the annotations
 
