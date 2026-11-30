@@ -144,7 +144,8 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored):
         "   Tears: polyline from outside the tissue to outside the tissue. All other classes: areas",
         "   (brush, wand, polygon). Save often (Ctrl+S; QuPath saves per image).",
         f"4. Fill metadata_template.csv for the regions you annotated; save it as metadata_{tag}.csv",
-        "   (do not change qptiff_file, region, unique_region; Excel is fine).",
+        "   Columns: tissue_type, seg_category, region_type (data or control); leave a cell empty if unsure.",
+        "   Do not change qptiff_file, region, unique_region. Your own extra columns are welcome. Excel is fine.",
         "5. Export: with the project open, Script editor > export_annotations.groovy > Run (NOT 'Run for project').",
         f"   It writes {proj}/{stem}/annotations_geojson/ (one .geojson per region + export_summary.csv).",
         "   Read the warnings at the end (e.g. an annotation without a class), fix, save, export again.",
@@ -265,9 +266,15 @@ def main():
         meta = mmt.template([os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX)])   # this slide's offsets only
         if os.path.exists(meta_out):
             old = pd.read_csv(meta_out, dtype=str, keep_default_na=False)
-            if not old[["unique_region"]].equals(meta[["unique_region"]].astype(str)):
-                raise TrialError(f"{meta_out} exists with other regions; not overwritten (it may hold entries)")
-            print(f"{meta_out}: kept (same regions)")
+            filled = [c for c in old.columns if c not in mmt.KEY_COLUMNS and (old[c].str.strip() != "").any()]
+            if list(old.columns) == list(meta.columns) and old["unique_region"].tolist() == meta["unique_region"].tolist():
+                print(f"{meta_out}: kept (same regions and columns)")
+            elif filled:
+                raise TrialError(f"{meta_out} has entries in {filled} but other regions or columns than the template; "
+                                 "not overwritten")
+            else:          # still empty, only the columns or regions changed: write the current template
+                mmt.write(meta, meta_out, force=True)
+                changed.append("metadata_template.csv (new columns)")
         else:
             mmt.write(meta, meta_out)
             changed.append("metadata_template.csv")

@@ -84,6 +84,27 @@ class TemplateTest(unittest.TestCase):
             mmt.write(df, out)
         mmt.write(df, out, force=True)
 
+    def test_columns_and_check(self):
+        self.assertEqual(mmt.DEFAULT_COLUMNS, ["tissue_type", "seg_category", "region_type"])
+        out = os.path.join(self.d, "metadata_template.csv")
+        mmt.write(mmt.template(self.paths), out)
+        self.assertEqual(mmt.check(out), [])                                    # empty is fine
+        t = pd.read_csv(out, dtype=str, keep_default_na=False)
+        t.loc[0, "region_type"] = "control"
+        t.loc[1, "region_type"] = "tumour"
+        t.loc[2, "tissue_type"] = "colon"
+        t.to_csv(out, index=False)
+        problems = mmt.check(out)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("tumour", problems[0])
+        meta = read_metadata(out)
+        self.assertEqual(meta.loc[0, "region_type"], "control")
+        self.assertEqual(meta.loc[2, "tissue_type"], "colon")
+        t.loc[1, "region_type"] = "data"
+        t.loc[3, "unique_region"] = "WRONG"
+        t.to_csv(out, index=False, sep=";")
+        self.assertTrue(any("WRONG" in p for p in mmt.check(out)))
+
     def test_bad_region_name(self):
         p = os.path.join(self.d, "OTHER_TMA3_x" + mmt.OFFSETS_SUFFIX)
         pd.DataFrame([dict(region="WRONG_reg001", x=0, y=0, w=1, h=1)]).to_csv(p, index=False)

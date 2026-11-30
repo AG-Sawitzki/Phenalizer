@@ -106,9 +106,19 @@ Open `metadata_template.csv` (Excel is fine) and fill in the empty columns for t
 open in QuPath. The image name in QuPath is the `unique_region` column; `region` is the number on the
 region map.
 
-* Don't change `qptiff_file`, `region` or `unique_region`, and don't rename or delete columns. Leave a cell
-  empty if you don't know the value.
+The columns to fill in:
+
+| Column | What |
+|---|---|
+| `tissue_type` | the tissue of the region, in your words (e.g. colon, stomach, lymph node) |
+| `seg_category` | the segmentation category of the region |
+| `region_type` | `data` (a region for the analysis) or `control` (a control tissue); nothing else |
+
+* Don't change `qptiff_file`, `region` or `unique_region`, and don't rename or delete these columns. Leave a
+  cell empty if you don't know the value. You may add your own columns (e.g. biological ones) after them.
 * Save as CSV (comma or semicolon separated, both work) under the name `metadata_TMA5.csv`.
+* We check the file with `python tools/make_metadata_template.py --check metadata_TMA5.csv` (wrong
+  `region_type` values, changed region names).
 
 ## 5. Export the annotations
 
