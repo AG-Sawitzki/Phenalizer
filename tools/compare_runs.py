@@ -17,6 +17,8 @@ Usage
     --no-hash   compare region TIFFs by size only (faster)
     --new-h5ad  clustered AnnData of the new run (notebook 04), to compare cluster labels
     --old-h5ad  clustered AnnData of the old run
+    --masks     also compare the Mesmer masks (seg_output_<region>.pickle in 04_Mesmer_segmentation_results,
+                under 02_segmentation/ or next to it); slow, the pickles hold the whole region image
 
 Needs numpy and pandas (run it in the spacec environment).
 """
@@ -61,6 +63,47 @@ def files(folder, ending, pattern):
     return {key(p): p for p in glob.glob(os.path.join(folder, f"*{ending}")) if pattern in os.path.basename(p)}
 
 
+def find_pickles(root, pattern):
+    for d in (os.path.join(root, "02_segmentation", "04_Mesmer_segmentation_results"),
+              os.path.join(root, "04_Mesmer_segmentation_results")):
+        found = {os.path.basename(p)[len("seg_output_"):-len(".pickle")]: p
+                 for p in glob.glob(os.path.join(glob.escape(d), "seg_output_*.pickle")) if pattern in os.path.basename(p)}
+        if found:
+            return found
+    return {}
+
+
+def compare_masks(new, old, pattern):
+    """masks / masks_nuclei / masks_cytoplasm of every region in both runs: equal label images?"""
+    import pickle
+    pn, po = find_pickles(new, pattern), find_pickles(old, pattern)
+    print("pickles new/old:", len(pn), len(po), "| same set:", set(pn) == set(po))
+    if not pn or not po:
+        print("skipped: no seg_output pickles in both runs")
+        return False
+    ok_all = set(pn) == set(po)
+    for r in sorted(set(pn) - set(po)) + sorted(set(po) - set(pn)):
+        print("  only in one run:", r)
+    for r in sorted(set(pn) & set(po)):
+        with open(pn[r], "rb") as f:
+            x = pickle.load(f)
+        with open(po[r], "rb") as f:
+            y = pickle.load(f)
+        parts = []
+        for k in ("masks", "masks_nuclei", "masks_cytoplasm"):
+            a_, b_ = x.get(k), y.get(k)
+            if a_ is None and b_ is None:
+                continue
+            same = a_ is not None and b_ is not None and a_.shape == b_.shape and np.array_equal(a_, b_)
+            n = "" if same or a_ is None or b_ is None or a_.shape != b_.shape else f" ({int((a_ != b_).sum())} px differ)"
+            parts.append(f"{k} {'identical' if same else 'DIFFERENT' + n}")
+            ok_all &= bool(same)
+        m = re.search(r"reg\d+", r)
+        print(f"  {m.group(0) if m else r}: " + ", ".join(parts))
+        del x, y
+    return ok_all
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--new", required=True)
@@ -71,6 +114,7 @@ def main():
     ap.add_argument("--no-hash", action="store_true")
     ap.add_argument("--new-h5ad")
     ap.add_argument("--old-h5ad")
+    ap.add_argument("--masks", action="store_true")
     a = ap.parse_args()
     all_identical = True
 
@@ -116,6 +160,10 @@ def main():
         all_identical &= bool(res.identical.all()) and set(new_f) == set(old_f)
     else:
         print("skipped: no feature tables in both runs")
+
+    if a.masks:
+        print("\n=== 2b. Segmentation masks (seg_output pickles) ===")
+        all_identical &= compare_masks(a.new, a.old, a.pattern)
 
     print("\n=== 3. Preprocessed table (03) ===")
     name = "03_Metadata-mapped_pre-processed.csv"
