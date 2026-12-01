@@ -48,6 +48,7 @@ DEFAULTS = {
         "region_map": False,             # write <slide>_region_map.png and <slide>_region_offsets.csv
         "region_preview": False,         # after detection: <slide>_region_preview.png/.csv (boxes at padding)
         "merge_overlapping": False,      # merge regions whose crop boxes overlap (off: pieces stay apart)
+        "metadata_template": False,      # end of 01: <root_path>/metadata_template.csv from the region offsets
     },
     # asinh transform of raw intensities: arcsinh(raw / cf). Used by SPACEc's ArcSin in 03.1
     # (adata.X before z-scoring), the DAPI plots in 03.1/04 and asinh_layer_from_features.
@@ -191,6 +192,8 @@ def _check_and_merge(raw, path):
         raise SettingsError(f"{path}: tissue_extraction 'merge_overlapping: {te['merge_overlapping']}' must be true or false.")
     if not isinstance(te["region_preview"], bool):
         raise SettingsError(f"{path}: tissue_extraction 'region_preview: {te['region_preview']}' must be true or false.")
+    if not isinstance(te["metadata_template"], bool):
+        raise SettingsError(f"{path}: tissue_extraction 'metadata_template: {te['metadata_template']}' must be true or false.")
 
     seg = merged["segmentation"]
     versions = seg["versions"] or {}
