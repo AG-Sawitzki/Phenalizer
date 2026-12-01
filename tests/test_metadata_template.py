@@ -86,7 +86,7 @@ class TemplateTest(unittest.TestCase):
         mmt.write(df, out, force=True)
 
     def test_columns_and_check(self):
-        self.assertEqual(mmt.DEFAULT_COLUMNS, ["tissue_type", "seg_category", "region_type"])
+        self.assertEqual(mmt.DEFAULT_COLUMNS, ["tissue_type", "seg_model", "region_type"])
         out = os.path.join(self.d, "metadata_template.csv")
         mmt.write(mmt.template(self.paths), out)
         self.assertEqual(mmt.check(out), [])                                    # empty is fine

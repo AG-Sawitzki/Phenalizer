@@ -4,7 +4,9 @@
 
 a) Notebook 01 (``tissue_extraction.metadata_csv: true``; ``update_master``) creates it: one row per extracted
    region of every slide (from the ``<slide>_region_offsets.csv`` files), columns qptiff_file, region,
-   unique_region (a help for finding the region; 03.1 makes its own) and the empty MANAGED_COLUMNS. Next to it:
+   unique_region (a help for finding the region; 03.1 makes its own) and the MANAGED_COLUMNS (tissue_type,
+   seg_model, region_type), empty, or with settings.yaml's metadata section: its columns too, seg_model = the
+   round-1 segmenter ID (new_rows) in every row, and metadata_columns.txt (the column dictionary). Next to it:
    ``metadata_origin.json`` (01 made this file; its separator and encoding) and ``metadata_regions.csv``
    (every region's box on the slide: unique_region, x, y, w, h).
    A later 01 run adds new regions and missing managed columns, empty; a filled value or a row is never changed
@@ -33,15 +35,19 @@ import json
 import os
 import re
 import shutil
+import textwrap
 
 import pandas as pd
 
+from phenalizer import metadata as md
 from phenalizer.metadata import MANAGED_COLUMNS
 
 DEFAULT_COLUMNS = list(MANAGED_COLUMNS)
+LEGACY_COLUMNS = {"seg_category": "seg_model"}   # renamed 2026-12-01; an empty old column is dropped
+DICTIONARY_NAME = "metadata_columns.txt"         # the settings' metadata section, written next to metadata.csv
 KEY_COLUMNS = ["qptiff_file", "region", "unique_region", "tma"]
 DERIVED = ("unique_region", "tma")       # made from the keys: never added to the master, never merged
-ALLOWED = {"region_type": ("data", "control")}       # empty is allowed too (not filled in yet)
+ALLOWED = {"region_type": ("data", "control", "excluded")}   # without a metadata section; empty is allowed too
 OFFSETS_SUFFIX = "_region_offsets.csv"
 MASTER_NAME = "metadata.csv"
 ORIGIN_NAME = "metadata_origin.json"
@@ -53,6 +59,16 @@ REPORT_COLUMNS = ["unique_region", "column", "action", "master_value", "upload_v
 
 class SheetError(ValueError):
     """A metadata file that cannot be used as it is (nothing was written)."""
+
+
+def load_settings(path):
+    """Settings of ``path`` for the command-line tools (None without a path: no metadata checks)."""
+    if not path:
+        return None
+    os.environ["PHENALIZER_SETTINGS"] = os.path.abspath(path)   # phenalizer.settings loads it on import
+    from phenalizer.settings import Settings
+
+    return Settings(path)
 
 
 # ------------------------------------------------------------------------------------------ regions
@@ -182,9 +198,76 @@ def _origin(root):
         return json.load(f)
 
 
-def check(path):
+def drop_legacy(df, where):
+    """Drop renamed columns (seg_category -> seg_model) when they are empty; stop when one holds values."""
+    for old, new in LEGACY_COLUMNS.items():
+        if old in df.columns:
+            filled = df[old].astype(str).str.strip() != ""
+            if filled.any():
+                raise SheetError(f"{where}: column {old} has values ({df.loc[filled, old].unique().tolist()[:5]}), but it "
+                                 f"was renamed to {new} (a segmenter ID, e.g. mesmer_v1): move the values by hand, then "
+                                 f"delete the {old} column")
+            df = df.drop(columns=[old])
+    return df
+
+
+def _settings_columns(settings):
+    """(columns, {column: value for every row}) from the settings' metadata section; managed columns first."""
+    spec = md.metadata_spec(settings)
+    cols = DEFAULT_COLUMNS + [c for c in spec if c not in DEFAULT_COLUMNS]
+    return cols, {c: sp["new_rows"] for c, sp in spec.items() if sp.get("new_rows")}
+
+
+def dictionary_text(settings):
+    """metadata_columns.txt: what goes into each column (from the settings' metadata section)."""
+    spec = md.metadata_spec(settings)
+    lines = [f"metadata.csv columns of this project (settings.yaml: {settings.path}, section metadata)",
+             f"Written {datetime.date.today().isoformat()} by notebook 01 (phenalizer/metadata_sheet.py).",
+             "",
+             "qptiff_file, region   the key: slide and region number (do not change)",
+             "unique_region         a help for finding the region (<slide>_regNNN); not used for joining",
+             "Values must match an allowed value exactly (case and spaces count). Empty = not filled in yet.",
+             ""]
+    for col, sp in spec.items():
+        lines.append(col)
+        if sp["description"]:
+            lines += textwrap.wrap(sp["description"], 110, initial_indent="  what:          ",
+                                   subsequent_indent=" " * 17)
+        lines.append("  allowed:       " + ("free text" if sp["allowed"] is None else " | ".join(sp["allowed"])))
+        if sp.get("example"):
+            lines.append(f"  example:       {sp['example']}")
+        if sp.get("new_rows"):
+            lines.append(f"  written by 01: {sp['new_rows']} (into every row; change it per region when needed)")
+        if sp["required_before"]:
+            lines.append(f"  needed before: {sp['required_before']}")
+        if sp["read_by"]:
+            lines.append(f"  read by:       {', '.join(sp['read_by'])}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def write_dictionary(root, settings):
+    """<root>/metadata_columns.txt from the settings' metadata section (only if it changed). Path or None."""
+    if not md.metadata_spec(settings):
+        return None
+    path = os.path.join(root, DICTIONARY_NAME)
+    text = dictionary_text(settings)
+    body = lambda t: t.split("\n", 2)[2] if t.count("\n") >= 2 else t      # without the date line
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            if body(f.read()) == body(text):
+                return path
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".part", path)
+    return path
+
+
+def check(path, settings=None, partial=False):
     """Problems of a filled worksheet or metadata.csv (empty list = fine):
-    region not a plain whole number (e.g. "7.0" or a date after Excel), values outside ALLOWED, unique_region
+    region not a plain whole number (e.g. "7.0" or a date after Excel), values outside ALLOWED (or, with
+    ``settings`` that have a metadata section, everything phenalizer.metadata.validation_problems finds), a
+    renamed column with values (seg_category), unique_region
     not qptiff_file + _reg + region, regions listed twice; for a metadata.csv made by 01: a separator or encoding
     other than the one 01 wrote (saved by Excel in another format)."""
     try:
@@ -197,8 +280,9 @@ def check(path):
         return problems
     keys = _keys(raw)
     names = raw["unique_region"].str.strip() if "unique_region" in raw.columns else pd.Series([""] * len(raw))
+    spec = md.metadata_spec(settings)
     for col, allowed in ALLOWED.items():
-        if col in raw.columns:
+        if col in raw.columns and col not in spec:
             for i in raw.index[~raw[col].str.strip().isin(("",) + allowed)]:
                 problems.append(f"{names[i] or keys[i]}: {col} = {raw.at[i, col]!r} (allowed: {', '.join(allowed)} or empty)")
     problems += [f"row {i + 2}: unique_region {g!r} is not qptiff_file + _reg + region ({k!r})"
@@ -210,6 +294,11 @@ def check(path):
     if org and (org.get("sep"), org.get("encoding")) != (sep, enc):
         problems.append(f"saved as separator {sep!r}, encoding {enc} (01 wrote {org.get('sep')!r}, "
                         f"{org.get('encoding')}): saved by Excel in another format? It is kept as it is now.")
+    try:
+        raw = drop_legacy(raw, path)
+    except SheetError as e:
+        problems.append(str(e))
+    problems += md.validation_problems(raw, settings, partial=partial)
     return problems
 
 
@@ -233,7 +322,7 @@ def worksheet(stem, offsets_path, master, columns=DEFAULT_COLUMNS):
     _stop_if_renumbered(os.path.dirname(os.path.abspath(master)), [offsets_path])
     regions = template([offsets_path], columns)
     regions = regions[regions.qptiff_file == stem].astype(str)
-    src = read_sheet(master)[0]
+    src = drop_legacy(read_sheet(master)[0], master)
     src = src.assign(qptiff_file=src["qptiff_file"].str.strip())
     rows = src[src.qptiff_file == stem].copy()
     rows["unique_region"] = _keys(rows) if len(rows) else []
@@ -378,7 +467,7 @@ def _counts(report):
                 added_columns=int(n.get("added_column", 0)), added_rows=int(n.get("added_row", 0)))
 
 
-def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
+def update_master(root, offsets_paths, columns=None, now=None, settings=None):
     """Notebook 01's step: create or update <root>/metadata.csv from the region offsets. Returns a dict with
     ``note`` (one line to print) and what was written (master_written, backup, report, missing).
 
@@ -386,15 +475,23 @@ def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
       metadata_regions.csv; values of an old metadata_template.csv are taken over;
     * metadata.csv made by 01 (origin file): new regions and missing managed columns added, empty;
     * hand-made metadata.csv (no origin file): nothing written; ``missing`` lists the regions it lacks.
-    A region with the same number but another box than recorded stops (SheetError), as does a lost master."""
+    A region with the same number but another box than recorded stops (SheetError), as does a lost master.
+
+    ``settings`` with a metadata section: its columns are added too, every empty cell of a column with a new_rows
+    value (seg_model: the round-1 segmenter ID) gets that value (a filled one is never changed), a renamed empty
+    column (seg_category) is dropped, values that break the section are listed as warnings, and
+    metadata_columns.txt is written next to metadata.csv (``dictionary`` in the result)."""
     master = os.path.join(root, MASTER_NAME)
+    scols, fill = _settings_columns(settings)
+    columns = columns or scols
     origin_path, side = os.path.join(root, ORIGIN_NAME), os.path.join(root, REGIONS_NAME)
     if not offsets_paths:
         raise SheetError("no <slide>_region_offsets.csv (region_map: true writes them)")
     new = template(offsets_paths, columns)
     now = now or datetime.datetime.now()
     stamp = now.strftime("%Y%m%d-%H%M")
-    res = dict(master_written=False, backup=None, report=None, missing=[], warnings=[])
+    res = dict(master_written=False, backup=None, report=None, missing=[], warnings=[],
+               dictionary=write_dictionary(root, settings))
     org = _origin(root)
     if os.path.exists(master) and org is None:
         have = set(_keys(read_sheet(master)[0]))
@@ -415,7 +512,7 @@ def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
             legacy = os.path.join(root, LEGACY_TEMPLATE)
             if os.path.exists(legacy):          # values someone typed into the old template are not lost
                 old = read_sheet(legacy)[0]
-                old = old[[c for c in old.columns if c != "tma"]]
+                old = drop_legacy(old[[c for c in old.columns if c != "tma"]], legacy)
                 base, rep2 = merge(base.astype(str), old)
                 report = pd.concat([report, rep2], ignore_index=True)
                 res["warnings"].append(f"{LEGACY_TEMPLATE} is no longer used: its values were taken over, delete it")
@@ -423,6 +520,9 @@ def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
         else:
             base, sep, enc = read_sheet(master)
             seen = _stat(master)
+            gone = [c for c in LEGACY_COLUMNS if c in base.columns]
+            base = drop_legacy(base, master)
+            res["warnings"] += [f"column {c} (empty) dropped: renamed to {LEGACY_COLUMNS[c]}" for c in gone]
             if (org.get("sep"), org.get("encoding")) != (sep, enc):
                 res["warnings"].append(f"{MASTER_NAME} is now separator {sep!r}, {enc} (01 wrote {org.get('sep')!r}, "
                                        f"{org.get('encoding')}); kept as it is now")
@@ -435,8 +535,21 @@ def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
                     res["warnings"].append(f"unique_region not qptiff_file + _reg + region (not used): {wrong[:3]}")
             base, report = merge(base, new[[c for c in new.columns if c != "tma"]].astype(str))
             report = report[report.action != "filled"]          # the offsets carry no values
+            removed = pd.DataFrame([dict(unique_region="", column=c, action="removed_column", master_value="",
+                                         upload_value="") for c in gone], columns=REPORT_COLUMNS)
+            report = pd.concat([removed, report], ignore_index=True) if gone else report
+        filled = []
+        for c, v in fill.items():
+            empty = base[c].astype(str).str.strip() == ""
+            for k in [k for k, e in zip(_keys(base), empty) if e]:
+                filled.append(dict(unique_region=k, column=c, action="filled", master_value="", upload_value=v))
+            base.loc[empty, c] = v
+        if filled:
+            report = pd.concat([report, pd.DataFrame(filled, columns=REPORT_COLUMNS)], ignore_index=True)
+        res["warnings"] += [f"against settings.yaml: {p}" for p in md.validation_problems(base, settings)[:10]]
         n = _counts(report)
-        if seen is None or n["added_rows"] or n["added_columns"]:
+        changed = n["added_rows"] or n["added_columns"] or n["filled"] or (report.action == "removed_column").any()
+        if seen is None or changed:
             res["backup"] = _write_master(master, base, sep, enc, stamp, seen)
             res["master_written"] = True
         recorded = pd.read_csv(side) if os.path.exists(side) else pd.DataFrame(columns=["unique_region"] + BOX)
@@ -453,6 +566,7 @@ def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
             res["report"] = _report(root, "01", stamp, report, "notebook 01 (region offsets)")
     gone = sorted(set(_keys(base)) - set(new.unique_region))
     what = ("created" if seen is None else f"{n['added_rows']} regions and {n['added_columns']} columns added"
+            + (f", {n['filled']} cells filled from settings.yaml" if n["filled"] else "")
             if res["master_written"] else "unchanged")
     res["note"] = (f"{master}: {what} ({len(base)} regions)"
                    + (f"; {len(gone)} rows have no offsets row (kept): {gone[:5]}" if gone else "")
@@ -460,17 +574,17 @@ def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
     return res
 
 
-def merge_upload(master, upload, stem, tag, offsets_path=None, now=None):
+def merge_upload(master, upload, stem, tag, offsets_path=None, now=None, settings=None):
     """Check ``upload`` (a filled worksheet of slide ``stem``) and merge it into ``master`` (backed up first).
     Nothing is written when the check fails or the slide's regions were renumbered. The master is written only
     when something changes. Returns a dict: filled, conflicts, added_columns, added_rows, backup, report,
-    master_written."""
+    master_written. ``settings`` with a metadata section: the upload is validated against it first."""
     if not os.path.exists(master):
         raise SheetError(f"no {master} to merge into (notebook 01 with tissue_extraction.metadata_csv: true makes it)")
-    problems = check(upload)
+    problems = check(upload, settings, partial=True)
     if problems:
         raise SheetError(f"{upload}: not merged, fix it first:\n  " + "\n  ".join(problems))
-    sheet, _, _ = read_sheet(upload)
+    sheet = drop_legacy(read_sheet(upload)[0], upload)
     sheet = sheet.assign(qptiff_file=sheet["qptiff_file"].str.strip())
     other = sorted(set(sheet.qptiff_file) - {stem})
     if other:
