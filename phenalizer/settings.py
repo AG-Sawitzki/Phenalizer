@@ -118,8 +118,17 @@ DEFAULTS = {
     },
     # Accepted but not checked yet; the annotation notebook comes later.
     "annotation": {},
+    # The metadata.csv columns of the project (data dictionary), one entry per column; {} = no checks (as before).
+    # Per column: description, read_by, required_before (segmentation_round2 | preprocessing | clustering),
+    # allowed: [values] or free_text: true, example, new_rows (value notebook 01 writes into every row).
+    # seg_model: no allowed list; allowed = the segmentation version names (+ registered model IDs, later);
+    # new_rows defaults to segmentation.active. See Settings.metadata_spec and phenalizer.metadata.validate.
+    "metadata": {},
 }
 _UNCHECKED = {"annotation"}
+_FREE_KEYS = {"metadata"}          # sections whose keys are names (columns), checked by _check_metadata
+_METADATA_KEYS = {"description", "read_by", "required_before", "allowed", "free_text", "example", "new_rows"}
+SEG_MODEL = "seg_model"
 _PDO_METHODS = ("watershed", "graph")
 _NORMALISATION_METHODS = ("legacy", "zscore", "none")
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
@@ -160,7 +169,7 @@ def _check_and_merge(raw, path):
             continue
         if not isinstance(values, dict):
             raise SettingsError(f"{path}: section '{section}' must contain 'key: value' lines.")
-        if section not in _UNCHECKED:
+        if section not in _UNCHECKED | _FREE_KEYS:
             bad = sorted(set(values) - set(DEFAULTS[section]))
             if bad:
                 raise SettingsError(
@@ -257,6 +266,8 @@ def _check_and_merge(raw, path):
         )
     cl["run_label"] = label
 
+    merged["metadata"] = _check_metadata(merged, path)
+
     cf = merged["asinh"]["cf"]
     if isinstance(cf, bool) or not isinstance(cf, (int, float)) or not cf > 0:
         raise SettingsError(f"{path}: asinh 'cf: {cf}' must be a positive number (the cofactor, e.g. 150).")
@@ -297,6 +308,82 @@ def _check_and_merge(raw, path):
     return merged
 
 
+def seg_model_ids(merged):
+    """The segmenter IDs a region's seg_model may name: the segmentation version names of settings.yaml.
+    Trained models (e.g. seg_epith_v001) are to be added here from the model registry once it exists."""
+    return [str(v) for v in (merged["segmentation"]["versions"] or {})]
+
+
+def _check_metadata(merged, path):
+    """Check the metadata section and resolve it: {column: spec} with ``allowed`` a tuple of strings (None for
+    free text) and ``read_by`` a list; seg_model gets its allowed IDs and its new_rows value (segmentation.active
+    if not given). clustering.subset / exclude values of a checked column must be allowed values."""
+    from phenalizer.metadata import METADATA_STAGES
+
+    section = merged["metadata"] or {}
+    out = {}
+    for col, spec in section.items():
+        col = str(col)
+        where = f"{path}: metadata column '{col}'"
+        if not isinstance(spec, dict):
+            raise SettingsError(f"{where} must contain 'key: value' lines (description, allowed, ...).")
+        bad = sorted(set(spec) - _METADATA_KEYS)
+        if bad:
+            raise SettingsError(f"{where}: unknown key(s) {bad}. Known: {sorted(_METADATA_KEYS)}")
+        spec = dict(spec)
+        stage = spec.get("required_before")
+        if stage is not None and stage not in METADATA_STAGES:
+            raise SettingsError(f"{where}: required_before '{stage}' must be one of {list(METADATA_STAGES)} (or left out).")
+        spec["required_before"] = stage
+        read_by = spec.get("read_by") or []
+        spec["read_by"] = [str(r) for r in (read_by if isinstance(read_by, (list, tuple)) else [read_by])]
+        spec["description"] = str(spec.get("description") or "").strip()
+        free = spec.get("free_text", False)
+        if not isinstance(free, bool):
+            raise SettingsError(f"{where}: free_text must be true or false.")
+        if col == SEG_MODEL:
+            if "allowed" in spec or free:
+                raise SettingsError(f"{where}: no allowed list and no free_text: its allowed values are the "
+                                    f"segmentation version names {seg_model_ids(merged)}.")
+            allowed = tuple(seg_model_ids(merged))
+            if not allowed:
+                raise SettingsError(f"{where}: settings.yaml has no segmentation versions, so no segmenter ID exists "
+                                    "for seg_model (add a version under segmentation: versions:).")
+            if spec.get("new_rows") is None:
+                spec["new_rows"] = merged["segmentation"]["active"]
+            if str(spec["new_rows"]).strip().lower() == "default":
+                raise SettingsError(f"{where}: new_rows must be an explicit versioned name (e.g. mesmer_v1), "
+                                    "not 'default'.")
+        else:
+            given = spec.get("allowed")
+            if free and given is not None:
+                raise SettingsError(f"{where}: either allowed: [...] or free_text: true, not both.")
+            if not free and not given:
+                raise SettingsError(f"{where}: needs allowed: [value, value] or free_text: true.")
+            if given is not None and not isinstance(given, (list, tuple)):
+                raise SettingsError(f"{where}: allowed must be a list, e.g. [data, control, excluded].")
+            allowed = None if free else tuple(str(v) for v in given)
+        spec["allowed"] = allowed
+        spec["free_text"] = allowed is None
+        for key in ("example", "new_rows"):
+            v = spec.get(key)
+            if v is None:
+                continue
+            spec[key] = str(v)
+            if allowed is not None and spec[key] not in allowed:
+                raise SettingsError(f"{where}: {key} '{v}' is not one of the allowed values {list(allowed)}.")
+        out[col] = spec
+    cl = merged["clustering"]
+    for key in ("subset", "exclude"):
+        for col, vals in cl[key].items():
+            allowed = (out.get(col) or {}).get("allowed")
+            bad = [str(v) for v in vals if allowed is not None and str(v) not in allowed]
+            if bad:
+                raise SettingsError(f"{path}: clustering.{key} {col}: {bad} are not allowed values of the metadata "
+                                    f"column '{col}' (allowed: {list(allowed)}).")
+    return out
+
+
 class Settings:
     """The loaded settings. Behaves like a dictionary of sections, plus a few helpers."""
 
@@ -332,6 +419,15 @@ class Settings:
         Optional steps such as organoid finding (``pdo``) run only when their section is present.
         """
         return section in self.sections_given
+
+    def metadata_spec(self):
+        """{column: spec} of the metadata section (empty: no metadata checks). spec: description, read_by,
+        required_before, allowed (tuple, None = free text), free_text, example, new_rows."""
+        return self.data["metadata"] if self.has_section("metadata") else {}
+
+    def seg_model_ids(self):
+        """The IDs a region's seg_model may name (segmentation versions; registry IDs once a registry exists)."""
+        return seg_model_ids(self.data)
 
     # ---- general -------------------------------------------------------------------
     def output_name(self, name):
