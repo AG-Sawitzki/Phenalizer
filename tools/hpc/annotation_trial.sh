@@ -1,7 +1,7 @@
 #!/bin/bash
 # QuPath annotation trial on the HPC, one TMA at a time. Run from the worktree root on a login node:
 #
-#   bash tools/hpc/annotation_trial.sh metadata              all-slide template -> $PROJECT_ROOT/metadata_template.csv (update)
+#   bash tools/hpc/annotation_trial.sh metadata              create/extend $PROJECT_ROOT/metadata.csv (= end of notebook 01)
 #   bash tools/hpc/annotation_trial.sh prepare  TMA5         download/ upload/ lists/: map, TMA5_metadata.csv, scripts, README
 #   bash tools/hpc/annotation_trial.sh estimate TMA5         size and free space before converting
 #   bash tools/hpc/annotation_trial.sh submit   TMA5         SLURM array, one task per region not done yet
@@ -36,10 +36,10 @@ OME=(python "$WT/tools/region_to_ome.py" --crops "$CROPS_DIR" --qptiff-dir "$QPT
 case $cmd in
 metadata)
     [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf"; exit 1; }
-    python "$WT/tools/make_metadata_template.py" --crops "$CROPS_DIR" --out "$PROJECT_ROOT/metadata_template.csv" ;;
+    python "$WT/tools/metadata_sheet.py" master --crops "$CROPS_DIR" --root "$PROJECT_ROOT" ;;
 prepare)
     [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf"; exit 1; }
-    "${PREP[@]}" prepare "${COMMON[@]}" --master "$PROJECT_ROOT/metadata.csv" --template "$PROJECT_ROOT/metadata_template.csv" ;;
+    "${PREP[@]}" prepare "${COMMON[@]}" --master "$PROJECT_ROOT/metadata.csv" ;;
 estimate)
     "${OME[@]}" --region-list "$TRIAL/lists/ome_$tma.txt" --estimate ;;
 submit)
@@ -82,7 +82,7 @@ copy-uploads)
     if [ -f "$sheet" ]; then
         [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf: not merged"; exit 1; }
         python "$WT/tools/metadata_sheet.py" merge --tma "$tma" --crops "$CROPS_DIR" --upload "$sheet" \
-            --master "$PROJECT_ROOT/metadata.csv" --template "$PROJECT_ROOT/metadata_template.csv" | tee -a "$DEST/copy_log.txt"
+            --root "$PROJECT_ROOT" | tee -a "$DEST/copy_log.txt"
         exit "${PIPESTATUS[0]}"
     else
         echo "no upload/${tma}_metadata.csv: metadata.csv not touched"
