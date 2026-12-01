@@ -82,9 +82,9 @@ segmentation:
   nuclei_channel: DAPI
   diameter: null             # Mesmer default: estimated by the model
   preview_region: null       # region for the membrane preview in 02.1; null = the first region TIFF
-  active: v1
+  active: mesmer_v1
   versions:
-    v1:
+    mesmer_v1:
       note: "round 1: last tuned set of the project's own 02.1 (20261012, tuned on TMA2 reg030 of the old numbering)"
       global_threshold: [0.5, 0.990]
       membrane:                 # channel: [low percentile, high percentile, weight]
