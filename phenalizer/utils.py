@@ -1222,6 +1222,7 @@ def batch_segment_pickle_plot_then_store(
     subsamples_dpi=300,
     threshold_combined_membrane_precentile=99.0,
     use_combined_membrane_threshold=True,
+    patch_before_first=False,
 ):
     """
     Batch-segment tif ROIs and process each ROI in this strict order:
@@ -1262,6 +1263,11 @@ def batch_segment_pickle_plot_then_store(
     use_combined_membrane_threshold : bool
         If True, clip the combined membrane signal to the chosen percentile range
         and normalize within it. If False, fall back to max-based normalization.
+    patch_before_first : bool
+        False (default, the notebook so far): this function installs its membrane combination only after the
+        first region is segmented, so the first region is segmented with whatever ``combine_channels`` SPACEc has
+        at that moment (in notebook 02.1: the patch cell's version, without the global threshold). True: install
+        it before the first region, so every region is segmented with the same combination (tools/segment_regions.py).
 
     Returns
     -------
@@ -1341,6 +1347,17 @@ def batch_segment_pickle_plot_then_store(
         )
         return image_dict
 
+    import spacec.plotting._segmentation as plot_seg_module
+    import spacec.tools._segmentation as tools_seg_module
+
+    def install_combine():
+        sp._shared.segmentation.combine_channels = combine_channels_with_clipping
+        tools_seg_module.combine_channels = combine_channels_with_clipping
+        plot_seg_module.combine_channels = combine_channels_with_clipping
+
+    if patch_before_first:
+        install_combine()
+
     #seg_outputs = {}
     total_rois = len(tif_files)
     progress_bar = tqdm(total=total_rois, unit="ROI")
@@ -1377,12 +1394,7 @@ def batch_segment_pickle_plot_then_store(
 
         # 3) Plot/export masks for the current ROI.
         # Keep plotting aligned with whichever combine_channels implementation is active.
-        import spacec.plotting._segmentation as plot_seg_module
-
-        sp._shared.segmentation.combine_channels = combine_channels_with_clipping
-        seg_module = __import__("spacec.tools._segmentation", fromlist=["combine_channels"])
-        seg_module.combine_channels = combine_channels_with_clipping
-        plot_seg_module.combine_channels = combine_channels_with_clipping
+        install_combine()
 
         overlay_data, rgb_images = sp.pl.show_masks(
             seg_output=seg_output,
