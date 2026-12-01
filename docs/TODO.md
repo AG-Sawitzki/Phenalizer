@@ -125,7 +125,7 @@
   estimated were matched by sha256): every old crop is reproduced byte for byte under its new number.
   Exceptions, as expected: TMA5 page 91 (old: all 0 in all 44 regions; new: real signal, only tile 3247 in
   reg016 zeroed) and TMA10 regions without an old crop (old run: 6 of 35).
-  Old -> new numbers per slide: `$RUN/compare_old_new.csv` on scratch (copy it before the purge).
+  Old -> new numbers per slide: `extractor_v2_run/compare/<TMA>_compare_old_new.csv` (work).
 - Still to do: the fragments (e.g. TMA4 4/5, TMA9 29/30). (TMA2, staging + verified handover: done, below.)
 - Overlapping crops (region preview, padding 0, 2026-11-27): TMA8 027/028 (027 = haze artefact, no tissue),
   TMA9 029/030 (speck), TMA10 022/023 (broken-off piece of 022, real tissue). Kept separate on purpose (no
@@ -146,11 +146,17 @@
   without any message; the tile reader would have logged it. Old TMA2 crops deleted afterwards.
 - Old crops: all 409 removed from `qptiff/01_tissue_extract` (the 6 small files kept). Old -> new numbers of
   all 10 slides: `/data/cephfs-1/work/projects/sawitzki-topgut-pcf/extractor_v2_run/compare/`.
-- Handover of all 10 slides started 2026-11-27 (jobs 32227329-32227338, chained with afterok): ~1.94 TB into a
-  quota with ~2.38 TB free (handover_crops.py checks file-system free space, not the CephFS quota: check
-  `getfattr -n ceph.quota.max_bytes` / `ceph.dir.rbytes` on the project dir by hand).
-- Region previews: TMA2's was written by its extraction (code e778772) and goes over with the handover. The
-  other 9 slides were extracted before the preview existed: their previews are in
+- Handover DONE (2026-12-01): all 10 slides in `qptiff/01_tissue_extract` (cephfs-2), each with its manifest
+  `<slide>_handover.csv` (file, bytes, sha256). Files per slide (crops + region map + offsets; TMA2 also the
+  preview png/csv, TMA5 also the corrupt-tile log): TMA1 44, TMA2 50, TMA3 48, TMA4 46, TMA5 47, TMA6 43,
+  TMA7 48, TMA8 49, TMA9 49, TMA10 37. Copy jobs 32227329-32227338 and staging-delete jobs (`--delete-staging`,
+  re-verifies sha256 first) 32522067-32522076, all exit 0. Re-checked 2026-12-01 against the manifests (every
+  file present, size matches). Scratch `extractor_v2/` removed. Executed notebooks of pass 2:
+  `extractor_v2_run/extract_notebooks/` (work). ~1.94 TB used of the quota; handover_crops.py checks
+  file-system free space, not the CephFS quota: check `getfattr -n ceph.quota.max_bytes` / `ceph.dir.rbytes`
+  on the project dir by hand before a big copy.
+- Region previews: TMA2's was written by its extraction (code e778772) and is in `qptiff/01_tissue_extract`. The
+  other 9 slides were extracted before the preview existed: their previews are only in
   `extractor_v2_run/01_tissue_extract/` (detect run, work) and on D: `extractor_v2_test/previews/`.
 
 ## Metadata (phenalizer/metadata.py, 03.2_update_metadata)
