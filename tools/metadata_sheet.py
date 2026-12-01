@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Per-TMA metadata worksheets for the annotators, and the merge of a filled worksheet into metadata.csv.
+"""The live <root_path>/metadata.csv: create/extend it, cut a TMA's worksheet, merge a filled worksheet back.
 
-    # b) the slide's rows of the master (or of the template while there is no master yet)
-    python tools/metadata_sheet.py worksheet --tma TMA5 --crops <01_tissue_extract> \\
-        --master <root_path>/metadata.csv --template <root_path>/metadata_template.csv --out <download>/TMA5_metadata.csv
+    # a) what notebook 01 does at the end (tissue_extraction.metadata_csv: true), e.g. for slides extracted before
+    python tools/metadata_sheet.py master --crops <01_tissue_extract> --root <root_path>
 
-    # c) check a filled worksheet, back up the master, merge (fill empty cells, add columns; never overwrite)
-    python tools/metadata_sheet.py merge --tma TMA5 --crops <01_tissue_extract> \\
-        --master <root_path>/metadata.csv --template <root_path>/metadata_template.csv --upload <upload>/TMA5_metadata.csv
+    # b) the slide's rows of the master, as a copy to view and fill in
+    python tools/metadata_sheet.py worksheet --tma TMA5 --crops <01_tissue_extract> --root <root_path> --out <download>/TMA5_metadata.csv
 
-The merge writes ``metadata.csv.bak_<YYYYMMDD-HHMM>`` (only if the master changes) and the report
-``metadata_merge_<TMA>_<YYYYMMDD-HHMM>.csv`` next to the master. Exit code 1 if the worksheet fails the check
-(nothing written) or if there are conflicts (the master values were kept; the report lists them).
-Code: phenalizer/metadata_sheet.py.
+    # c) check a filled worksheet and merge it (fill empty cells, add columns/regions; never overwrite)
+    python tools/metadata_sheet.py merge --tma TMA5 --crops <01_tissue_extract> --root <root_path> --upload <upload>/TMA5_metadata.csv
+
+Every write of metadata.csv: lock, backup metadata.csv.bak_<YYYYMMDD-HHMM>, report
+metadata_merge_<TMA|01>_<YYYYMMDD-HHMM>.csv next to it. Exit code 1: check failed, slide renumbered, master
+changed meanwhile, or conflicts (master values kept; see the report). Code: phenalizer/metadata_sheet.py.
 """
 import argparse
 import os
@@ -25,32 +25,41 @@ from phenalizer import metadata_sheet as ms  # noqa: E402
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=("worksheet", "merge"))
-    ap.add_argument("--tma", required=True, help="slide tag: the slide whose name contains _<tag>_, e.g. TMA5")
+    ap.add_argument("action", choices=("master", "worksheet", "merge"))
     ap.add_argument("--crops", required=True, help="folder with <slide>_region_offsets.csv")
-    ap.add_argument("--master", required=True, help="<root_path>/metadata.csv (need not exist yet)")
-    ap.add_argument("--template", help="<root_path>/metadata_template.csv")
+    ap.add_argument("--root", required=True, help="root_path: metadata.csv and its sidecars")
+    ap.add_argument("--tma", help="worksheet/merge: the slide whose name contains _<tag>_, e.g. TMA5")
     ap.add_argument("--out", help="worksheet: where to write it")
     ap.add_argument("--upload", help="merge: the filled worksheet")
     a = ap.parse_args()
+    master = os.path.join(a.root, ms.MASTER_NAME)
     try:
+        if a.action == "master":
+            r = ms.update_master(a.root, ms.offsets_files(a.crops))
+            print(r["note"])
+            if r["report"]:
+                print(f"  report: {r['report']}" + (f"; backup: {r['backup']}" if r["backup"] else ""))
+            return 0
+        if not a.tma:
+            ap.error(f"{a.action} needs --tma")
         stem = ms.slide_of(a.crops, a.tma)
+        offsets = os.path.join(a.crops, stem + ms.OFFSETS_SUFFIX)
         if a.action == "worksheet":
             if not a.out:
                 ap.error("worksheet needs --out")
-            df, note = ms.worksheet(stem, os.path.join(a.crops, stem + ms.OFFSETS_SUFFIX), a.master, a.template)
+            df, note = ms.worksheet(stem, offsets, master)
             ms.write(df, a.out, force=True)
             print(f"{a.out}: {note}")
             return 0
         if not a.upload:
             ap.error("merge needs --upload")
-        r = ms.merge_upload(a.master, a.upload, stem, a.tma, a.template)
+        r = ms.merge_upload(master, a.upload, stem, a.tma, offsets)
     except ms.SheetError as e:
         print(f"ERROR: {e}")
         return 1
-    print(f"merged {a.upload} into {a.master} ({r['source']}): {r['filled']} cells filled, "
+    print(f"merged {a.upload} into {master}: {r['filled']} cells filled, "
           f"{r['added_columns']} columns and {r['added_rows']} regions added, {r['conflicts']} conflicts")
-    print(f"  backup: {r['backup'] or '(none: master unchanged or new)'}; master written: {r['master_written']}")
+    print(f"  backup: {r['backup'] or '(none: master unchanged)'}; master written: {r['master_written']}")
     print(f"  report: {r['report']}")
     if r["conflicts"]:
         print("  CONFLICTS: filled values in the master differ from the upload; the master values were kept.\n"

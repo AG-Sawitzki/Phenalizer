@@ -28,6 +28,11 @@ import numpy as np
 import pandas as pd
 
 KEYS = ("qptiff_file", "region")
+# Columns kept by read_metadata even when empty in every row: notebook 01 writes them empty into a new
+# metadata.csv (phenalizer/metadata_sheet.py). Kept, they are in uns["metadata_columns"] from the start, so a
+# value filled in later shows in 03.2 as a change "<empty> -> value", and an empty one used by
+# clustering.subset stops 03.1/03.2 instead of vanishing.
+MANAGED_COLUMNS = ("tissue_type", "seg_category", "region_type")
 EMPTY = "<empty>"
 PREPROCESSED_H5AD = "03_Metadata-mapped_pre-processed.h5ad"
 CLUSTER_PREFIXES = ("flowSOM", "leiden", "louvain")
@@ -46,20 +51,29 @@ def _clean_columns(df):
         .str.strip()
     )
     df = df.loc[:, ~df.columns.str.match(r"^Unnamed:\s*\d+$", na=False)]
-    df = df.dropna(axis=1, how="all")
-    return df
+    empty = [c for c in df.columns if df[c].isna().all() and c not in MANAGED_COLUMNS]
+    return df.drop(columns=empty)
+
+
+def _read_csv(path, sep=","):
+    """pd.read_csv in UTF-8 (BOM stripped from the names later), else cp1252 (Excel's plain 'CSV')."""
+    try:
+        return pd.read_csv(path, sep=sep)
+    except UnicodeDecodeError:
+        return pd.read_csv(path, sep=sep, encoding="cp1252")
 
 
 def read_metadata(path):
     """Read metadata.csv (comma or semicolon separated) and add ``unique_region``.
 
-    Columns: BOM and spaces stripped from the names, empty and 'Unnamed' columns dropped.
+    Columns: BOM and spaces stripped from the names, 'Unnamed' columns and columns empty in every row
+    dropped, except MANAGED_COLUMNS (kept empty). UTF-8 with or without BOM, or cp1252.
     ``qptiff_file`` is stripped, ``region`` becomes a 3-digit string ("7" -> "007") and
     ``unique_region`` = qptiff_file + "_reg" + region. Reading a table cleaned this way
     once more gives the same table.
     """
-    meta_comma = _clean_columns(pd.read_csv(path))
-    meta_semicolon = _clean_columns(pd.read_csv(path, sep=";"))
+    meta_comma = _clean_columns(_read_csv(path))
+    meta_semicolon = _clean_columns(_read_csv(path, sep=";"))
     required = set(KEYS)
     if required.issubset(meta_comma.columns):
         print("Loaded metadata as comma-separated CSV.")
@@ -82,7 +96,15 @@ def read_metadata(path):
             "metadata.csv has non-numeric region values. Bad rows:\n" + bad.to_string(index=False)
         )
     meta["region"] = region_num.astype(int).map(lambda x: f"{x:03d}")
-    meta["unique_region"] = (meta["qptiff_file"] + "_reg" + meta["region"]).astype(str).str.strip()
+    made = (meta["qptiff_file"] + "_reg" + meta["region"]).astype(str).str.strip()
+    if "unique_region" in meta.columns:   # in the file only as a help: never used for the join
+        given = meta["unique_region"].astype(str).str.strip()
+        bad = (given != made) & meta["unique_region"].notna() & (given != "")
+        if bad.any():
+            print(f"*** WARNING: {int(bad.sum())} row(s) have a unique_region that is not qptiff_file + _reg + region "
+                  f"(a hand-edit error?); qptiff_file + region are used: "
+                  f"{list(zip(given[bad], made[bad]))[:5]}")
+    meta["unique_region"] = made
     return meta
 
 
@@ -185,14 +207,32 @@ def _subset_columns(settings=None, adata=None):
     return cols
 
 
+def missing_subset_columns(settings=None, adata=None, columns=None):
+    """clustering.subset columns (settings.yaml, and those recorded in ``adata``) that are not in
+    ``columns`` (default: adata.obs). Empty list if there is nothing to check against."""
+    if columns is None:
+        if adata is None:
+            return []
+        columns = adata.obs.columns
+    return sorted(c for c in _subset_columns(settings, adata) if c not in set(columns))
+
+
 def check_empty_values(adata=None, settings=None, table=None, metadata_columns=None, empty=None):
     """List regions with empty metadata values; stop if a clustering.subset column is empty.
 
     Give either ``adata`` (its region table is used) or ``empty`` ({region: [columns]}).
     Returns {region: [columns]}. Raises MetadataError when a column used by
     ``clustering.subset`` (from ``settings`` or recorded in the file) is empty in any region,
-    because 04 would leave those cells out without a message.
+    because 04 would leave those cells out without a message, or when such a column is not in
+    ``adata.obs`` at all (e.g. dropped by read_metadata because it was empty in every row).
     """
+    missing = missing_subset_columns(settings, adata)
+    if missing:
+        raise MetadataError(
+            f"Column(s) {missing} are used by clustering.subset but are not in the data (not in metadata.csv, "
+            "or empty in every row and therefore dropped). 04 could not select its cells. Add and fill them in "
+            "metadata.csv, then re-map with notebook 03.2 (or tools/remap_metadata.py)."
+        )
     if empty is None:
         if metadata_columns is None:
             metadata_columns = list(adata.uns.get("metadata_columns", []))
@@ -473,6 +513,10 @@ def preview_remap(adata, path, settings=None):
         else:
             print(f"\n*** WARNING: changed column(s) used by the clustering: {conflicts}\n"
                   "    After re-mapping, rerun 04 (its results from the old metadata are out of date).")
+    lost = _subset_columns_lost(settings, adata, diff)
+    if lost:
+        stop.append(f"clustering.subset column(s) {lost} not in the metadata file (or empty in every row); "
+                    "add and fill them")
     subset_cols = _subset_columns(settings, adata if clustered else None)
     blocking = {r: [c for c in cols if c in subset_cols] for r, cols in diff.empty_after.items()}
     blocking = {r: cols for r, cols in blocking.items() if cols}
@@ -483,6 +527,15 @@ def preview_remap(adata, path, settings=None):
     elif diff.has_changes:
         print("\nApplying is possible.")
     return diff, stop
+
+
+def _subset_columns_lost(settings, adata, diff):
+    """clustering.subset columns that the new metadata file does not have and that would not be in obs
+    after re-mapping (a metadata column removed from the file, or a column that is in neither)."""
+    subset = _subset_columns(settings, adata if is_clustered(adata) else None)
+    have = set(diff.metadata_columns) | set(KEYS) | {"unique_region"}
+    old_meta = set(adata.uns.get("metadata_columns", []))
+    return sorted(c for c in subset if c not in have and (c in old_meta or c not in adata.obs.columns))
 
 
 def _md5(path):
@@ -519,6 +572,12 @@ def remap_metadata(adata, path, settings=None, verbose=True):
             f"This AnnData is clustered (04 / PDO finding), and the changes touch what the clustering "
             f"depends on: {conflicts}. Not re-mapped: rerun 04 from the re-mapped 03.1 output "
             "(03.2 on 03_Metadata-mapped_pre-processed.h5ad, then 04)."
+        )
+    lost = _subset_columns_lost(settings, adata, diff)
+    if lost:
+        raise MetadataError(
+            f"Column(s) {lost} are used by clustering.subset but are not in {path} (or empty in every row). "
+            "Not re-mapped: add and fill them."
         )
     if diff.empty_after:
         check_empty_values(adata if clustered else None, settings, empty=diff.empty_after)

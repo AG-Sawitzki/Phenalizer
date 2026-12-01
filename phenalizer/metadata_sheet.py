@@ -1,37 +1,53 @@
-"""Metadata template, per-TMA worksheets and the merge of filled worksheets into metadata.csv.
+"""The live metadata.csv: written by notebook 01, cut into per-TMA worksheets, filled worksheets merged back.
 
-The flow (TopGut, any project with region offsets from extractor v2):
+``<root_path>/metadata.csv`` (the master) is the only metadata file, from the moment of extraction on:
 
-a) Notebook 01 (``tissue_extraction.metadata_template: true``) writes ``<root_path>/metadata_template.csv``:
-   one row per extracted region of every slide (from the ``<slide>_region_offsets.csv`` files), the metadata
-   columns empty. It never writes ``metadata.csv``; an existing template is updated (new regions and columns
-   added, values already in it kept), never replaced.
-b) ``annotation_trial.sh prepare <TMA>``: ``download/<TMA>_metadata.csv`` = the slide's rows of
-   ``<root_path>/metadata.csv`` (the master), or of the template while there is no master yet.
-c) ``annotation_trial.sh copy-uploads <TMA>``: a filled ``upload/<TMA>_metadata.csv`` is checked, the master
-   backed up (``metadata.csv.bak_<YYYYMMDD-HHMM>``) and the worksheet merged into it: empty cells are filled,
-   new columns and regions added, a filled value is NEVER overwritten (a different value is reported as a
-   conflict and the master value kept). The report (``metadata_merge_<TMA>_<stamp>.csv``: every filled cell,
-   added column/region and conflict) is written next to the master.
+a) Notebook 01 (``tissue_extraction.metadata_csv: true``; ``update_master``) creates it: one row per extracted
+   region of every slide (from the ``<slide>_region_offsets.csv`` files), columns qptiff_file, region,
+   unique_region (a help for finding the region; 03.1 makes its own) and the empty MANAGED_COLUMNS. Next to it:
+   ``metadata_origin.json`` (01 made this file; its separator and encoding) and ``metadata_regions.csv``
+   (every region's box on the slide: unique_region, x, y, w, h).
+   A later 01 run adds new regions and missing managed columns, empty; a filled value or a row is never changed
+   or removed. 01 maintains only a master it created (origin file); a hand-made metadata.csv is never touched:
+   01 then only lists the regions it lacks.
+   Renumbering guard: a region whose number now belongs to another box (a re-extraction with other numbers)
+   stops 01, prepare and the merge; nothing is merged.
+b) ``annotation_trial.sh prepare <TMA>``: ``download/<TMA>_metadata.csv`` = the slide's rows of the master,
+   a copy to view and fill in.
+c) ``annotation_trial.sh copy-uploads <TMA>``: a filled ``upload/<TMA>_metadata.csv`` is checked and merged:
+   empty cells filled, new columns and regions added, a filled value NEVER overwritten (a different value is a
+   conflict: master kept, exit 1).
+Every write of the master: under a lock (``metadata.csv.lock``), refused if the file changed since it was read
+(someone saved it meanwhile) or is open in Excel on the same file system (``~$metadata.csv``), backed up first
+(``metadata.csv.bak_<YYYYMMDD-HHMM>``), reported (``metadata_merge_<TMA or 01>_<stamp>.csv``), written with the
+master's own separator and encoding. Only 01 and copy-uploads write the master; 03.1, 03.2 and
+tools/remap_metadata.py read it.
 
-All tables are handled as text (no number parsing), so values come back exactly as they were written.
-``qptiff_file`` + ``region`` (as a number: "7" = "007") are the key, as in phenalizer.metadata.read_metadata.
+All tables are handled as text, so values come back exactly as they were written. ``qptiff_file`` + ``region``
+(as a number: "7" = "007") are the key, as in phenalizer.metadata.read_metadata.
 """
+import contextlib
 import datetime
 import glob
+import json
 import os
 import re
 import shutil
 
 import pandas as pd
 
-DEFAULT_COLUMNS = ["tissue_type", "seg_category", "region_type"]
+from phenalizer.metadata import MANAGED_COLUMNS
+
+DEFAULT_COLUMNS = list(MANAGED_COLUMNS)
 KEY_COLUMNS = ["qptiff_file", "region", "unique_region", "tma"]
 DERIVED = ("unique_region", "tma")       # made from the keys: never added to the master, never merged
 ALLOWED = {"region_type": ("data", "control")}       # empty is allowed too (not filled in yet)
 OFFSETS_SUFFIX = "_region_offsets.csv"
-TEMPLATE_NAME = "metadata_template.csv"
 MASTER_NAME = "metadata.csv"
+ORIGIN_NAME = "metadata_origin.json"
+REGIONS_NAME = "metadata_regions.csv"
+LEGACY_TEMPLATE = "metadata_template.csv"       # written by 01 until 2026-12-01; values in it are taken over
+BOX = ["x", "y", "w", "h"]
 REPORT_COLUMNS = ["unique_region", "column", "action", "master_value", "upload_value"]
 
 
@@ -39,14 +55,15 @@ class SheetError(ValueError):
     """A metadata file that cannot be used as it is (nothing was written)."""
 
 
-# ------------------------------------------------------------------------------------------ template
+# ------------------------------------------------------------------------------------------ regions
 def tma_of(stem):
     m = re.search(r"_(TMA\d+)_", stem + "_")
     return m.group(1) if m else ""
 
 
 def template(offsets_paths, columns=DEFAULT_COLUMNS, only=None):
-    """One row per region of every offsets file; ``only``: keep slides whose tma (e.g. "TMA5") is in it."""
+    """One row per region of every offsets file (qptiff_file, region, unique_region, tma, empty ``columns``);
+    ``only``: keep slides whose tma (e.g. "TMA5") is in it."""
     rows = []
     for path in offsets_paths:
         stem = os.path.basename(path)[: -len(OFFSETS_SUFFIX)]
@@ -87,50 +104,39 @@ def offsets_files(*folders):
     return paths
 
 
-def write(df, out, force=False, sep=",", encoding="utf-8"):
-    """Write a template or worksheet (atomically). Never writes a file called metadata.csv."""
-    if os.path.basename(out).lower() == MASTER_NAME:
-        raise ValueError("refusing to write metadata.csv: the template must not replace a real metadata file")
-    if os.path.exists(out) and not force:
-        raise FileExistsError(f"{out} exists (--force replaces a template)")
-    _write_atomic(df, out, sep, encoding)
+def boxes(offsets_paths):
+    """unique_region, x, y, w, h of every region in the offsets files."""
+    t = pd.concat([pd.read_csv(p)[["region"] + BOX] for p in offsets_paths], ignore_index=True)
+    return t.rename(columns={"region": "unique_region"}).astype({c: int for c in BOX})
 
 
-def _write_atomic(df, out, sep=",", encoding="utf-8"):
-    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    df.to_csv(out + ".part", index=False, sep=sep, encoding=encoding)
-    os.replace(out + ".part", out)
+def renumbered(root, offsets_paths):
+    """Regions whose number now has another box than recorded in <root>/metadata_regions.csv:
+    [(unique_region, recorded box, box now)]. Empty if nothing is recorded (hand-made master)."""
+    side = os.path.join(root, REGIONS_NAME)
+    if not os.path.exists(side) or not offsets_paths:
+        return []
+    old = pd.read_csv(side).set_index("unique_region")
+    now = boxes(offsets_paths).set_index("unique_region")
+    both = old.index.intersection(now.index)
+    return [(r, tuple(int(v) for v in old.loc[r, BOX]), tuple(int(v) for v in now.loc[r, BOX]))
+            for r in both if tuple(old.loc[r, BOX]) != tuple(now.loc[r, BOX])]
 
 
-def update_template(offsets_paths, out, columns=DEFAULT_COLUMNS):
-    """Write ``out`` (metadata_template.csv) from the offsets, or bring an existing one up to date: new regions
-    and columns are added, a value already in it is kept, no row is removed. Returns a one-line note."""
-    new = template(offsets_paths, columns)
-    if not os.path.exists(out):
-        write(new, out)
-        return f"{out}: written, {len(new)} regions of {new.qptiff_file.nunique()} slides"
-    old, sep, enc = read_sheet(out)
-    merged, report = merge(old, new.astype(str))
-    added = report[report.action == "added_row"]
-    cols = report[report.action == "added_column"]
-    gone = sorted(set(_keys(old)) - set(_keys(new)))
-    if len(added) or len(cols):
-        if "tma" in merged.columns:            # same order as a fresh template: TMA number, slide, region
-            order = pd.DataFrame({"t": pd.to_numeric(merged["tma"].str.replace("TMA", "", regex=False), errors="coerce"),
-                                  "q": merged["qptiff_file"], "r": pd.to_numeric(merged["region"], errors="coerce")})
-            merged = merged.loc[order.sort_values(["t", "q", "r"]).index].reset_index(drop=True)
-        write(merged, out, force=True, sep=sep, encoding=enc)
-        note = f"{out}: updated, {len(added)} regions and {len(cols)} columns added ({len(merged)} regions)"
-    else:
-        note = f"{out}: unchanged ({len(old)} regions)"
-    if gone:
-        note += f"; {len(gone)} regions in it have no offsets row any more (kept): {gone[:5]}"
-    return note
+def _stop_if_renumbered(root, offsets_paths):
+    moved = renumbered(root, offsets_paths)
+    if moved:
+        lines = "\n".join(f"  {r}: recorded x,y,w,h {a}, now {b}" for r, a, b in moved[:20])
+        raise SheetError(
+            f"{len(moved)} region(s) have the same number as in metadata.csv but another place on the slide "
+            f"({os.path.join(root, REGIONS_NAME)}), so their metadata rows would describe other punches:\n{lines}\n"
+            "Nothing merged. The slide was extracted again with other numbers: renumber the rows of metadata.csv "
+            "by hand (old -> new from the compare tables), then update metadata_regions.csv.")
 
 
 # ------------------------------------------------------------------------------------------ reading
 def read_sheet(path):
-    """A template, worksheet or metadata.csv as text: (table, separator, encoding).
+    """A worksheet or metadata.csv as text: (table, separator, encoding).
 
     Comma or semicolon (the one that gives qptiff_file and region), UTF-8 (with or without BOM) or, failing
     that, cp1252 (Excel's plain "CSV" on Windows). Column names stripped; Excel's empty 'Unnamed: n' columns
@@ -168,15 +174,28 @@ def _keys(df):
     return [f"{a}_reg{int(b):03d}" for a, b in zip(q, r)]
 
 
+def _origin(root):
+    p = os.path.join(root, ORIGIN_NAME)
+    if not os.path.exists(p):
+        return None
+    with open(p) as f:
+        return json.load(f)
+
+
 def check(path):
-    """Problems of a filled template/worksheet/metadata file: values outside ALLOWED, unique_region not matching
-    qptiff_file + region, duplicate regions. Returns a list of messages (empty = fine)."""
+    """Problems of a filled worksheet or metadata.csv (empty list = fine):
+    region not a plain whole number (e.g. "7.0" or a date after Excel), values outside ALLOWED, unique_region
+    not qptiff_file + _reg + region, regions listed twice; for a metadata.csv made by 01: a separator or encoding
+    other than the one 01 wrote (saved by Excel in another format)."""
     try:
-        raw, _, _ = read_sheet(path)
-        keys = _keys(raw)
+        raw, sep, enc = read_sheet(path)
     except SheetError as e:
         return [str(e)]
-    problems = []
+    problems = [f"row {i + 2}: region {v!r} is not a plain whole number"
+                for i, v in enumerate(raw["region"]) if not re.fullmatch(r"\s*\d+\s*", v)]
+    if problems:
+        return problems
+    keys = _keys(raw)
     names = raw["unique_region"].str.strip() if "unique_region" in raw.columns else pd.Series([""] * len(raw))
     for col, allowed in ALLOWED.items():
         if col in raw.columns:
@@ -187,6 +206,10 @@ def check(path):
     dup = pd.Series(keys)[pd.Series(keys).duplicated()].tolist()
     if dup:
         problems.append(f"regions listed twice: {dup[:5]}")
+    org = _origin(os.path.dirname(os.path.abspath(path))) if os.path.basename(path) == MASTER_NAME else None
+    if org and (org.get("sep"), org.get("encoding")) != (sep, enc):
+        problems.append(f"saved as separator {sep!r}, encoding {enc} (01 wrote {org.get('sep')!r}, "
+                        f"{org.get('encoding')}): saved by Excel in another format? It is kept as it is now.")
     return problems
 
 
@@ -199,25 +222,23 @@ def slide_of(crops, tag):
     return os.path.basename(hits[0])[: -len(OFFSETS_SUFFIX)]
 
 
-def worksheet(stem, offsets_path, master=None, template_path=None, columns=DEFAULT_COLUMNS):
-    """The slide's rows for the annotator: (table, note).
+def worksheet(stem, offsets_path, master, columns=DEFAULT_COLUMNS):
+    """The slide's rows of the master for the annotator: (table, note). A copy: the master stays the master.
 
-    From the master (metadata.csv) if it exists, else from the template file, else from the offsets. Regions
-    of the slide (offsets) that the source lacks are added with empty values; the template columns that the
-    source lacks are added empty. Columns: qptiff_file, region, unique_region, then the metadata columns."""
+    Regions of the slide (offsets) that the master lacks are added with empty values, managed columns the master
+    lacks are added empty. Columns: qptiff_file, region, unique_region, then the master's metadata columns."""
+    if not os.path.exists(master):
+        raise SheetError(f"no {master}: notebook 01 with tissue_extraction.metadata_csv: true writes it "
+                         "(or bash tools/hpc/annotation_trial.sh metadata)")
+    _stop_if_renumbered(os.path.dirname(os.path.abspath(master)), [offsets_path])
     regions = template([offsets_path], columns)
     regions = regions[regions.qptiff_file == stem].astype(str)
-    if master and os.path.exists(master):
-        src, what = read_sheet(master)[0], f"master {os.path.basename(master)}"
-    elif template_path and os.path.exists(template_path):
-        src, what = read_sheet(template_path)[0], f"template {os.path.basename(template_path)} (no master yet)"
-    else:
-        src, what = regions, "offsets (no master, no template)"
+    src = read_sheet(master)[0]
     src = src.assign(qptiff_file=src["qptiff_file"].str.strip())
     rows = src[src.qptiff_file == stem].copy()
     rows["unique_region"] = _keys(rows) if len(rows) else []
     if rows["unique_region"].duplicated().any():
-        raise SheetError(f"{what}: regions listed twice: {rows.loc[rows.unique_region.duplicated(), 'unique_region'].tolist()[:5]}")
+        raise SheetError(f"{master}: regions listed twice: {rows.loc[rows.unique_region.duplicated(), 'unique_region'].tolist()[:5]}")
     meta_cols = [c for c in src.columns if c not in KEY_COLUMNS] + [c for c in columns if c not in src.columns]
     missing = regions[~regions.unique_region.isin(rows.unique_region)]
     out = pd.concat([rows, missing[["qptiff_file", "region", "unique_region"]]], ignore_index=True)
@@ -226,10 +247,22 @@ def worksheet(stem, offsets_path, master=None, template_path=None, columns=DEFAU
     out = out[["qptiff_file", "region", "unique_region"] + meta_cols]
     out = out.assign(_r=pd.to_numeric(out.region)).sort_values("_r").drop(columns="_r").reset_index(drop=True)
     other = sorted(set(rows.unique_region) - set(regions.unique_region))
-    note = f"{len(out)} regions from the {what}" + (f", {len(missing)} added from the offsets" if len(missing) and len(rows) else "")
+    note = f"{len(out)} regions from {os.path.basename(master)}" + (f", {len(missing)} not in it yet (added empty)" if len(missing) else "")
     if other:
-        note += f"; {len(other)} rows of the source are not in the offsets (kept): {other[:5]}"
+        note += f"; {len(other)} rows of the master are not in the offsets (kept): {other[:5]}"
     return out, note
+
+
+def write(df, out, force=False, sep=",", encoding="utf-8"):
+    """Write a worksheet or a one-off copy (atomically). Never a file called metadata.csv: the master is written
+    by update_master and merge_upload only."""
+    if os.path.basename(out).lower() == MASTER_NAME:
+        raise ValueError("refusing to write metadata.csv here: the master is written by notebook 01 and copy-uploads")
+    if os.path.exists(out) and not force:
+        raise FileExistsError(f"{out} exists (--force replaces it)")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    df.to_csv(out + ".part", index=False, sep=sep, encoding=encoding)
+    os.replace(out + ".part", out)
 
 
 # ------------------------------------------------------------------------------------------ merge
@@ -257,7 +290,7 @@ def merge(base, sheet):
     for k, (_, r) in zip(_keys(sheet), sheet.iterrows()):
         if k not in pos:
             row = {c: "" for c in out.columns}
-            row.update(qptiff_file=r["qptiff_file"].strip(), region=r["region"].strip())
+            row.update(qptiff_file=str(r["qptiff_file"]).strip(), region=str(int(str(r["region"]).strip())))
             if "unique_region" in out.columns:
                 row["unique_region"] = k
             if "tma" in out.columns:
@@ -276,19 +309,164 @@ def merge(base, sheet):
             if s == "" or s == b:
                 continue
             if b == "":
-                out.at[i, c] = str(r[c]).strip()
+                out.at[i, c] = s
                 report.append(dict(unique_region=k, column=c, action="filled", master_value="", upload_value=s))
             else:
                 report.append(dict(unique_region=k, column=c, action="conflict", master_value=b, upload_value=s))
     return out, pd.DataFrame(report, columns=REPORT_COLUMNS)
 
 
-def merge_upload(master, upload, stem, tag, template_path=None, now=None):
-    """Check ``upload`` (a filled worksheet of slide ``stem``), back up ``master`` and merge the worksheet into it.
+@contextlib.contextmanager
+def _master_lock(master):
+    """Exclusive lock (metadata.csv.lock) for one writer at a time (01, copy-uploads); stops if busy."""
+    import fcntl
 
-    Without a master yet, it is made from the template (all slides) or, without one, from the worksheet.
-    Nothing is written when the check fails. The master is backed up and written only when something changes.
-    Returns a dict: filled, conflicts, added_columns, added_rows, backup, report, master_written."""
+    folder = os.path.dirname(os.path.abspath(master))
+    if os.path.exists(os.path.join(folder, "~$" + os.path.basename(master))):
+        raise SheetError(f"{master} is open in Excel (~${os.path.basename(master)} exists): close it first")
+    fh = open(master + ".lock", "w")
+    try:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise SheetError(f"{master} is being written by another job ({master}.lock): try again when it is done")
+        yield
+    finally:
+        fh.close()
+
+
+def _stat(path):
+    st = os.stat(path)
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _write_master(master, table, sep, enc, stamp, seen):
+    """Write ``table`` as the master: .part, read back, refuse if the master changed since it was read
+    (``seen`` = its (mtime, size) then; None for a new master), back it up, replace. Returns the backup path."""
+    part = master + ".part"
+    table.to_csv(part, index=False, sep=sep, encoding=enc)
+    try:
+        back, _, _ = read_sheet(part)
+        if back.shape != table.shape or _keys(back) != _keys(table):
+            raise SheetError("the written master does not read back as the merged table")
+        now = _stat(master) if os.path.exists(master) else None
+        if now != seen:
+            raise SheetError(f"{master} was changed by someone else while this ran (saved by hand?): nothing "
+                             "written; run again")
+    except Exception:
+        os.remove(part)
+        raise
+    backup = None
+    if seen is not None:
+        backup = _free(f"{master}.bak_{stamp}")
+        shutil.copy2(master, backup)
+    os.replace(part, master)
+    return backup
+
+
+def _report(folder, tag, stamp, report, source):
+    path = _free(os.path.join(folder, f"metadata_merge_{tag}_{stamp}.csv"))
+    report = report.copy()
+    report.insert(0, "source", source)
+    report.to_csv(path, index=False)
+    return path
+
+
+def _counts(report):
+    n = report.action.value_counts()
+    return dict(filled=int(n.get("filled", 0)), conflicts=int(n.get("conflict", 0)),
+                added_columns=int(n.get("added_column", 0)), added_rows=int(n.get("added_row", 0)))
+
+
+def update_master(root, offsets_paths, columns=DEFAULT_COLUMNS, now=None):
+    """Notebook 01's step: create or update <root>/metadata.csv from the region offsets. Returns a dict with
+    ``note`` (one line to print) and what was written (master_written, backup, report, missing).
+
+    * no metadata.csv: written (one row per region, the managed columns empty), with metadata_origin.json and
+      metadata_regions.csv; values of an old metadata_template.csv are taken over;
+    * metadata.csv made by 01 (origin file): new regions and missing managed columns added, empty;
+    * hand-made metadata.csv (no origin file): nothing written; ``missing`` lists the regions it lacks.
+    A region with the same number but another box than recorded stops (SheetError), as does a lost master."""
+    master = os.path.join(root, MASTER_NAME)
+    origin_path, side = os.path.join(root, ORIGIN_NAME), os.path.join(root, REGIONS_NAME)
+    if not offsets_paths:
+        raise SheetError("no <slide>_region_offsets.csv (region_map: true writes them)")
+    new = template(offsets_paths, columns)
+    now = now or datetime.datetime.now()
+    stamp = now.strftime("%Y%m%d-%H%M")
+    res = dict(master_written=False, backup=None, report=None, missing=[], warnings=[])
+    org = _origin(root)
+    if os.path.exists(master) and org is None:
+        have = set(_keys(read_sheet(master)[0]))
+        res["missing"] = [r for r in new.unique_region if r not in have]
+        res["note"] = (f"{master} was not made by notebook 01 (no {ORIGIN_NAME}): not touched. "
+                       + (f"{len(res['missing'])} extracted regions are not in it: {res['missing'][:5]}"
+                          + (" ..." if len(res["missing"]) > 5 else "") if res["missing"] else "Every extracted region is in it."))
+        return res
+    if org is not None and not os.path.exists(master):
+        raise SheetError(f"{origin_path} says notebook 01 made {master}, but it is gone: restore it from its newest "
+                         f"{MASTER_NAME}.bak_* (or delete {ORIGIN_NAME} and {REGIONS_NAME} to start a new one)")
+    _stop_if_renumbered(root, offsets_paths)
+    with _master_lock(master):
+        if not os.path.exists(master):
+            base = new.drop(columns=["tma"])
+            report = pd.DataFrame([dict(unique_region=r, column="", action="added_row", master_value="", upload_value="")
+                                   for r in base.unique_region], columns=REPORT_COLUMNS)
+            legacy = os.path.join(root, LEGACY_TEMPLATE)
+            if os.path.exists(legacy):          # values someone typed into the old template are not lost
+                old = read_sheet(legacy)[0]
+                old = old[[c for c in old.columns if c != "tma"]]
+                base, rep2 = merge(base.astype(str), old)
+                report = pd.concat([report, rep2], ignore_index=True)
+                res["warnings"].append(f"{LEGACY_TEMPLATE} is no longer used: its values were taken over, delete it")
+            sep, enc, seen = ",", "utf-8", None
+        else:
+            base, sep, enc = read_sheet(master)
+            seen = _stat(master)
+            if (org.get("sep"), org.get("encoding")) != (sep, enc):
+                res["warnings"].append(f"{MASTER_NAME} is now separator {sep!r}, {enc} (01 wrote {org.get('sep')!r}, "
+                                       f"{org.get('encoding')}); kept as it is now")
+            bad = [v for v in base["region"] if not re.fullmatch(r"\s*\d+\s*", v)]
+            if bad:
+                res["warnings"].append(f"region values that are not plain whole numbers: {bad[:5]}")
+            if "unique_region" in base.columns:
+                wrong = [(g, k) for g, k in zip(base["unique_region"].str.strip(), _keys(base)) if g and g != k]
+                if wrong:
+                    res["warnings"].append(f"unique_region not qptiff_file + _reg + region (not used): {wrong[:3]}")
+            base, report = merge(base, new[[c for c in new.columns if c != "tma"]].astype(str))
+            report = report[report.action != "filled"]          # the offsets carry no values
+        n = _counts(report)
+        if seen is None or n["added_rows"] or n["added_columns"]:
+            res["backup"] = _write_master(master, base, sep, enc, stamp, seen)
+            res["master_written"] = True
+        recorded = pd.read_csv(side) if os.path.exists(side) else pd.DataFrame(columns=["unique_region"] + BOX)
+        cur = boxes(offsets_paths)
+        regions = pd.concat([recorded, cur[~cur.unique_region.isin(recorded.unique_region)]], ignore_index=True)
+        regions.to_csv(side + ".part", index=False)
+        os.replace(side + ".part", side)
+        with open(origin_path + ".part", "w") as f:
+            json.dump(dict(made_by="notebook 01 (phenalizer.metadata_sheet.update_master)",
+                           created=(org or {}).get("created", now.isoformat(timespec="seconds")),
+                           sep=sep, encoding=enc), f, indent=1)
+        os.replace(origin_path + ".part", origin_path)
+        if res["master_written"]:
+            res["report"] = _report(root, "01", stamp, report, "notebook 01 (region offsets)")
+    gone = sorted(set(_keys(base)) - set(new.unique_region))
+    what = ("created" if seen is None else f"{n['added_rows']} regions and {n['added_columns']} columns added"
+            if res["master_written"] else "unchanged")
+    res["note"] = (f"{master}: {what} ({len(base)} regions)"
+                   + (f"; {len(gone)} rows have no offsets row (kept): {gone[:5]}" if gone else "")
+                   + "".join(f"\n  WARNING: {w}" for w in res["warnings"]))
+    return res
+
+
+def merge_upload(master, upload, stem, tag, offsets_path=None, now=None):
+    """Check ``upload`` (a filled worksheet of slide ``stem``) and merge it into ``master`` (backed up first).
+    Nothing is written when the check fails or the slide's regions were renumbered. The master is written only
+    when something changes. Returns a dict: filled, conflicts, added_columns, added_rows, backup, report,
+    master_written."""
+    if not os.path.exists(master):
+        raise SheetError(f"no {master} to merge into (notebook 01 with tissue_extraction.metadata_csv: true makes it)")
     problems = check(upload)
     if problems:
         raise SheetError(f"{upload}: not merged, fix it first:\n  " + "\n  ".join(problems))
@@ -297,48 +475,25 @@ def merge_upload(master, upload, stem, tag, template_path=None, now=None):
     other = sorted(set(sheet.qptiff_file) - {stem})
     if other:
         raise SheetError(f"{upload}: rows of other slides than {stem}: {other[:3]}; not merged")
-    if os.path.exists(master):
-        base, sep, enc = read_sheet(master)
-        source = "master"
-    elif template_path and os.path.exists(template_path):
-        base, sep, enc = read_sheet(template_path)
-        base = base.drop(columns=[c for c in DERIVED if c in base.columns])
-        source = f"new master from {os.path.basename(template_path)}"
-    else:
-        base, sep, enc = sheet.iloc[0:0][["qptiff_file", "region"]], ",", "utf-8"
-        source = "new master from the worksheet"
-    merged, report = merge(base, sheet)
+    root = os.path.dirname(os.path.abspath(master))
+    if offsets_path:
+        _stop_if_renumbered(root, [offsets_path])
     now = now or datetime.datetime.now()
     stamp = now.strftime("%Y%m%d-%H%M")
-    folder = os.path.dirname(os.path.abspath(master))
-    rep_path = _free(os.path.join(folder, f"metadata_merge_{tag}_{stamp}.csv"))
-    n = report.action.value_counts()
-    res = dict(source=source, filled=int(n.get("filled", 0)), conflicts=int(n.get("conflict", 0)),
-               added_columns=int(n.get("added_column", 0)), added_rows=int(n.get("added_row", 0)),
-               backup=None, report=rep_path, master_written=False)
-    changed = res["filled"] or res["added_columns"] or res["added_rows"] or not os.path.exists(master)
-    if changed:
-        part = master + ".part"
-        merged.to_csv(part, index=False, sep=sep, encoding=enc)
-        try:                                   # the new master must read back as the same table
-            back, _, _ = read_sheet(part)
-            if back.shape != merged.shape or _keys(back) != _keys(merged):
-                raise SheetError("the written master does not read back as the merged table")
-        except Exception:
-            os.remove(part)
-            raise
-        if os.path.exists(master):
-            res["backup"] = _free(f"{master}.bak_{stamp}")
-            shutil.copy2(master, res["backup"])
-        os.replace(part, master)
-        res["master_written"] = True
-    report.insert(0, "upload", os.path.basename(upload))
-    report.to_csv(rep_path, index=False)
+    with _master_lock(master):
+        base, sep, enc = read_sheet(master)
+        seen = _stat(master)
+        merged, report = merge(base, sheet)
+        res = dict(_counts(report), backup=None, master_written=False)
+        if res["filled"] or res["added_columns"] or res["added_rows"]:
+            res["backup"] = _write_master(master, merged, sep, enc, stamp, seen)
+            res["master_written"] = True
+        res["report"] = _report(root, tag, stamp, report, os.path.basename(upload))
     return res
 
 
 def _free(path):
-    """``path``, or path_2, path_3 ... if it exists (two merges in the same minute)."""
+    """``path``, or path_2, path_3 ... if it exists (two writes in the same minute)."""
     if not os.path.exists(path):
         return path
     root, ext = os.path.splitext(path) if path.endswith(".csv") else (path, "")

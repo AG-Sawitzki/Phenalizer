@@ -7,9 +7,9 @@
 <trial>/upload/     for the annotator: GeoJSON, export_summary.csv, zipped QuPath project (no images)
 <trial>/lists/      region list for the SLURM array (tools/hpc/ome_convert.sbatch)
 
-<TMA>_metadata.csv (worksheet): the slide's rows of --master (<root_path>/metadata.csv), or of --template
-(<root_path>/metadata_template.csv) while there is no master yet (phenalizer/metadata_sheet.py). The filled
-copy comes back as upload/<TMA>_metadata.csv and is merged into the master by annotation_trial.sh copy-uploads.
+<TMA>_metadata.csv (worksheet): a copy of the slide's rows of --master (<root_path>/metadata.csv, written by
+notebook 01; phenalizer/metadata_sheet.py). The filled copy comes back as upload/<TMA>_metadata.csv and is
+merged into the master by annotation_trial.sh copy-uploads.
 
 Checks (stops on a mismatch): one slide matches the TMA; every region in <slide>_region_offsets.csv has its
 crop <unique_region>.tif and there is no crop without an offsets row; the region map, the offsets and the crops
@@ -234,8 +234,7 @@ def main():
     ap.add_argument("--qptiff-dir", required=True, help="folder with <slide>.qptiff and <slide>_channelnames.txt")
     ap.add_argument("--trial", required=True, help="trial folder for this TMA, e.g. .../annotation_trial/TMA5")
     ap.add_argument("--archive", default="(archive folder on work)")
-    ap.add_argument("--master", help="<root_path>/metadata.csv: the worksheet holds its rows of this slide")
-    ap.add_argument("--template", help="<root_path>/metadata_template.csv: used while there is no master")
+    ap.add_argument("--master", required=True, help="<root_path>/metadata.csv: the worksheet holds its rows of this slide")
     args = ap.parse_args()
 
     stem = find_slide(args.crops, args.tma)
@@ -267,10 +266,9 @@ def main():
         changed = [n for s, n in [(map_src, f"{args.tma}_region_map.png"), (classes_src, "qupath_classes.csv")]
                    + [(os.path.join(REPO, p), os.path.basename(p)) for p in SCRIPTS]
                    if copy_if_changed(s, os.path.join(dl, n))]
-        # worksheet: the slide's rows of the master (or the template while there is no master yet)
+        # worksheet: a copy of the slide's rows of the master
         meta_out = os.path.join(dl, f"{args.tma}_metadata.csv")
-        sheet, sheet_note = mmt.worksheet(stem, os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX),
-                                          args.master, args.template)
+        sheet, sheet_note = mmt.worksheet(stem, os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX), args.master)
         mmt.write(sheet, meta_out + ".new", force=True)
         if copy_if_changed(meta_out + ".new", meta_out):
             changed.append(f"{args.tma}_metadata.csv")
