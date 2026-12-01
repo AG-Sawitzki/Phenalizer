@@ -62,8 +62,9 @@ class TemplateTest(unittest.TestCase):
         # unique_region computed by read_metadata = the one in the offsets files (= QuPath image names)
         expected = pd.concat([pd.read_csv(p) for p in self.paths]).region
         self.assertEqual(sorted(meta.unique_region), sorted(expected))
-        # empty columns are dropped by read_metadata; once filled they are read
-        self.assertNotIn("tissue_type", meta.columns)
+        # the managed columns are kept by read_metadata even when empty (2026-12-01); filled, they are read
+        self.assertIn("tissue_type", meta.columns)
+        self.assertTrue(meta["tissue_type"].isna().all())
         t = pd.read_csv(out, dtype=str, keep_default_na=False)
         t.loc[0, "tissue_type"] = "mucosa"
         t.to_csv(out, index=False)
