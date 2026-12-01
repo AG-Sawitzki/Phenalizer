@@ -107,13 +107,15 @@ Open `TMA5_metadata.csv` (Excel is fine) and fill in the empty columns for the r
 open in QuPath. The image name in QuPath is the `unique_region` column; `region` is the number on the
 region map.
 
-The columns to fill in:
+The columns and their allowed values are listed in `README.txt` (section METADATA COLUMNS, from the project's
+settings). Write a value exactly as listed there: case and spaces count (`Duodenum` or `duodenum ` is refused,
+with the nearest allowed value named). For TopGut:
 
 | Column | What |
 |---|---|
-| `tissue_type` | the tissue of the region, in your words (e.g. colon, stomach, lymph node) |
-| `seg_category` | the segmentation category of the region |
-| `region_type` | `data` (a region for the analysis) or `control` (a control tissue); nothing else |
+| `tissue_type` | the tissue of the punch: `duodenum`, `tonsil` or `stomach` |
+| `seg_model` | the segmentation model of the region (e.g. `mesmer_v1`). Filled in already: change it only when we ask you to |
+| `region_type` | `data` (a punch for the analysis), `control` (a control punch) or `excluded` (left out: damaged, fragment, no tissue) |
 
 * Don't change `qptiff_file`, `region` or `unique_region`, and don't rename or delete these columns. Leave a
   cell empty if you don't know the value. You may add your own columns (e.g. biological ones) after them.
@@ -123,8 +125,10 @@ The columns to fill in:
 * Don't edit `metadata.csv` on the HPC itself while we merge an upload (or while notebook 01 runs): the merge
   refuses when the file changes meanwhile, and you would have to do it again.
 * Save as CSV (comma or semicolon separated, both work), keeping the name `TMA5_metadata.csv`.
-* After your upload we check the file (wrong `region_type` values, changed region names) and add your
-  entries to the project's `metadata.csv`: empty cells are filled, your new columns are added.
+* After your upload we check the file (values outside the allowed lists, changed region names) and add your
+  entries to the project's `metadata.csv`: empty cells are filled, your new columns are added. A file with a
+  value that is not allowed is not merged at all: we tell you the region, the column and the value.
+* An older worksheet may still have a column `seg_category`: leave it empty (it is ignored) or delete it.
 
 ## 5. Export the annotations
 

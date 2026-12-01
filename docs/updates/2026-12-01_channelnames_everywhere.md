@@ -36,7 +36,7 @@ Both orders have the same 102 markers.
 | 05fce92 | Notebooks 01 (overview pages per file), 02.1 and 02.2 (SPACEc `channel_file` = the region's own slide file, so the feature columns carry that slide's names), and 03.1 (checks every table, aligns columns by name into the project order, writes `03_preprocessing/channel_order.csv` and `adata.uns["channel_order"]`). `pdo.lumen_readout(channels_dir=)` |
 | 2057c2f | Notebook 00: the long cross-check cell is removed. It writes all per-slide files, runs the marker-set check (stops on a different set) and reports the orders. The manual single-file cell stays, marked as no longer read |
 | a8688ff | OME converter: names come from the slide file, which must equal the qptiff (`--names check`). New `tools/check_ome_channels.py` checks sidecars against the slide file |
-| 4d20097 | Metadata template: the columns to fill are only `tissue_type`, `seg_category`, `region_type` (`data` or `control`). `make_metadata_template.py --check FILE` checks a filled file. The how-to is updated |
+| 4d20097 | Metadata template: the columns to fill are only `tissue_type`, `seg_category` (renamed `seg_model` later on 2026-12-01, see 2026-12-01_metadata_columns.md), `region_type` (`data` or `control`). `make_metadata_template.py --check FILE` checks a filled file. The how-to is updated |
 | b5bbdae | `tools/audit_feature_order.py`: for each run and slide, reports whether the feature table columns are in that slide's page order. Reads headers only |
 | 6d56f96 | CLAUDE.md, TODO |
 
