@@ -96,7 +96,8 @@ Last updated 2026-11-26.
 - `obs`: `DAPI` (asinh), `x`, `y` (TIFF pixel coordinates; not in obsm), `area`, `unique_region`,
   `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns.
   Metadata columns can be re-mapped later (03.2); the clustering may then be older than the metadata.
-- `uns`: `metadata_columns`, `cluster_subset`, `normalisation`, `metadata_remap` (only after a re-mapping:
+- `uns`: `channel_order` (03.1: the project's channel names in column order, as in the channel files),
+  `metadata_columns`, `cluster_subset`, `normalisation`, `metadata_remap` (only after a re-mapping:
   `{"001": {date, path, md5 of the csv, changed_regions {column: [unique_region]}, added_columns,
   removed_columns}, "002": ...}`; in a PDO file `PDO_table`'s metadata columns are re-mapped too).
 - Marker names use dots in the AnnData (`Tn.antigen`), spaces in CSVs and channelnames.txt.
@@ -104,10 +105,15 @@ Last updated 2026-11-26.
   z-score taken before the noise filter, cell names repeat across regions (match by region and x/y).
 - Region TIFFs: page k = k-th channel column of the feature table.
 - **Channel order is per slide, not global.** TopGut TMA1/TMA2 have pages 62-95 in another order than TMA3-10
-  (docs/updates/2026-11-30_channel_order.md). `phenalizer/channels.py` (notebook 00, `tools/write_slide_channelnames.py`)
-  writes `<slide>_channelnames.txt` per qptiff into data_path (line k = `<Biomarker>` of full-resolution page k).
-  Notebooks 01-03.1 still read the single `channelnames.txt` (to adapt); never assume it fits every slide:
-  check with `tools/check_channel_order.py` (on branch feature/annotation-trial-tma5).
+  (Caveolin moved to the end after TMA2; docs/updates/2026-11-30_channel_order.md). The only source of channel
+  names is `<slide>_channelnames.txt` per qptiff in data_path (line k = `<Biomarker>` of full-resolution page k),
+  written by notebook 00 / `tools/write_slide_channelnames.py` (`phenalizer/channels.py`). Every reader takes a
+  region's names from its slide's file: 01 (tissue channels -> pages per slide), 02.1 (membrane preview, SPACEc
+  `channel_file` per region), 03.1, OME-TIFFs. Never read channels by index or from one file for all slides.
+  All slides of a project must have the same marker set (`channels.check_marker_sets`, else stop). 03.1 aligns
+  the feature columns by name into the project order (page order of most slides; `03_preprocessing/channel_order.csv`).
+  The single `channelnames.txt` is no longer read by the pipeline. Checks: `tools/check_channel_order.py`
+  (qptiffs), `tools/check_ome_channels.py` (OME sidecars), `tools/audit_feature_order.py` (old feature tables).
 
 ## Statistics
 - One value per test unit, never per cell. The test unit is chosen explicitly per analysis:

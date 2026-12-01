@@ -114,3 +114,90 @@ class ChannelsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PerRegionTest(unittest.TestCase):
+    """Two slides with the same markers in another page order (as TopGut TMA2 vs TMA5)."""
+
+    A = ["DAPI", "CD161", "TFF2", "CD8", "Caveolin"]           # most slides
+    B = ["DAPI", "Caveolin", "CD161", "TFF2", "CD8"]           # Caveolin cycle imaged earlier
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        for slide, order in (("S_TMA2_Scan1.er", self.B), ("S_TMA5_Scan1.er", self.A), ("S_TMA6_Scan1.er", self.A)):
+            with open(os.path.join(self.d, slide + channels.SUFFIX), "w") as f:
+                f.write("\n".join(order) + "\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def region_stack(order, rng):
+        """A region TIFF: page k = marker order[k]; each marker has its own level per cell (label 1, 2)."""
+        level = {"DAPI": 10, "CD161": 20, "TFF2": 30, "CD8": 40, "Caveolin": 50}
+        mask = np.zeros((6, 6), int)
+        mask[:3] = 1
+        mask[3:] = 2
+        stack = np.stack([np.where(mask == 1, level[m], 2 * level[m]) + rng.integers(0, 1, mask.shape) for m in order])
+        return stack, mask
+
+    @staticmethod
+    def features(stack, mask, names):
+        """SPACEc-like feature table: per-label mean of page k, column named names[k] (the channel file)."""
+        import pandas as pd
+        rows = []
+        for lab in (1, 2):
+            rows.append({names[k]: float(stack[k][mask == lab].mean()) for k in range(len(names))} | {"label": lab})
+        return pd.DataFrame(rows)
+
+    def test_region_lookup(self):
+        self.assertEqual(channels.region_slide("S_TMA2_Scan1.er_reg014.tif"), "S_TMA2_Scan1.er")
+        self.assertEqual(channels.region_slide("S_TMA2_Scan1.er_reg014_features.csv"), "S_TMA2_Scan1.er")
+        self.assertEqual(channels.region_slide("/x/S_TMA2_Scan1.er_reg014.ome.tif"), "S_TMA2_Scan1.er")
+        self.assertEqual(channels.region_channels(self.d, "S_TMA2_Scan1.er_reg014"), self.B)
+        self.assertEqual(channels.region_channels(self.d, "S_TMA5_Scan1.er_reg001.tif"), self.A)
+        with self.assertRaises(channels.ChannelNameError):
+            channels.region_channels(self.d, "S_TMA9_Scan1.er_reg001")            # no channel file: stops
+        self.assertEqual(channels.pages_of(self.B, ["Caveolin", "CD8"]), [1, 4])
+        self.assertEqual(channels.pages_of(self.A, ["Caveolin", "CD8"]), [4, 3])
+
+    def test_feature_columns_by_name_are_equal(self):
+        rng = np.random.default_rng(0)
+        sB, mask = self.region_stack(self.B, rng)
+        sA, _ = self.region_stack(self.A, rng)
+        fB = self.features(sB, mask, channels.region_channels(self.d, "S_TMA2_Scan1.er_reg001"))
+        fA = self.features(sA, mask, channels.region_channels(self.d, "S_TMA5_Scan1.er_reg001"))
+        channels.check_feature_table(fB.columns, self.B)
+        channels.check_feature_table(fA.columns, self.A)
+        names, order, table = channels.project_channels(self.d, ["S_TMA2_Scan1.er", "S_TMA5_Scan1.er", "S_TMA6_Scan1.er"])
+        self.assertEqual(order, self.A)                                           # the order of most slides
+        self.assertEqual(table.set_index("slide").loc["S_TMA2_Scan1.er", "order"], "B")
+        aB, aA = channels.align_channel_columns(fB, order), channels.align_channel_columns(fA, order)
+        self.assertEqual(list(aB.columns), list(aA.columns))
+        import pandas as pd
+        pd.testing.assert_frame_equal(aB, aA)                                     # same cells, same values per name
+        self.assertEqual(aB.loc[0, "Caveolin"], 50.0)
+        # the old way: one name list for both slides -> Caveolin of TMA2 would be read from CD8's page
+        wrong = self.features(sB, mask, self.A)
+        self.assertNotEqual(wrong.loc[0, "Caveolin"], 50.0)
+        with self.assertRaises(channels.ChannelNameError):
+            channels.check_feature_table(wrong.columns, self.B)                   # made with another slide's file
+
+    def test_missing_marker_stops(self):
+        with open(os.path.join(self.d, "S_TMA7_Scan1.er" + channels.SUFFIX), "w") as f:
+            f.write("\n".join(["DAPI", "CD161", "TFF2", "CD8"]) + "\n")           # Caveolin missing
+        with self.assertRaises(channels.ChannelNameError) as e:
+            channels.project_channels(self.d, ["S_TMA5_Scan1.er", "S_TMA6_Scan1.er", "S_TMA7_Scan1.er"])
+        self.assertIn("S_TMA7_Scan1.er", str(e.exception))
+        self.assertIn("Caveolin", str(e.exception))
+        import pandas as pd
+        with self.assertRaises(channels.ChannelNameError):
+            channels.align_channel_columns(pd.DataFrame(columns=["DAPI", "CD8", "label"]), self.A)
+
+    def test_single_slide_is_unchanged(self):
+        import pandas as pd
+        df = pd.DataFrame([[1, 2, 3, 4, 5, 9]], columns=self.A + ["label"])
+        names, order, _ = channels.project_channels(self.d, ["S_TMA5_Scan1.er"])
+        self.assertEqual(order, self.A)
+        self.assertIs(channels.align_channel_columns(df, order), df)              # nothing to reorder

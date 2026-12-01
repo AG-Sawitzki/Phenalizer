@@ -526,6 +526,9 @@ def _lumen_region(job):
     region, groups, paths, markers, opts = job
     masks = np.load(paths["masks"])["masks"]
     feature_columns = pd.read_csv(paths["features"], nrows=0).columns
+    if opts.get("channels_dir"):
+        from phenalizer import channels as chn
+        chn.check_feature_table(feature_columns, chn.region_channels(opts["channels_dir"], region), where=f"{region}: ")
     pages, n_channels = _image_pages(feature_columns, markers + opts["overlay_markers"])
     with tifffile.TiffFile(paths["image"]) as tif:
         if len(tif.pages) != n_channels:
@@ -608,7 +611,7 @@ def _plot_lumen_overlay(region, masks, groups, lumen_all, img, show, overlay_dir
 
 def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, pdo_col="PDO_id",
                   region_col="unique_region", x_col="x", y_col="y", overlay_dir=None, overlay_markers=None,
-                  n_jobs=1, verbose=True):
+                  n_jobs=1, verbose=True, channels_dir=None):
     """Mean intensity of ``pdo_settings["lumen_markers"]`` in the lumen of every organoid.
 
     Secreted markers sit in the lumen, where there are no cells, so per-cell values miss them.
@@ -618,7 +621,9 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
 
     Inputs: ``<segmentation_dir>/<region>_features.csv`` (links cells to mask labels by position),
     ``<masks_dir>/<region>_masks.npz`` (see ``export_masks``), ``<image_dir>/<region>.tif`` (page k =
-    k-th channel column of the feature table). Cells are matched by region and x/y.
+    k-th channel column of the feature table: 02 writes them in the region's own page order). Cells are
+    matched by region and x/y. ``channels_dir`` (data_path with the ``<slide>_channelnames.txt`` files): if
+    given, the feature table's channels must equal the region's slide file before a page is read.
 
     Returns one row per organoid: PDO_id, lumen_px, lumen_pieces, lumen_min_px (the region's cut-off
     in pixels), and per marker lumen_mean_, cells_mean_ (over the organoid's cell masks),
@@ -641,7 +646,8 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
     opts = {k: pdo_settings.get(k, d) for k, d in
             (("lumen_min_cells", 1.0), ("lumen_close_px", 6), ("lumen_cell_margin_px", 2))}
     opts.update({"overlay_dir": str(overlay_dir) if overlay_dir else None,
-                 "overlay_markers": [m for m in (overlay_markers or []) if m not in markers], "pdo_col": pdo_col})
+                 "overlay_markers": [m for m in (overlay_markers or []) if m not in markers], "pdo_col": pdo_col,
+                 "channels_dir": str(channels_dir) if channels_dir else None})
     opts["overlay_markers"] = markers[:1] + opts["overlay_markers"] if overlay_dir else []
 
     regions = adata.obs[region_col].astype(str).to_numpy()

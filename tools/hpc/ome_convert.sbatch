@@ -38,7 +38,7 @@ CROPS=${CROPS_DIR:-$Q/01_tissue_extract}
 OUT_ROOT=${OUT_ROOT:-$Q/01_tissue_extract_ome}
 COLORS=${COLORS-$WT/projects/TopGut_PCF_analysis/channel_colors.csv}   # COLORS= (empty): no colour table
 COLOR_ARGS=(); [ -n "$COLORS" ] && COLOR_ARGS=(--colors "$COLORS")
-OME_NAMES=${OME_NAMES:-check}   # channel names: check (channelnames.txt = qptiff, else stop) | qptiff | txt
+OME_NAMES=${OME_NAMES:-check}   # channel names: check (<slide>_channelnames.txt = qptiff, else stop) | qptiff | txt
 trap 'rc=$?; echo "TASK_RESULT ${SLURM_ARRAY_TASK_ID} $([ $rc = 0 ] && echo ok || echo FAILED) $rc"' EXIT
 source /data/cephfs-1/work/projects/sawitzki-topgut-pcf/miniforge3/bin/activate spacec
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}

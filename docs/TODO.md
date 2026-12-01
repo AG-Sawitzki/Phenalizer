@@ -59,7 +59,8 @@
   to work at once (`annotation_trial.sh copy-uploads TMA5`).
 - Move the down/upload folders to cephfs-2 once the .temp files are gone there: change `TRIAL_BASE` in
   `tools/hpc/annotation_trial.conf` (the only place the paths are set).
-- Final list of metadata columns (template proposal: tissue_type, patient_id, condition, seg_category, notes).
+- Metadata template columns (2026-11-30): tissue_type, seg_category, region_type (data | control); biological
+  columns are added by the annotator. `make_metadata_template.py --check` validates a filled file.
 - TMA5 reg016, page 91 = **CD68** (TMA5's qptiff and the HPC channelnames.txt; the D: copy says CD117): one 512 px tile
   unreadable in the qptiff (tile 3247), zero in the crop. Cells there have CD68 = 0: drop or flag them in 03.1
   (region pixels x 1856-2368, y 2304-2816) before CD68 levels.
@@ -85,15 +86,19 @@
 
 ## Per-slide channel names (phenalizer/channels.py)
 
-- Done: notebook 00 / `tools/write_slide_channelnames.py` write `<slide>_channelnames.txt` per qptiff (N files for
-  N slides) next to the qptiffs. Run it on the HPC for TopGut:
-  `python tools/write_slide_channelnames.py --qptiff-dir /data/cephfs-2/unmirrored/projects/sawitzki-topgut-pcf/qptiff`.
-- To do: 01 (tissue overview: name -> page), 02.1 (`membrane_channel_setup`, SPACEc `channel_file` per region =
-  its slide's file), 03.1 (marker columns matched by name; one common column order; stop if a slide's marker set
-  differs). Then decide for existing TopGut results: rename TMA1/TMA2 columns 62-95, or rerun 02 for them.
-  test_run must stay identical (one slide, its file = channelnames.txt).
-- `utils.extract_channel_names_from_qptiff` (single file) dedupes names and reads every page; keep it only for
-  the single channelnames.txt or replace it by `channels.page_channel_names`.
+- Done (branch feature/channelnames-everywhere): notebook 00 writes `<slide>_channelnames.txt` per qptiff and stops on
+  a different marker set; 01, 02.1 (and 02.2), 03.1, OME-TIFFs, the trial tooling read each region's slide file;
+  03.1 aligns columns by name into the project order. test_run unchanged (its slide file = its channelnames.txt).
+- To do: **`topgut/eosinophil`** (`phenalizer/eosinophil.py`, not on main): `MARKER_PAGES` hard-coded in the
+  TMA1/TMA2 order (MPO 88, CD117 91). Right for TMA2 (the 2026-11-25 check), wrong for TMA3-10 (page 88 = H type 1,
+  91 = CD68). Resolve the pages by name per slide before running it on any other TMA.
+- To do: `feature/marker-separation` `tools/marker_separation.py --channels FILE` takes one name list for all regions:
+  per-slide file per region before it is used on TopGut (report only, not changed).
+- To do: earlier TopGut results: `tools/audit_feature_order.py` on the HPC; old TopGut 02.1 configs used membrane
+  channels in pages 62-95 (Caveolin, CD11b, CD11c, CD56; CD117 in 02.2), so masks of the slides whose order did not
+  fit that run's channelnames.txt were made from other channels: segment those slides again, not only rename.
+- `utils.extract_channel_names_from_qptiff` (single file, dedupes, reads every page) is only used by notebook 00's
+  optional single-file cell.
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 

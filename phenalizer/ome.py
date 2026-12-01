@@ -4,8 +4,8 @@ The crops in ``01_tissue_extract`` are plain multi-page TIFFs without metadata (
 channelnames.txt / the qptiff, page 0 = DAPI). This module writes a copy that QuPath (Bio-Formats) and Fiji
 open as one multichannel image:
 
-* OME-XML, axes CYX (channels, not z or t), channel names from channelnames.txt, checked against the
-  ``<Biomarker>`` of every full-resolution qptiff page;
+* OME-XML, axes CYX (channels, not z or t), channel names from the slide's ``<slide>_channelnames.txt``
+  (phenalizer.channels, notebook 00), checked against the ``<Biomarker>`` of every full-resolution qptiff page;
 * channel display colours from a colour table (``read_channel_colors``; DAPI always blue, markers missing
   from the table white); display metadata only, the pixel values are unchanged;
 * physical pixel size read from the source qptiff (XResolution/YResolution tag), never hard-coded;
@@ -92,8 +92,9 @@ def read_channelnames(path):
 def channel_names(n_pages, channelnames_path=None, qptiff_path=None, source="check"):
     """One name per crop page.
 
-    source: ``check`` (default) = channelnames.txt, and the qptiff biomarkers must be the same list;
-    ``txt`` = channelnames.txt only; ``qptiff`` = qptiff biomarkers only.
+    ``channelnames_path``: the slide's own ``<slide>_channelnames.txt`` (never one file for all slides: the
+    page order differs between slides). source: ``check`` (default) = that file, and the qptiff biomarkers must be
+    the same list; ``txt`` = the file only; ``qptiff`` = qptiff biomarkers only.
     """
     txt = read_channelnames(channelnames_path) if channelnames_path and source in ("check", "txt") else None
     bio = qptiff_biomarkers(qptiff_path) if qptiff_path and source in ("check", "qptiff") else None
