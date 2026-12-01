@@ -1,8 +1,9 @@
-# DRAFT for the re-extraction of the 10 TopGut TMAs with extractor v2 (01_tissue_extractor, master notebook).
-# Rename to settings.yaml when the project switches to the master notebooks (tools/sync_notebooks.py then
-# copies the master notebooks into this folder, replacing the project's own 01-04).
+# Settings of the TopGut PCF project (10 TMAs, FFPE). This is the one file that describes the project; the
+# notebooks 00-04 in this folder are copies of the master notebooks (tools/sync_notebooks.py) and contain no
+# project values. Machine paths are in config.hpc.yaml / config.wsl.yaml.
 #
-# Values taken from this project's own 01_tissue_extractor.ipynb (HPC run of 2026-09-02/08).
+# 01: from the draft for the extractor-v2 re-extraction (2026-11-26/27; values from this project's own old
+# 01_tissue_extractor.ipynb, HPC run of 2026-09-02/08). 02: segmentation round 1 (2026-12-01). 03/04: defaults.
 
 project:
   sample_type: tissue (FFPE TMA cores)
@@ -71,3 +72,58 @@ tissue_extraction:
       lower_cutoff: 0.002
       upper_cutoff: 0.03
       regions: "1-35"    # all regions of the v2 detection (2026-11-26), fragments checked later
+
+# ---------------------------------------------------------------- 02 segmentation
+# A new attempt = a new version below + change 'active'. Never edit an old version:
+# each run writes segmentation_<version>.yaml next to its results.
+# Channel names are resolved per slide (<slide>_channelnames.txt, phenalizer/channels.py): TMA1/TMA2 have pages
+# 62-95 in another order than TMA3-10, so the same name is another page there.
+segmentation:
+  nuclei_channel: DAPI
+  diameter: null             # Mesmer default: estimated by the model
+  preview_region: null       # region for the membrane preview in 02.1; null = the first region TIFF
+  active: v1
+  versions:
+    v1:
+      note: "round 1: last tuned set of the project's own 02.1 (20261012, tuned on TMA2 reg030 of the old numbering)"
+      global_threshold: [0.5, 0.990]
+      membrane:                 # channel: [low percentile, high percentile, weight]
+        CD45: [80, 99.998, 1.1]
+        E-cadherin: [80, 99.998, 1.6]
+        Caveolin: [90, 99.9998, 0.2]
+        CD147: [65, 99.99, 0.6]
+        CD31: [50, 99.9995, 0.4]
+        CD11b: [40, 99.9995, 1.2]
+        CD11c: [50, 99.999, 1.4]
+        CD56: [30, 99.9991, 0.5]
+        Pan-Cytokeratin: [40, 99.9995, 0.1]
+        SMA: [50, 99.996, 1.2]
+        Vimentin: [50, 99.996, 0.8]
+
+# ---------------------------------------------------------------- 03 preprocessing (today's defaults)
+preprocessing:
+  area_filter_percentile: 1    # drop the smallest 1% of cells
+  dapi_filter_percentile: 1    # drop the lowest 1% DAPI
+  noise_quantile: 0.995        # bright cells: per region, drop cells above this quantile of the summed z-score
+  subsample: 2000000           # cells kept for clustering if there are more
+  non_functional_markers: []   # antibodies that did not work; left out of clustering
+
+# ---------------------------------------------------------------- 04 clustering (today's defaults)
+clustering:
+  algorithm: flowSOM
+  resolution: 1.5
+  som_grid: [15, 15]
+  n_neighbors: 10
+  seed: 1234
+  exclude_markers: [DAPI]
+  n_meta: 10
+  consensus_n_boot: 200
+  consensus_sample_frac: 0.9
+  consensus_seed: 42
+  consensus_distance: correlation
+  consensus_linkage: average
+  umap_color: [region]
+  subset: {}                   # all cells
+  exclude: {}
+  normalisation: {method: legacy}
+  run_label: ""
