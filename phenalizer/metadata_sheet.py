@@ -521,6 +521,7 @@ def update_master(root, offsets_paths, columns=None, now=None, settings=None):
             base, sep, enc = read_sheet(master)
             seen = _stat(master)
             gone = [c for c in LEGACY_COLUMNS if c in base.columns]
+            place = {LEGACY_COLUMNS[c]: list(base.columns).index(c) for c in gone}
             base = drop_legacy(base, master)
             res["warnings"] += [f"column {c} (empty) dropped: renamed to {LEGACY_COLUMNS[c]}" for c in gone]
             if (org.get("sep"), org.get("encoding")) != (sep, enc):
@@ -538,6 +539,10 @@ def update_master(root, offsets_paths, columns=None, now=None, settings=None):
             removed = pd.DataFrame([dict(unique_region="", column=c, action="removed_column", master_value="",
                                          upload_value="") for c in gone], columns=REPORT_COLUMNS)
             report = pd.concat([removed, report], ignore_index=True) if gone else report
+            for col, i in place.items():         # the new column takes the old one's place
+                if col in base.columns:
+                    cols = [c for c in base.columns if c != col]
+                    base = base[cols[:i] + [col] + cols[i:]]
         filled = []
         for c, v in fill.items():
             empty = base[c].astype(str).str.strip() == ""

@@ -236,6 +236,7 @@ class MasterWithSettingsTest(Base):
         r = ms.update_master(self.root, [self.off5], now=LATER, settings=self.settings)
         m = ms.read_sheet(self.master)[0]
         self.assertNotIn("seg_category", m.columns)
+        self.assertEqual(list(m.columns)[3:6], ["tissue_type", "seg_model", "region_type"])   # in its place
         self.assertEqual(m.seg_model.tolist(), ["mesmer_v1"] * 3)
         self.assertTrue(r["backup"])
         rep = pd.read_csv(r["report"], dtype=str, keep_default_na=False)
