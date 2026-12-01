@@ -24,7 +24,7 @@ metadata:
     required_before: clustering            # segmentation_round2 | preprocessing | clustering
     allowed: [duodenum, tonsil, stomach]   # or free_text: true
     example: duodenum
-  seg_model:                               # no allowed list: the segmentation version names (+ registry IDs)
+  seg_model:                               # no allowed list: the segmentation versions + the model folders in models/
     required_before: segmentation_round2
     new_rows: mesmer_v1                    # default: segmentation.active
   region_type:
@@ -44,7 +44,7 @@ column, value and the nearest allowed value:
 
 * a non-empty value outside the allowed list: exact match, case and spaces count (`'Duodenum' -> did you mean
   'duodenum'?`, `' stomach' -> 'stomach'`); free-text columns pass;
-* seg_model missing or empty; a seg_model that is not a segmentation version (or registry ID);
+* seg_model missing or empty; a seg_model that is neither a segmentation version nor a model folder;
 * `stage`: columns whose required_before is that stage or earlier must be filled; at preprocessing/clustering
   also every clustering.subset column (missing or empty somewhere);
 * `partial` (an upload): values only, since an empty cell never changes the master.
@@ -90,11 +90,17 @@ For the segmentation chat to update its plan:
 1. **model_by -> seg_model.** There is no `model_by` map in settings. The segmenter takes each region's model
    from metadata.csv: `phenalizer.metadata.seg_models(root_path/metadata.csv, settings, regions)` returns
    `{unique_region: seg_model}` after validating (every region has a row, no empty seg_model, every ID a
-   segmentation version or registry ID). A different model for some regions = a different seg_model in their
+   segmentation version or model folder). A different model for some regions = a different seg_model in their
    rows (by hand, or through an upload), not a settings change.
-2. **IDs.** seg_model values are segmentation version names of settings.yaml (`mesmer_v1`) and, once it exists,
-   the IDs of the model registry (`seg_epith_v001`). Where the registry lives and how its IDs are read is open:
-   `settings.seg_model_ids()` returns the version names only, and is the one place to add the registry.
+2. **IDs = versions + model folders (decided 2026-12-01).** There is no separate registry. A seg_model value is
+   either a segmentation version of settings.yaml (`mesmer_v1`: Mesmer with that version's membrane settings) or
+   the name of a folder in the project's `models/` (`projects/<name>/models/seg_epith_v001/`, the same folder
+   that holds `Mesmer_model/`; the folder name is the ID). `Mesmer_model` itself and names starting with `.` or
+   `_` are not IDs; a folder with a version's name stops the settings load. `settings.seg_model_ids()` lists them,
+   `settings.seg_model_source(id)` says how to run one: `("version", name)` or `("model", folder)`. What a model
+   folder must contain (weights, a note of what it was trained on) is for the segmentation chat to fix.
+   Note: feature/pre-topgut-fixes (not on main) adds the config key `mesmer_model_dir`; if it is merged, the
+   model folders should be read from there too.
 3. **Provenance.** `obs["seg_model_used"]` comes from the per-region record
    `segmentation_dir_02/_runner/<unique_region>.done.json` (`segmentation_version`, written by
    tools/segment_regions.py), else from the folder's single `segmentation_<version>.yaml`. The runner must write
@@ -107,8 +113,8 @@ For the segmentation chat to update its plan:
    several versions' records and no per-region one, seg_model_used is empty = unknown).
 5. **Round 2.** `required_before: segmentation_round2` on seg_model: `seg_models` validates at that stage.
    03.1/03.2's "re-segment these" list (seg_model != seg_model_used) is the to-do list of round 2.
-6. **Naming.** The round-1 version is `mesmer_v1` in the TopGut draft; settings.yaml on project/TopGut_mainrun
-   still calls it `v1`. Rename it there before segmenting, or seg_model and seg_model_used disagree everywhere.
+6. **Naming.** The round-1 version is `mesmer_v1` in the TopGut draft and (renamed from `v1` on 2026-12-01,
+   eda9334; nothing was segmented with v1) in settings.yaml on project/TopGut_mainrun.
 
 ## 7. Checks (WSL, 2026-12-01)
 

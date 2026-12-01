@@ -74,9 +74,9 @@ tissue_extraction:
       regions: "1-35"    # all regions of the v2 detection (2026-11-26), fragments checked later
 
 # ---------------------------------------------------------------- 02 segmentation
-# Round 1 = the last tuned membrane set of the project's own 02.1 (as v1 in settings.yaml of project/TopGut_mainrun,
-# here named mesmer_v1: the segmenter ID that metadata.csv's seg_model column names). Versions are never edited;
-# a new set is a new version.
+# Round 1 = the last tuned membrane set of the project's own 02.1 (= mesmer_v1 in settings.yaml of
+# project/TopGut_mainrun): the segmenter ID that metadata.csv's seg_model column names. Versions are never edited;
+# a new set is a new version. Trained models: one folder each in models/ (folder name = seg_model ID).
 segmentation:
   nuclei_channel: DAPI
   diameter: null             # Mesmer default: estimated by the model
@@ -114,7 +114,7 @@ metadata:
   seg_model:
     description: >-
       segmenter ID to use for this region: a segmentation version of settings.yaml (round 1: mesmer_v1) or,
-      later, a trained model's ID (e.g. seg_epith_v001). What really segmented the cells is obs seg_model_used;
+      later, a trained model = a folder in projects/TopGut_PCF_analysis/models/ (e.g. seg_epith_v001). What really segmented the cells is obs seg_model_used;
       03.1 and 03.2 list the regions where the two differ (re-segment these)
     read_by: [segmenter (model per region), 03.1 / 03.2 (seg_model vs seg_model_used)]
     required_before: segmentation_round2

@@ -65,10 +65,9 @@
   added by the annotator (unchecked until they get an entry in the section). Open:
   * the segmenter reads seg_model per region (`metadata.seg_models`): tools/segment_regions.py
     (feature/parallel-segmentation) still segments every region with `segmentation.active`;
-  * model registry (trained models' IDs, e.g. seg_epith_v001) for seg_model's allowed list
-    (`settings.seg_model_ids`): none yet, only the version names;
-  * TopGut settings.yaml on project/TopGut_mainrun names the round-1 version `v1`; the draft (on main) names it
-    `mesmer_v1`. Rename it there before anything is segmented with it, or seg_model / seg_model_used disagree;
+  * trained models: one folder per model in projects/<name>/models/<ID>/ (next to Mesmer_model/; the folder
+    name is the seg_model ID, `settings.seg_model_source`). What the folder must contain: segmentation chat;
+  * round-1 version is `mesmer_v1` in the draft and on project/TopGut_mainrun (renamed from v1, eda9334);
   * 04 does not call validate (stage clustering) yet: only the subset rule of 03.1/03.2 guards it.
 - Live metadata.csv (2026-12-01, branch feature/metadata-live, replaces the template of feature/metadata-flow;
   see CLAUDE.md). TopGut, once merged: `bash tools/hpc/annotation_trial.sh metadata` creates

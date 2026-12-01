@@ -120,6 +120,25 @@ class SettingsSectionTest(Base):
         self.assertIsNone(spec["sample"]["allowed"])
         self.assertEqual(spec["tissue_type"]["read_by"], ["04 clustering.subset"])
 
+    def test_model_folders_are_ids(self):
+        models = os.path.join(self.root, "models")
+        for d in ("Mesmer_model", "seg_epith_v001", "_old", ".tmp"):
+            os.makedirs(os.path.join(models, d))
+        s = self.make_settings(name="m.yaml")
+        self.assertEqual(s.seg_model_ids(), ["mesmer_v1", "seg_epith_v001"])     # not the Mesmer weights
+        self.assertEqual(s.metadata_spec()["seg_model"]["allowed"], ("mesmer_v1", "seg_epith_v001"))
+        self.assertEqual(s.seg_model_source("mesmer_v1"), ("version", "mesmer_v1"))
+        self.assertEqual(s.seg_model_source("seg_epith_v001")[1].name, "seg_epith_v001")
+        with self.assertRaises(SettingsError):
+            s.seg_model_source("Mesmer_model")
+        validate(self.table(seg_model=["mesmer_v1", "seg_epith_v001", "mesmer_v1"]), s)
+        with self.assertRaises(MetadataError) as e:
+            validate(self.table(seg_model=["mesmer_v1", "seg_epith_v01", "mesmer_v1"]), s)
+        self.assertIn("did you mean 'seg_epith_v001'?", str(e.exception))
+        os.makedirs(os.path.join(models, "mesmer_v1"))                          # a folder with a version's name
+        with self.assertRaises(SettingsError):
+            self.make_settings(name="m2.yaml")
+
     def test_no_section_no_checks(self):
         s = self.make_settings(section="project: {}\n", name="plain.yaml")
         self.assertEqual(s.metadata_spec(), {})

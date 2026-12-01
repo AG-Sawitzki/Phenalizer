@@ -121,7 +121,7 @@ DEFAULTS = {
     # The metadata.csv columns of the project (data dictionary), one entry per column; {} = no checks (as before).
     # Per column: description, read_by, required_before (segmentation_round2 | preprocessing | clustering),
     # allowed: [values] or free_text: true, example, new_rows (value notebook 01 writes into every row).
-    # seg_model: no allowed list; allowed = the segmentation version names (+ registered model IDs, later);
+    # seg_model: no allowed list; allowed = the segmentation version names + the model folders in models/;
     # new_rows defaults to segmentation.active. See Settings.metadata_spec and phenalizer.metadata.validate.
     "metadata": {},
 }
@@ -308,10 +308,31 @@ def _check_and_merge(raw, path):
     return merged
 
 
-def seg_model_ids(merged):
-    """The segmenter IDs a region's seg_model may name: the segmentation version names of settings.yaml.
-    Trained models (e.g. seg_epith_v001) are to be added here from the model registry once it exists."""
-    return [str(v) for v in (merged["segmentation"]["versions"] or {})]
+MODELS_DIR = "models"                    # projects/<name>/models/, next to settings.yaml (the Mesmer weights too)
+BASE_MODEL_FOLDERS = {"Mesmer_model"}    # SPACEc's Mesmer weights: used by every segmentation version, not an ID
+
+
+def trained_models(models_dir):
+    """{model ID: folder} of the trained models in ``models_dir``: every sub-folder except the base Mesmer
+    weights (Mesmer_model) and names starting with '.' or '_'. The folder name is the ID (e.g. seg_epith_v001)."""
+    d = Path(models_dir)
+    if not d.is_dir():
+        return {}
+    return {p.name: p for p in sorted(d.iterdir())
+            if p.is_dir() and p.name not in BASE_MODEL_FOLDERS and not p.name.startswith((".", "_"))}
+
+
+def seg_model_ids(merged, path):
+    """The segmenter IDs a region's seg_model may name: the segmentation version names of settings.yaml, then
+    the trained models in models/ next to it (one folder per model, the folder name is the ID). Stops if a
+    folder has a version's name (the ID would be ambiguous)."""
+    versions = [str(v) for v in (merged["segmentation"]["versions"] or {})]
+    folders = trained_models(Path(path).parent / MODELS_DIR)
+    both = sorted(set(versions) & set(folders))
+    if both:
+        raise SettingsError(f"{path}: {both} is a segmentation version and a model folder in "
+                            f"{Path(path).parent / MODELS_DIR}: rename the folder (a seg_model ID must be unique).")
+    return versions + list(folders)
 
 
 def _check_metadata(merged, path):
@@ -344,11 +365,11 @@ def _check_metadata(merged, path):
         if col == SEG_MODEL:
             if "allowed" in spec or free:
                 raise SettingsError(f"{where}: no allowed list and no free_text: its allowed values are the "
-                                    f"segmentation version names {seg_model_ids(merged)}.")
-            allowed = tuple(seg_model_ids(merged))
+                                    f"segmentation versions and model folders {seg_model_ids(merged, path)}.")
+            allowed = tuple(seg_model_ids(merged, path))
             if not allowed:
-                raise SettingsError(f"{where}: settings.yaml has no segmentation versions, so no segmenter ID exists "
-                                    "for seg_model (add a version under segmentation: versions:).")
+                raise SettingsError(f"{where}: no segmentation version and no model folder in {MODELS_DIR}/, so no "
+                                    "segmenter ID exists for seg_model (add a version under segmentation: versions:).")
             if spec.get("new_rows") is None:
                 spec["new_rows"] = merged["segmentation"]["active"]
             if str(spec["new_rows"]).strip().lower() == "default":
@@ -425,9 +446,26 @@ class Settings:
         required_before, allowed (tuple, None = free text), free_text, example, new_rows."""
         return self.data["metadata"] if self.has_section("metadata") else {}
 
+    @property
+    def models_dir(self):
+        """projects/<name>/models/: the Mesmer weights (Mesmer_model/) and one folder per trained model."""
+        return self.path.parent / MODELS_DIR
+
     def seg_model_ids(self):
-        """The IDs a region's seg_model may name (segmentation versions; registry IDs once a registry exists)."""
-        return seg_model_ids(self.data)
+        """The IDs a region's seg_model may name: the segmentation versions, then the trained-model folders."""
+        return seg_model_ids(self.data, self.path)
+
+    def seg_model_source(self, model_id):
+        """How the segmenter runs a seg_model ID: ("version", name) = Mesmer with that segmentation version's
+        membrane settings; ("model", folder) = the trained model in models/<ID>/. Unknown IDs stop."""
+        if model_id in (self.data["segmentation"]["versions"] or {}):
+            return "version", model_id
+        folders = trained_models(self.models_dir)
+        if model_id in folders:
+            return "model", folders[model_id]
+        raise SettingsError(f"{self.path}: seg_model '{model_id}' is neither a segmentation version "
+                            f"{list(self.data['segmentation']['versions'])} nor a model folder in {self.models_dir} "
+                            f"{list(folders)}.")
 
     # ---- general -------------------------------------------------------------------
     def output_name(self, name):

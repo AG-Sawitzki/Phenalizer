@@ -105,7 +105,8 @@ Last updated 2026-11-26.
 - Metadata columns in settings.yaml (`metadata:` section, data dictionary; absent = no checks, as before):
   per column description, read_by, required_before (segmentation_round2 | preprocessing | clustering), allowed
   list or `free_text: true`, example, new_rows (value 01 writes into every empty cell). seg_model takes no list:
-  its allowed values are the segmentation version names (+ registered model IDs once a registry exists);
+  its allowed values are the segmentation version names + the trained-model folders in projects/<name>/models/
+  (folder name = ID; not Mesmer_model; `settings.seg_model_source(id)`);
   new_rows defaults to `segmentation.active`, never "default". clustering.subset/exclude values of a listed
   column must be allowed (settings load stops). `phenalizer.metadata.validate(df, settings, stage)`: exact match
   (case, spaces) with the nearest allowed value named, seg_model never empty, columns needed before the stage
