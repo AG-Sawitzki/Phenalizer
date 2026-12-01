@@ -86,7 +86,7 @@
 
 ## Per-slide channel names (phenalizer/channels.py)
 
-- Done (branch feature/channelnames-everywhere): notebook 00 writes `<slide>_channelnames.txt` per qptiff and stops on
+- Done (main be330fc, 2026-12-01): notebook 00 writes `<slide>_channelnames.txt` per qptiff and stops on
   a different marker set; 01, 02.1 (and 02.2), 03.1, OME-TIFFs, the trial tooling read each region's slide file;
   03.1 aligns columns by name into the project order. test_run unchanged (its slide file = its channelnames.txt).
 - To do: **`topgut/eosinophil`** (`phenalizer/eosinophil.py`, not on main): `MARKER_PAGES` hard-coded in the
@@ -94,9 +94,10 @@
   91 = CD68). Resolve the pages by name per slide before running it on any other TMA.
 - To do: `feature/marker-separation` `tools/marker_separation.py --channels FILE` takes one name list for all regions:
   per-slide file per region before it is used on TopGut (report only, not changed).
-- To do: earlier TopGut results: `tools/audit_feature_order.py` on the HPC; old TopGut 02.1 configs used membrane
-  channels in pages 62-95 (Caveolin, CD11b, CD11c, CD56; CD117 in 02.2), so masks of the slides whose order did not
-  fit that run's channelnames.txt were made from other channels: segment those slides again, not only rename.
+- Checked 2026-12-01: `tools/audit_feature_order.py` on HPC work + scratch found 17 feature tables (all KFO_project7),
+  0 mislabelled, no TopGut feature tables. If a TopGut 02 run turns up elsewhere: the old 02.1 configs used membrane
+  channels in pages 62-95 (Caveolin, CD11b, CD11c, CD56; CD117 in 02.2), so TMA1/TMA2 masks from a run with the
+  TMA3+ channelnames.txt (or the reverse) were made from other channels: segment again, not only rename.
 - `utils.extract_channel_names_from_qptiff` (single file, dedupes, reads every page) is only used by notebook 00's
   optional single-file cell.
 
