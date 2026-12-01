@@ -13,6 +13,10 @@
 Every write of metadata.csv: lock, backup metadata.csv.bak_<YYYYMMDD-HHMM>, report
 metadata_merge_<TMA|01>_<YYYYMMDD-HHMM>.csv next to it. Exit code 1: check failed, slide renumbered, master
 changed meanwhile, or conflicts (master values kept; see the report). Code: phenalizer/metadata_sheet.py.
+
+--settings <projects/<name>/settings.yaml> (or PHENALIZER_SETTINGS): with a metadata section, ``master`` adds its
+columns, fills seg_model (and every column with new_rows) in empty cells and writes metadata_columns.txt; ``merge``
+checks the upload against it first. Without one: no checks against settings (as before).
 """
 import argparse
 import os
@@ -31,12 +35,17 @@ def main():
     ap.add_argument("--tma", help="worksheet/merge: the slide whose name contains _<tag>_, e.g. TMA5")
     ap.add_argument("--out", help="worksheet: where to write it")
     ap.add_argument("--upload", help="merge: the filled worksheet")
+    ap.add_argument("--settings", default=os.environ.get("PHENALIZER_SETTINGS"),
+                    help="the project's settings.yaml (metadata section); default $PHENALIZER_SETTINGS")
     a = ap.parse_args()
     master = os.path.join(a.root, ms.MASTER_NAME)
     try:
+        settings = ms.load_settings(a.settings)
         if a.action == "master":
-            r = ms.update_master(a.root, ms.offsets_files(a.crops))
+            r = ms.update_master(a.root, ms.offsets_files(a.crops), settings=settings)
             print(r["note"])
+            if r["dictionary"]:
+                print(f"  columns: {r['dictionary']}")
             if r["report"]:
                 print(f"  report: {r['report']}" + (f"; backup: {r['backup']}" if r["backup"] else ""))
             return 0
@@ -53,7 +62,7 @@ def main():
             return 0
         if not a.upload:
             ap.error("merge needs --upload")
-        r = ms.merge_upload(master, a.upload, stem, a.tma, offsets)
+        r = ms.merge_upload(master, a.upload, stem, a.tma, offsets, settings=settings)
     except ms.SheetError as e:
         print(f"ERROR: {e}")
         return 1

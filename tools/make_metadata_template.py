@@ -5,15 +5,18 @@ The live metadata file is ``<root_path>/metadata.csv``: notebook 01 creates and 
 (``tissue_extraction.metadata_csv: true``; tools/metadata_sheet.py master does the same by hand). This tool
 no longer keeps a metadata_template.csv.
 
-``--check FILE``: region not a plain whole number (Excel dates, "7.0"), region_type other than data/control,
-unique_region not qptiff_file + _reg + region, regions listed twice; for a metadata.csv made by 01 also a
-separator or encoding other than the one 01 wrote. Exit code 1 if there is a problem.
+``--check FILE``: region not a plain whole number (Excel dates, "7.0"), region_type other than
+data/control/excluded, unique_region not qptiff_file + _reg + region, regions listed twice, a renamed column with
+values (seg_category -> seg_model); for a metadata.csv made by 01 also a separator or encoding other than the one
+01 wrote. With ``--settings`` (or PHENALIZER_SETTINGS) that has a metadata section: every value against its
+allowed list (with the nearest allowed value), seg_model filled in every region (phenalizer.metadata.validate);
+``--partial`` for a worksheet (values only). Exit code 1 if there is a problem.
 
 ``--crops DIR --out FILE``: a fresh copy with qptiff_file, region, unique_region, tma and the empty managed
-columns (tissue_type, seg_category, region_type), e.g. to send to someone. Never called metadata.csv, never
+columns (tissue_type, seg_model, region_type), e.g. to send to someone. Never called metadata.csv, never
 over an existing file (``--force`` replaces it).
 
-    python tools/make_metadata_template.py --check <root_path>/metadata.csv
+    python tools/make_metadata_template.py --check <root_path>/metadata.csv --settings projects/<name>/settings.yaml
     python tools/make_metadata_template.py --crops <01_tissue_extract> --out regions_TMA5.csv --only TMA5
 """
 import argparse
@@ -24,7 +27,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 # the code lives in phenalizer/metadata_sheet.py; same names as before
 from phenalizer.metadata_sheet import (ALLOWED, DEFAULT_COLUMNS, KEY_COLUMNS, OFFSETS_SUFFIX,  # noqa: E402,F401
-                                       check, offsets_files, template, tma_of, write)
+                                       check, load_settings, offsets_files, template, tma_of, write)
 
 
 def main():
@@ -35,9 +38,15 @@ def main():
     ap.add_argument("--only", nargs="+", help="TMAs to keep, e.g. TMA5")
     ap.add_argument("--columns", nargs="+", default=DEFAULT_COLUMNS)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--settings", default=os.environ.get("PHENALIZER_SETTINGS"),
+                    help="--check against this settings.yaml's metadata section (default $PHENALIZER_SETTINGS)")
+    ap.add_argument("--partial", action="store_true", help="--check a worksheet: values only, empty cells are fine")
     args = ap.parse_args()
     if args.check:
-        problems = check(args.check)
+        settings = load_settings(args.settings)
+        if settings is not None and not settings.metadata_spec():
+            print(f"(no metadata section in {settings.path}: only the basic checks)")
+        problems = check(args.check, settings, partial=args.partial)
         print("\n".join(problems) if problems else f"{args.check}: fine")
         sys.exit(1 if problems else 0)
     if not (args.crops and args.out):
