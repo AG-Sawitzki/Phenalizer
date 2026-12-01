@@ -1,5 +1,9 @@
 # Update 2026-12-01: channel names per slide everywhere, on main
 
+> **Superseded (2026-12-01, feature/metadata-live):** `metadata_template.csv` is no longer used. Notebook 01
+> creates the live `root_path/metadata.csv` itself (`tissue_extraction.metadata_csv`); the annotator's sheet is
+> `download/<TMA>_metadata.csv`, uploaded as `upload/<TMA>_metadata.csv`. See CLAUDE.md, "Live metadata.csv".
+
 For: the master planning session. Follows `2026-11-30_per_slide_channelnames.md` and `2026-11-30_channel_order.md`.
 
 ## 1. State

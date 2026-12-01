@@ -80,16 +80,26 @@ Last updated 2026-11-26.
   `<name>.before_remap_<YYYYMMDD-HHMM>.h5ad`. A changed column used by `clustering.subset`, `.exclude` or
   `.normalisation.scope` means: rerun 04. On a clustered/PDO AnnData only label changes are allowed
   (otherwise refused: rerun 04 from the re-mapped 03.1 output). Self-test: `python tools/test_metadata.py`.
-- Metadata flow (`phenalizer/metadata_sheet.py`): a) 01 with `tissue_extraction.metadata_template: true`
-  writes/updates `root_path/metadata_template.csv` (all extracted regions, from the region offsets; never
-  `metadata.csv`; an existing template only gets new regions/columns). b) `annotation_trial.sh prepare <TMA>`
-  writes `download/<TMA>_metadata.csv` = the slide's rows of `root_path/metadata.csv` (the master), or of the
-  template while there is no master. c) `annotation_trial.sh copy-uploads <TMA>`: `upload/<TMA>_metadata.csv`
-  is checked (`make_metadata_template.py --check`), the master backed up (`metadata.csv.bak_<YYYYMMDD-HHMM>`,
-  only if it changes) and merged (`tools/metadata_sheet.py merge`): empty cells filled, new columns and regions
-  added, a filled value never overwritten (conflict, master kept, exit 1). Report next to the master:
-  `metadata_merge_<TMA>_<stamp>.csv`. unique_region/tma are never added to the master. Test:
-  `tests/test_metadata_sheet.py`.
+- Live metadata.csv (`phenalizer/metadata_sheet.py`): `root_path/metadata.csv` is the project's only metadata
+  file from extraction on. a) 01 with `tissue_extraction.metadata_csv: true` (default false) creates it: one
+  row per extracted region (region offsets), `qptiff_file, region, unique_region` (help only; 03.1 makes its
+  own and warns if it disagrees) and the empty managed columns `tissue_type, seg_category, region_type`
+  (`MANAGED_COLUMNS` in metadata.py: read_metadata keeps them even when empty, so they are in
+  uns["metadata_columns"] from the start and 03.2 shows a filled value as `<empty> -> value`). Next to it
+  `metadata_origin.json` (01 made it; separator, encoding) and `metadata_regions.csv` (box x, y, w, h per
+  unique_region). A later 01 run only adds regions and missing managed columns; it maintains only a master it
+  made (origin file): a hand-made metadata.csv (Pim_mainrun, test_run, KFO, ITCAIM) is never written, the
+  missing regions are listed. Same number with another box (re-extraction with other numbering) stops 01,
+  prepare and the merge. b) `annotation_trial.sh prepare <TMA>`: `download/<TMA>_metadata.csv` = a copy of the
+  slide's rows. c) `copy-uploads <TMA>`: `upload/<TMA>_metadata.csv` checked, merged (empty cells filled, new
+  columns/regions added, a filled value never overwritten: conflict, master kept, exit 1).
+  Every write of the master (01, copy-uploads; `tools/metadata_sheet.py master|merge` by hand): flock on
+  `metadata.csv.lock`, refused if the file changed since it was read or `~$metadata.csv` (Excel) exists,
+  backup `metadata.csv.bak_<YYYYMMDD-HHMM>`, report `metadata_merge_<TMA|01>_<stamp>.csv`, the master's own
+  separator and encoding kept. Nothing else writes it (03.1/03.2/remap read it; 03.1 and 03.2 write copies).
+  A clustering.subset column that is empty somewhere or missing (dropped as all-empty) stops 03.1/03.2.
+  `make_metadata_template.py --check` (Excel dates or "7.0" as region, region_type values, changed
+  separator/encoding of a 01-made master). Tests: `tests/test_metadata_sheet.py`.
 - Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
   every new cell gets an `id` (nbformat 4.5; 01 is 4.4: no ids there). Edit a notebook on one machine at a time.
 

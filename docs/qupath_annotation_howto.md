@@ -117,8 +117,11 @@ The columns to fill in:
 
 * Don't change `qptiff_file`, `region` or `unique_region`, and don't rename or delete these columns. Leave a
   cell empty if you don't know the value. You may add your own columns (e.g. biological ones) after them.
-* Values that are already filled in come from the project's metadata file. Your upload never overwrites
-  them: if you think one is wrong, tell us (a different value shows up for us as a conflict).
+* This file is a copy of the TMA's rows of the project's metadata file (`metadata.csv` in the project folder
+  on the HPC), to view and fill in. Values that are already filled in come from there. Your upload never
+  overwrites them: if you think one is wrong, tell us (a different value shows up for us as a conflict).
+* Don't edit `metadata.csv` on the HPC itself while we merge an upload (or while notebook 01 runs): the merge
+  refuses when the file changes meanwhile, and you would have to do it again.
 * Save as CSV (comma or semicolon separated, both work), keeping the name `TMA5_metadata.csv`.
 * After your upload we check the file (wrong `region_type` values, changed region names) and add your
   entries to the project's `metadata.csv`: empty cells are filled, your new columns are added.

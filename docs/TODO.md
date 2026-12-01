@@ -61,11 +61,14 @@
   `tools/hpc/annotation_trial.conf` (the only place the paths are set).
 - Metadata template columns (2026-11-30): tissue_type, seg_category, region_type (data | control); biological
   columns are added by the annotator. `make_metadata_template.py --check` validates a filled file.
-- Metadata flow (2026-12-01, branch feature/metadata-flow; see CLAUDE.md): worksheet `download/<TMA>_metadata.csv`
-  (was `metadata_template.csv`), upload `upload/<TMA>_metadata.csv` (was `metadata_<TMA>.csv`; copy-uploads
-  names the old name but does not merge it), merged into `root_path/metadata.csv` with backup + report.
-  After the merge: TMA5 prepare again (the old empty `download/metadata_template.csv` is removed then; a
-  filled one is kept with a warning). Tell Adrian the new names.
+- Live metadata.csv (2026-12-01, branch feature/metadata-live, replaces the template of feature/metadata-flow;
+  see CLAUDE.md). TopGut, once merged: `bash tools/hpc/annotation_trial.sh metadata` creates
+  `TopGut_PCF_analysis/metadata.csv` (438 regions) + origin + regions sidecar, then delete the old
+  `metadata_template.csv` (empty; its values would be taken over). Then TMA5 `prepare` again (worksheet
+  `TMA5_metadata.csv`; the old empty `download/metadata_template.csv` is removed). Tell Adrian the names.
+- metadata.csv by hand: not while 01 or copy-uploads runs (the write is refused if the file changed meanwhile;
+  `metadata.csv.lock`). Renumbered slide (metadata_regions.csv stop): renumber the rows by hand from
+  `extractor_v2_run/compare/<TMA>_compare_old_new.csv`, then fix metadata_regions.csv.
 - TMA5 reg016, page 91 = **CD68** (TMA5's qptiff and the HPC channelnames.txt; the D: copy says CD117): one 512 px tile
   unreadable in the qptiff (tile 3247), zero in the crop. Cells there have CD68 = 0: drop or flag them in 03.1
   (region pixels x 1856-2368, y 2304-2816) before CD68 levels.
