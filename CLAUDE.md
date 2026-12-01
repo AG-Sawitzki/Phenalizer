@@ -66,6 +66,12 @@ Last updated 2026-11-26.
   BFS hops to target cells, -1 = unreachable, -2 = excluded: cells in `exclude` areas leave the graph and the
   areas cut it like lumens, `--keep-excluded` off; Euclidean distance only within a piece). Tests: `tests.test_hops`.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
+- Segmentation on SLURM: `tools/segment_regions.py` (list / run / status) + `tools/hpc/segment.sbatch`, one array task
+  per region, run from the project folder; same function and arguments as the batch cell of 02.1, same files, plus
+  `02_segmentation/_runner/<region>.done.json` (version, seconds, peak memory). Done regions are skipped; a region done
+  with another segmentation version stops the task. Unlike the notebook, every region gets the batch function's membrane
+  combination (`patch_before_first=True`): in the notebook the first region of a batch is segmented without the
+  global threshold (the patch cell's version). Masks are compared with `compare_runs.py --masks`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
   HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days); final results go to work.

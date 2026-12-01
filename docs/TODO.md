@@ -101,6 +101,16 @@
 - `utils.extract_channel_names_from_qptiff` (single file, dedupes, reads every page) is only used by notebook 00's
   optional single-file cell.
 
+## Segmentation (02.1, tools/segment_regions.py)
+
+- **First region of a notebook batch** is segmented with the patch cell's membrane combination (no global_threshold
+  clipping, normalised by the max), all later ones with the batch function's (clipped to global_threshold). The SLURM
+  runner gives every region the batch version. Decide: fix the notebook (batch function `patch_before_first=True` in
+  cell 21) — changes the test_run reference for its first region (reg004) only.
+- Pickles: `seg_output_<region>.pickle` holds the whole region image (about 2x the crop); TopGut: ~4 TB for 438 regions,
+  more than work's 1 TB. Decide where they live (scratch is purged after 13 days), or keep only masks + features.
+- Overlapping crops (TMA8 027/028, TMA9 029/030, TMA10 022/023): cells in the overlap are segmented twice (see below).
+
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 
 - Done, merged into main 2026-11-27: tile-wise reader with per-tile error log, row numbering, region map
