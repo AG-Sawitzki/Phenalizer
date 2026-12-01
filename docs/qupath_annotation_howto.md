@@ -23,7 +23,8 @@ It holds:
   (`<slide>_regNNN`) is how the annotations are matched to the cells later.
 * `TMA5_region_map.png`: the slide with the region numbers. The number on the map is the `NNN` in the
   image name (region 16 = `..._reg016`).
-* `metadata_template.csv`: one row per region, to fill in (step 4).
+* `TMA5_metadata.csv`: one row per region of TMA5, to fill in (step 4). Values someone entered before are
+  already in it.
 * `qupath_classes.csv`, `create_projects.groovy`, `export_annotations.groovy`, `apply_display_ranges.groovy`,
   this how-to, and `README.txt` (what is where, size, known image faults).
 
@@ -102,7 +103,7 @@ the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop 
 
 ## 4. Fill in the metadata
 
-Open `metadata_template.csv` (Excel is fine) and fill in the empty columns for the regions you have
+Open `TMA5_metadata.csv` (Excel is fine) and fill in the empty columns for the regions you have
 open in QuPath. The image name in QuPath is the `unique_region` column; `region` is the number on the
 region map.
 
@@ -116,9 +117,11 @@ The columns to fill in:
 
 * Don't change `qptiff_file`, `region` or `unique_region`, and don't rename or delete these columns. Leave a
   cell empty if you don't know the value. You may add your own columns (e.g. biological ones) after them.
-* Save as CSV (comma or semicolon separated, both work) under the name `metadata_TMA5.csv`.
-* We check the file with `python tools/make_metadata_template.py --check metadata_TMA5.csv` (wrong
-  `region_type` values, changed region names).
+* Values that are already filled in come from the project's metadata file. Your upload never overwrites
+  them: if you think one is wrong, tell us (a different value shows up for us as a conflict).
+* Save as CSV (comma or semicolon separated, both work), keeping the name `TMA5_metadata.csv`.
+* After your upload we check the file (wrong `region_type` values, changed region names) and add your
+  entries to the project's `metadata.csv`: empty cells are filled, your new columns are added.
 
 ## 5. Export the annotations
 
@@ -135,7 +138,7 @@ The columns to fill in:
 With WinSCP, upload into `annotation_trial/TMA5/upload/`:
 
 1. the GeoJSON files and `export_summary.csv` from `annotations_geojson\`;
-2. `metadata_TMA5.csv`;
+2. `TMA5_metadata.csv`;
 3. the project as a zip: right-click the project folder `D:\topgut\qupath\<slide>`, then
    **Send to > Compressed (zipped) folder**, and upload `<slide>.zip`. The images are not in the project
    folder, so the zip stays small. Don't put the `.ome.tif` files into the zip; they are on the HPC already.

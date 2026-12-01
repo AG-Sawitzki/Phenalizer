@@ -61,6 +61,11 @@
   `tools/hpc/annotation_trial.conf` (the only place the paths are set).
 - Metadata template columns (2026-11-30): tissue_type, seg_category, region_type (data | control); biological
   columns are added by the annotator. `make_metadata_template.py --check` validates a filled file.
+- Metadata flow (2026-12-01, branch feature/metadata-flow; see CLAUDE.md): worksheet `download/<TMA>_metadata.csv`
+  (was `metadata_template.csv`), upload `upload/<TMA>_metadata.csv` (was `metadata_<TMA>.csv`; copy-uploads
+  names the old name but does not merge it), merged into `root_path/metadata.csv` with backup + report.
+  After the merge: TMA5 prepare again (the old empty `download/metadata_template.csv` is removed then; a
+  filled one is kept with a warning). Tell Adrian the new names.
 - TMA5 reg016, page 91 = **CD68** (TMA5's qptiff and the HPC channelnames.txt; the D: copy says CD117): one 512 px tile
   unreadable in the qptiff (tile 3247), zero in the crop. Cells there have CD68 = 0: drop or flag them in 03.1
   (region pixels x 1856-2368, y 2304-2816) before CD68 levels.

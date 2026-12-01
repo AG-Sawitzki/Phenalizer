@@ -80,8 +80,18 @@ Last updated 2026-11-26.
   `<name>.before_remap_<YYYYMMDD-HHMM>.h5ad`. A changed column used by `clustering.subset`, `.exclude` or
   `.normalisation.scope` means: rerun 04. On a clustered/PDO AnnData only label changes are allowed
   (otherwise refused: rerun 04 from the re-mapped 03.1 output). Self-test: `python tools/test_metadata.py`.
+- Metadata flow (`phenalizer/metadata_sheet.py`): a) 01 with `tissue_extraction.metadata_template: true`
+  writes/updates `root_path/metadata_template.csv` (all extracted regions, from the region offsets; never
+  `metadata.csv`; an existing template only gets new regions/columns). b) `annotation_trial.sh prepare <TMA>`
+  writes `download/<TMA>_metadata.csv` = the slide's rows of `root_path/metadata.csv` (the master), or of the
+  template while there is no master. c) `annotation_trial.sh copy-uploads <TMA>`: `upload/<TMA>_metadata.csv`
+  is checked (`make_metadata_template.py --check`), the master backed up (`metadata.csv.bak_<YYYYMMDD-HHMM>`,
+  only if it changes) and merged (`tools/metadata_sheet.py merge`): empty cells filled, new columns and regions
+  added, a filled value never overwritten (conflict, master kept, exit 1). Report next to the master:
+  `metadata_merge_<TMA>_<stamp>.csv`. unique_region/tma are never added to the master. Test:
+  `tests/test_metadata_sheet.py`.
 - Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
-  every new cell gets an `id`. Edit a notebook on one machine at a time.
+  every new cell gets an `id` (nbformat 4.5; 01 is 4.4: no ids there). Edit a notebook on one machine at a time.
 
 ## Data model (AnnData from 03.1 / 04, files made since 2026-11-24)
 - `layers["asinh"]`: arcsinh(raw / cf) of the kept cells, identical to the feature tables.
