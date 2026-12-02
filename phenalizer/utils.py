@@ -1192,6 +1192,7 @@ def batch_segment_pickle_plot_then_store(
     plot_subdir="03_Mesmer_segmentation_masks",
     overlay_dpi=600,
     subsamples_dpi=300,
+    name_suffix="",
     **legacy,
 ):
     """
@@ -1225,6 +1226,9 @@ def batch_segment_pickle_plot_then_store(
         DPI used for full overlay figure export.
     subsamples_dpi : int
         DPI used for random tile subsample export.
+    name_suffix : str
+        Added to every output name after the region (features, pickles, mask PNGs): "__<seg_model>" from
+        phenalizer.segmentation (file names with the seg_model ID, phenalizer/segstate.py). "" = the old names.
     Returns
     -------
     dict[str, object]
@@ -1251,7 +1255,7 @@ def batch_segment_pickle_plot_then_store(
         progress_bar.set_description(f"Segmenting {index} of {total_rois} ROIs")
 
         stem = os.path.splitext(tif)[0]
-        output_key = stem.split("_X")[0]
+        output_key = stem.split("_X")[0] + name_suffix
         from . import channels as chn
         region_channel_file = chn.region_channels_file(data_path, tif)
 

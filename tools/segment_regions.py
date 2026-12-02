@@ -1,287 +1,276 @@
 #!/usr/bin/env python3
-"""Notebook 02.1 (Mesmer) for one region at a time, for SLURM arrays (tools/hpc/segment.sbatch).
+"""Segmentation one region at a time: SLURM arrays (tools/hpc/segment.sbatch), and notebook 02.2's back end.
 
 Run from the project folder (config + settings.yaml there, or PHENALIZER_CONFIG / PHENALIZER_SETTINGS), like the
-notebook. Per region it writes exactly what the batch cell of 02.1 writes, with the same function and the same
-arguments (``utils.batch_segment_pickle_plot_then_store``):
-
-    segmentation_dir_02/<region>_features.csv                         (SPACEc)
-    pickle_dir/seg_output_<region>.pickle, overlay_<region>.pickle
-    segmentation_dir_02/03_Mesmer_segmentation_masks/<region>_mask_overview.png, _mask_detail.png
-    segmentation_dir_02/02_segmentation_channels_preview/<region>_segmentation_channels.png   (cell "preview all")
-and, for segmentation.preview_region only, 01_segmentation_channels_setup/<region>_segmentation_channels.png.
-``list`` also writes segmentation_<version>.yaml and settings_used_02_segmentation_<version>.yaml, as the notebook
-does after the batch.
-
-The membrane image is built with settings.membrane_recipe() (phenalizer/membrane.py), as in the notebook: previews
-and segmentation with the same recipe, every region alike (since 2026-12-02 also the notebook's first region;
-docs/updates/2026-12-02_membrane_recipe.md). Its fingerprint goes into done.json (membrane_recipe).
-
-The runner adds one file per region, segmentation_dir_02/_runner/<region>.done.json (version, settings md5,
-seconds, peak memory), written last: a region counts as done only with it, its features.csv and both pickles.
+notebooks, so that models/Mesmer_model is found. Every region is segmented by phenalizer.segmentation, the function
+behind notebook 02.1's batch cell: its seg_model (metadata.csv when settings.yaml has a metadata section, else
+segmentation.active) -> that segmentation version's membrane recipe; only regions that are missing or out of date
+(phenalizer/segstate.py: seg_model, crop identity, recipe fingerprint, channel file, nuclei channel/diameter).
+Files carry the seg_model ID (<unique_region>__<seg_model>_features.csv, seg_output_/overlay_<...>.pickle, mask
+PNGs) plus the record segmentation_dir_02/_runner/<unique_region>.done.json (also host, CPU, threads, packages).
 
     python tools/segment_regions.py list --out L [--slides TMA2 TMA5] [--regions <unique_region> ...] [--todo]
     python tools/segment_regions.py run --region-list L --task-id N        (or --region <unique_region>)
-    python tools/segment_regions.py status --region-list L [--logs DIR]
+    python tools/segment_regions.py run-local --region-list L --logs DIR   (each region in its own process, in turn)
+    python tools/segment_regions.py submit --region-list L --logs DIR [--project P] [--submit]   (sbatch command)
+    python tools/segment_regions.py status --region-list L [--logs DIR] [--csv C]
+
+Notebook 02.2 calls the same functions (it loads this file).
 """
 import argparse
 import glob
-import hashlib
-import json
 import os
 import re
-import resource
-import socket
+import shlex
+import subprocess
 import sys
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO)
-RUNNER_DIR = "_runner"
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+SBATCH = os.path.join(REPO, "tools", "hpc", "segment.sbatch")
 
 
 class RunnerError(RuntimeError):
     pass
 
 
-def _load():
-    """Paths and settings exactly as the notebook gets them (import side effects included)."""
+def context():
+    """segstate.Context of the project in the working directory (paths and settings as the notebook gets them)."""
     from phenalizer import directories as d
+    from phenalizer import segstate
     from phenalizer.settings import settings
-    return d, settings
-
-
-def _md5(path):
-    with open(path, "rb") as f:
-        return hashlib.md5(f.read()).hexdigest()
-
-
-def _key(tif):
-    return os.path.splitext(tif)[0].split("_X")[0]          # = output_key in the batch function
-
-
-def _done_path(d, key):
-    return os.path.join(str(d.segmentation_dir_02), RUNNER_DIR, f"{key}.done.json")
-
-
-def region_state(d, version, key):
-    """done | partial | todo; stops if the region was done with another segmentation version."""
-    marker = _done_path(d, key)
-    files = [os.path.join(str(d.segmentation_dir_02), f"{key}_features.csv"),
-             os.path.join(str(d.pickle_dir), f"seg_output_{key}.pickle"),
-             os.path.join(str(d.pickle_dir), f"overlay_{key}.pickle")]
-    if os.path.exists(marker):
-        rec = json.load(open(marker))
-        if rec.get("segmentation_version") != version:
-            raise RunnerError(f"{key} was segmented with version {rec.get('segmentation_version')!r} in "
-                              f"{d.segmentation_dir_02}, settings now say {version!r}. Use another output folder "
-                              "(scratch_path) for a new version; results of two versions are never mixed.")
-        if all(os.path.exists(f) for f in files):
-            return "done"
-    return "partial" if any(os.path.exists(f) for f in files) else "todo"
-
-
-def check_channels(d, seg, membrane, tif):
-    """Nuclei and membrane channels must be on this region's slide (the notebook would skip a missing one silently)."""
-    from phenalizer import channels
-    names = channels.region_channels(str(d.data_path), tif)
-    missing = [c for c in [seg["nuclei_channel"], *membrane] if c not in names]
-    if missing:
-        raise RunnerError(f"{tif}: channel(s) {missing} not in {channels.region_channels_file(str(d.data_path), tif)}")
-
-
-def cmd_list(args):
-    d, settings = _load()
-    from phenalizer import channels
-    version = settings.segmentation_version()
-    seg = settings["segmentation"]
-    membrane = settings.membrane_recipe()["membrane"]          # checked recipe: stops on missing values
-    slides = {channels.slide_stem(s) for s in settings["tissue_extraction"]["slides"]}
-    crops = sorted(f for f in os.listdir(str(d.tissue_extract_dir_01)) if f.lower().endswith(".tif"))
-    rx = re.compile(r"^(?P<slide>.+?)_reg\d+\.tif$")
-    picked, ignored = [], []
-    for f in crops:
-        m = rx.match(f)
-        slide = m.group("slide") if m else None
-        if not m or (slides and slide not in slides):
-            ignored.append(f)
-            continue
-        if args.slides and not any(re.search(rf"(^|_){re.escape(t)}(_|$)", slide) for t in args.slides):
-            continue
-        if args.regions and _key(f) not in args.regions:
-            continue
-        picked.append(f)
-    if args.regions:
-        lost = sorted(set(args.regions) - {_key(f) for f in picked})
-        if lost:
-            raise RunnerError(f"no crop for {lost} in {d.tissue_extract_dir_01}")
-    # crops vs the extractor's offsets table (v2): every listed region needs its row, and the other way round
-    for slide in sorted({rx.match(f).group("slide") for f in picked}):
-        off = os.path.join(str(d.tissue_extract_dir_01), slide + "_region_offsets.csv")
-        if os.path.exists(off):
-            import pandas as pd
-            want = set(pd.read_csv(off)["unique_region"].astype(str)) if "unique_region" in pd.read_csv(off, nrows=0).columns else None
-            have = {_key(f) for f in crops if f.startswith(slide + "_reg")}
-            if want is not None and want != have:
-                print(f"WARNING {slide}: crops and {os.path.basename(off)} differ: no crop {sorted(want - have)}, "
-                      f"no offsets row {sorted(have - want)}")
-    for f in picked:
-        check_channels(d, seg, membrane, f)
-    states = {f: region_state(d, version, _key(f)) for f in picked}
-    if args.todo:
-        picked = [f for f in picked if states[f] != "done"]
-    with open(args.out, "w") as fh:
-        fh.write("".join(f + "\n" for f in picked))
-    n = {s: sum(v == s for v in states.values()) for s in ("done", "partial", "todo")}
-    print(f"{len(picked)} regions -> {args.out}  (segmentation version {version}; already done {n['done']}, "
-          f"partial {n['partial']}, not started {n['todo']}){' [--todo: done ones left out]' if args.todo else ''}")
-    per = {}
-    for f in picked:
-        s = rx.match(f).group("slide")
-        per[s] = per.get(s, 0) + 1
-    for s, k in sorted(per.items()):
-        print(f"  {k:4d}  {s}")
-    if ignored:
-        print(f"ignored {len(ignored)} .tif not of a slide in settings.yaml: {ignored[:6]}{' ...' if len(ignored) > 6 else ''}")
-    print("record:", settings.save_segmentation_record(d.segmentation_dir_02, version))
-    print("settings copy:", settings.save_copy(d.segmentation_dir_02, f"settings_used_02_segmentation_{version}.yaml"))
-
-
-def segment_one(tif):
-    """The notebook's cells 4, 11 (preview_region only), 15 and 21 for one region."""
-    os.environ["CUDA_VISIBLE_DEVICES"] = "-1"                      # cell 4
-    import matplotlib
-    matplotlib.use("Agg")
-    import warnings
-    d, settings = _load()
-    from phenalizer import utils
-    import scanpy as sc
-    warnings.filterwarnings("ignore")
-    sc.settings.set_figure_params(dpi=80, facecolor="white")
-    matplotlib.rcParams["image.cmap"] = "viridis"
-    import matplotlib.pyplot as plt
-
-    seg = settings["segmentation"]                                  # cell 11
-    version = settings.segmentation_version()
-    recipe = settings.membrane_recipe()
-    check_channels(d, seg, recipe["membrane"], tif)
-    if not os.path.exists(os.path.join(str(d.tissue_extract_dir_01), tif)):
-        raise RunnerError(f"no crop {tif} in {d.tissue_extract_dir_01}")
-    key = _key(tif)
-    if region_state(d, version, key) == "done":
-        print(f"SKIP {key}: done with version {version}")
-        return "skipped"
-    t0 = time.time()
-    common = dict(recipe=recipe, tissue_extract_dir_01=d.tissue_extract_dir_01, data_path=d.data_path,
-                  segmentation_dir_02=d.segmentation_dir_02, input_format="Multichannel", show=False)
-    preview = seg["preview_region"] or sorted(f for f in os.listdir(str(d.tissue_extract_dir_01))
-                                              if f.lower().endswith(".tif"))[0]
-    if tif == preview:
-        utils.membrane_channel_setup(tif=tif, colormap="magma", plot_subdir="01_segmentation_channels_setup", **common)
-        plt.close("all")
-    utils.membrane_channel_setup(                                  # cell 15
-        tif=tif, colormap="inferno", plot_subdir="02_segmentation_channels_preview", **common)
-    plt.close("all")
-    utils.batch_segment_pickle_plot_then_store(                     # cell 21, same arguments
-        tif_files=[tif],
-        tissue_extract_dir_01=d.tissue_extract_dir_01,
-        data_path=d.data_path,
-        segmentation_dir_02=d.segmentation_dir_02,
-        pickle_dir=d.pickle_dir,
-        recipe=recipe,
-        n_subsamples=9,
-        n_panel_columns=3,
-        tile_size=200,
-        random_seed=1,
-        seg_method="mesmer",
-        nuclei_channel=seg["nuclei_channel"],
-        diameter=seg["diameter"],
-        use_gpu=False,
-        input_format="Multichannel",
-        resize_factor=1,
-        size_cutoff=0,
-        show_subsample=False,
-        plot_subdir="03_Mesmer_segmentation_masks",
-        overlay_dpi=600,
-        subsamples_dpi=300,
-    )
-    plt.close("all")
-    feats = os.path.join(str(d.segmentation_dir_02), f"{key}_features.csv")
-    if not os.path.exists(feats) or os.path.getsize(feats) < 10:   # SPACEc only prints a feature-extraction error
-        raise RunnerError(f"{key}: no feature table written ({feats}); see the SPACEc messages above")
-    import pandas as pd
-    n_cells = len(pd.read_csv(feats, usecols=[0]))
-    rec = dict(region=key, tif=tif, segmentation_version=version, membrane_recipe=recipe["fingerprint"],
-               settings=str(settings.path),
-               settings_md5=_md5(settings.path), cells=n_cells, seconds=round(time.time() - t0, 1),
-               peak_rss_gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2),
-               host=socket.gethostname(), slurm_job=os.environ.get("SLURM_JOB_ID"),
-               finished=time.strftime("%Y-%m-%d %H:%M:%S"))
-    os.makedirs(os.path.dirname(_done_path(d, key)), exist_ok=True)
-    with open(_done_path(d, key) + ".part", "w") as fh:
-        json.dump(rec, fh, indent=1)
-    os.replace(_done_path(d, key) + ".part", _done_path(d, key))
-    print("REGION_DONE " + json.dumps(rec))
-    return "done"
+    return segstate.Context.from_directories(d, settings)
 
 
 def _read_list(path):
     with open(path) as fh:
-        return [l.strip() for l in fh if l.strip()]
+        return [line.strip() for line in fh if line.strip()]
 
 
-def cmd_run(args):
-    if args.region:
-        tif = args.region if args.region.endswith(".tif") else args.region + ".tif"
-    else:
-        tifs = _read_list(args.region_list)
-        if not 1 <= args.task_id <= len(tifs):
-            raise RunnerError(f"task {args.task_id}: the list has {len(tifs)} regions")
-        tif = tifs[args.task_id - 1]
-    print(f"task {args.task_id}: {tif}")
-    segment_one(tif)
+def _check_offsets(ctx, picked):
+    """Crops vs the extractor's <slide>_region_offsets.csv (v2): every crop needs its row, and the other way round."""
+    from phenalizer import segstate
+    crops = [f for f in os.listdir(ctx.crop_dir) if f.lower().endswith(".tif")]
+    for slide in sorted({segstate.region_key(f).rsplit("_reg", 1)[0] for f in picked}):
+        path, rows = ctx.crops.offsets(slide)
+        if rows is None:
+            continue
+        have = {segstate.region_key(f) for f in crops if f.startswith(slide + "_reg")}
+        if set(rows) != have:
+            print(f"WARNING {slide}: crops and {os.path.basename(path)} differ: no crop {sorted(set(rows) - have)}, "
+                  f"no offsets row {sorted(have - set(rows))}")
 
 
-def cmd_status(args):
-    d, settings = _load()
-    version = settings.segmentation_version()
-    tifs = _read_list(args.region_list)
-    results = {}
-    if args.logs:
-        for log in sorted(glob.glob(os.path.join(args.logs, "*.log")), key=os.path.getmtime):
-            text = open(log, errors="replace").read()
-            m = re.search(r"^task (\d+): (\S+)", text, re.M)
-            r = re.search(r"^TASK_RESULT \S+ (\S+) (\d+)", text, re.M)
-            if m:
-                err = [l for l in text.splitlines() if re.match(r"^\w*(Error|Exception|Killed|CANCELLED|oom)", l)]
-                results[m.group(2)] = (r.group(1) if r else "no TASK_RESULT (killed? time/memory limit)", log,
-                                       err[-1] if err else "")
-    rows, n = [], {}
-    for i, tif in enumerate(tifs, 1):
-        key = _key(tif)
-        state = region_state(d, version, key)
-        res, log, err = results.get(tif, ("no log", "", ""))
-        rec = json.load(open(_done_path(d, key))) if state == "done" else {}
-        rows.append((i, key, state, rec.get("cells", ""), rec.get("seconds", ""), rec.get("peak_rss_gb", ""), res, log, err))
-        n[state] = n.get(state, 0) + 1
+# --------------------------------------------------------------------------------------------- list
+def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=True, verbose=True):
+    """The regions to segment with their seg_model and state; writes the region list ``out`` (crop file names).
+    Also writes segmentation_<version>.yaml + settings copy for every version used. Returns a DataFrame."""
     import pandas as pd
-    df = pd.DataFrame(rows, columns=["task", "region", "state", "cells", "seconds", "peak_rss_gb", "log_result", "log", "last_error"])
-    bad = df[df.state != "done"]
-    print(f"== {len(df)} regions, version {version}: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items())))
-    done = df[df.state == "done"]
-    if len(done):
-        print(f"done: {done.cells.sum()} cells; per region {done.seconds.astype(float).median() / 60:.1f} min median, "
-              f"{done.seconds.astype(float).max() / 60:.1f} max; peak memory {done.peak_rss_gb.astype(float).median():.1f} GB "
-              f"median, {done.peak_rss_gb.astype(float).max():.1f} max")
-    if len(bad):
-        print("not done (resubmit only these: list --todo):")
-        print(bad[["task", "region", "state", "log_result", "last_error", "log"]].to_string(index=False))
-    if args.csv:
-        df.to_csv(args.csv, index=False)
-        print("table:", args.csv)
-    sys.exit(1 if len(bad) else 0)
+    from phenalizer import segmentation, segstate
+    picked, ignored = segstate.select_crops(ctx.crop_dir, ctx.settings, slides, regions)
+    if not picked:
+        raise RunnerError(f"no crops selected in {ctx.crop_dir}")
+    _check_offsets(ctx, picked)
+    by, recipes = segmentation.plan(ctx, picked)                 # stops: metadata, '__', trained model, channels
+    sts = segstate.statuses(ctx, picked, by, rehash=rehash)
+    stop = [s for s in sts if s.state in segstate.STOP_STATES]
+    df = pd.DataFrame([dict(tif=t, region=s.key, seg_model=s.seg_model, used=s.used, state=s.state,
+                            todo=s.state != segstate.UP_TO_DATE, reasons="; ".join(s.reasons))
+                       for t, s in zip(picked, sts)])
+    chosen = df[df.todo] if todo else df
+    if out:
+        with open(out, "w") as fh:
+            fh.write("".join(t + "\n" for t in chosen.tif))
+    if verbose:
+        print(f"{len(chosen)} regions{' -> ' + str(out) if out else ''} ({segstate.summary(sts)})"
+              f"{' [--todo: up-to-date ones left out]' if todo else ''}")
+        print("seg_model per region: " + ", ".join(f"{m} {int((df.seg_model == m).sum())} "
+                                                   f"(recipe {recipes[m]['fingerprint']})" for m in sorted(recipes)))
+        for slide, k in sorted(chosen.region.str.rsplit("_reg", n=1).str[0].value_counts().items()):
+            print(f"  {k:4d}  {slide}")
+        not_ok = df[df.todo]
+        if len(not_ok):
+            print("to segment:")
+            print(not_ok[["region", "seg_model", "used", "state", "reasons"]].to_string(index=False))
+        if ignored:
+            print(f"ignored {len(ignored)} .tif not of a slide in settings.yaml: {ignored[:6]}"
+                  f"{' ...' if len(ignored) > 6 else ''}")
+    for p in segstate.write_version_records(ctx, [r["version"] for r in recipes.values()]):
+        if verbose:
+            print("record:", p)
+    if stop:
+        raise RunnerError("two sets for one region (decide which to keep, delete the other by hand):\n  "
+                          + "\n  ".join(s.line() for s in stop))
+    return df
 
 
+# --------------------------------------------------------------------------------------------- run
+def run_one(tif, runner="segment_regions"):
+    """Segment one region in this process (if it is not up to date). The SLURM task and run-local call this."""
+    os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+    import matplotlib
+    matplotlib.use("Agg")
+    import warnings
+    warnings.filterwarnings("ignore")
+    ctx = context()
+    import scanpy as sc
+    sc.settings.set_figure_params(dpi=80, facecolor="white")
+    matplotlib.rcParams["image.cmap"] = "viridis"
+    import json
+    from phenalizer import segmentation, segstate
+    if not os.path.exists(os.path.join(ctx.crop_dir, tif)):
+        raise RunnerError(f"no crop {tif} in {ctx.crop_dir}")
+    res = segmentation.segment_regions(ctx, [tif], runner=runner, verbose=False)
+    key = segstate.region_key(tif)
+    rec = segstate.read_record(ctx.seg_dir, key)
+    if res[key] == "skipped":
+        print(f"SKIP {key}: up to date with {rec.get('seg_model')}")
+    else:
+        info = {k: rec.get(k) for k in ("unique_region", "seg_model", "membrane_recipe", "cells", "seconds",
+                                        "peak_rss_gb", "host", "cpu_model")}
+        info["threads"] = segstate.thread_count(rec)
+        print("REGION_DONE " + json.dumps(info))
+    return res[key]
+
+
+def _tif_arg(region):
+    return region if region.endswith(".tif") else region + ".tif"
+
+
+def run_local(list_path, logs, project_dir=None, python=None, stop_on_error=False):
+    """Every region of the list in its own process, one after the other (WSL: what a SLURM array does in parallel).
+    Log per region: <logs>/seg_<n>.log, ending with TASK_RESULT like a SLURM task. Returns {tif: exit code}."""
+    tifs = _read_list(list_path)
+    os.makedirs(logs, exist_ok=True)
+    project_dir = os.path.abspath(project_dir or os.getcwd())
+    env = dict(os.environ)
+    env["PYTHONPATH"] = REPO + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    out = {}
+    for i, tif in enumerate(tifs, 1):
+        log = os.path.join(logs, f"seg_{i}.log")
+        t0 = time.time()
+        with open(log, "w") as fh:
+            fh.write(f"task {i}: {tif}\n")
+            fh.flush()
+            rc = subprocess.call([python or sys.executable, os.path.abspath(__file__), "run", "--region", tif],
+                                 cwd=project_dir, env=env, stdout=fh, stderr=subprocess.STDOUT)
+            fh.write(f"TASK_RESULT {i} {'ok' if rc == 0 else 'FAILED'} {rc}\n")
+        out[tif] = rc
+        print(f"[{i}/{len(tifs)}] {tif}: {'ok' if rc == 0 else 'FAILED (exit ' + str(rc) + ')'} "
+              f"{(time.time() - t0) / 60:.1f} min  log {log}", flush=True)
+        if rc and stop_on_error:
+            break
+    return out
+
+
+# --------------------------------------------------------------------------------------------- submit
+def sbatch_command(ctx, list_path, logs, project_dir, worktree=REPO, max_parallel=20):
+    """The sbatch command for tools/hpc/segment.sbatch: resources from settings.yaml segmentation.slurm
+    (partition, constraint, threads, mem, time; absent = the sbatch file's own values)."""
+    n = len(_read_list(list_path))
+    if not n:
+        raise RunnerError(f"{list_path} is empty")
+    slurm = ctx.settings["segmentation"]["slurm"] or {}
+    opts = [f"--array=1-{n}%{max_parallel}", f"--output={logs}/seg_%A_%a.log"]
+    export = f"ALL,PROJECT={project_dir}"
+    if slurm.get("partition"):
+        opts.append(f"--partition={slurm['partition']}")
+    if slurm.get("constraint"):
+        opts.append(f"--constraint={slurm['constraint']}")
+    if slurm.get("threads"):
+        opts.append(f"--cpus-per-task={slurm['threads']}")
+        export += f",THREADS={slurm['threads']}"
+    if slurm.get("mem"):
+        opts.append(f"--mem={slurm['mem']}")
+    if slurm.get("time"):
+        opts.append(f"--time={slurm['time']}")
+    opts.append(f"--export={export}")
+    return (f"cd {shlex.quote(worktree)} && mkdir -p {shlex.quote(logs)} && sbatch "
+            + " ".join(shlex.quote(o) for o in opts) + f" tools/hpc/segment.sbatch {shlex.quote(list_path)}")
+
+
+# --------------------------------------------------------------------------------------------- status
+def _log_results(logs):
+    results = {}
+    if not logs:
+        return results
+    for log in sorted(glob.glob(os.path.join(logs, "*.log")), key=os.path.getmtime):
+        text = open(log, errors="replace").read()
+        m = re.search(r"^task (\d+): (\S+)", text, re.M)
+        r = re.search(r"^TASK_RESULT \S+ (\S+) (\d+)", text, re.M)
+        if m:
+            err = [line for line in text.splitlines()
+                   if re.match(r"^\w*(Error|Exception|Killed|CANCELLED|oom)|^ERROR", line)]
+            results[m.group(2)] = (r.group(1) if r else "no TASK_RESULT (killed? time/memory limit)", log,
+                                   err[-1] if err else "")
+    return results
+
+
+def machine_check(records):
+    """One CPU model and one thread count for all done regions? Returns (ok, lines)."""
+    from phenalizer import segstate
+    rows = [(k, r.get("cpu_model") or "?", segstate.thread_count(r)) for k, r in records.items()]
+    if not rows:
+        return True, []
+    lines, ok = [], True
+    for what, i in (("CPU model", 1), ("thread count", 2)):
+        vals = {}
+        for row in rows:
+            vals.setdefault(row[i], []).append(row[0])
+        main = max(vals, key=lambda v: len(vals[v]))
+        lines.append(f"{what}: {main} ({len(vals[main])} of {len(rows)} regions)")
+        for v, ks in sorted(vals.items()):
+            if v != main:
+                ok = False
+                lines.append(f"  OUTLIER {what} {v}: {len(ks)} region(s): {ks[:10]}{' ...' if len(ks) > 10 else ''}")
+    return ok, lines
+
+
+def status(ctx, list_path, logs=None, csv=None, rehash=True, verbose=True):
+    """State per region of the list (its seg_model, what made its files, why not up to date), the task logs, and
+    the CPU/thread check over the up-to-date regions. Returns (DataFrame, all up to date and one machine type)."""
+    import pandas as pd
+    from phenalizer import segstate
+    tifs = _read_list(list_path)
+    by = segstate.seg_models_for(ctx, [segstate.region_key(t) for t in tifs])
+    sts = segstate.statuses(ctx, tifs, by, rehash=rehash)
+    results = _log_results(logs)
+    rows = []
+    for i, (tif, s) in enumerate(zip(tifs, sts), 1):
+        rec = s.record if segstate.is_v2(s.record) else {}
+        res, log, err = results.get(tif, ("no log", "", ""))
+        rows.append(dict(task=i, region=s.key, seg_model=s.seg_model, used=s.used, state=s.state,
+                         reasons="; ".join(s.reasons), cells=rec.get("cells", ""), seconds=rec.get("seconds", ""),
+                         peak_rss_gb=rec.get("peak_rss_gb", ""), host=rec.get("host", ""),
+                         cpu_model=rec.get("cpu_model", ""), threads=segstate.thread_count(rec) if rec else "",
+                         log_result=res, log=log, last_error=err))
+    df = pd.DataFrame(rows)
+    good = df[df.state == segstate.UP_TO_DATE]
+    bad = df[df.state != segstate.UP_TO_DATE]
+    ok_machine, mlines = machine_check({s.key: s.record for s in sts if s.state == segstate.UP_TO_DATE})
+    if verbose:
+        print(f"== {len(df)} regions: {segstate.summary(sts)}")
+        print("seg_model: " + ", ".join(f"{m} {k}" for m, k in sorted(df.seg_model.value_counts().items())))
+        if len(good):
+            sec, mem = good.seconds.astype(float), good.peak_rss_gb.astype(float)
+            print(f"up to date: {int(good.cells.astype(int).sum())} cells; per region {sec.median() / 60:.1f} min median, "
+                  f"{sec.max() / 60:.1f} max; peak memory {mem.median():.1f} GB median, {mem.max():.1f} max")
+        for line in mlines:
+            print(line)
+        if len(bad):
+            print("not up to date (segment only these: list --todo):")
+            print(bad[["task", "region", "seg_model", "used", "state", "reasons", "log_result", "last_error"]]
+                  .to_string(index=False))
+    if csv:
+        df.to_csv(csv, index=False)
+        if verbose:
+            print("table:", csv)
+    return df, (len(bad) == 0 and ok_machine)
+
+
+# --------------------------------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -289,20 +278,60 @@ def main():
     a.add_argument("--out", required=True)
     a.add_argument("--slides", nargs="+", help="slide tags, e.g. TMA2 TMA5 (default: all slides in settings.yaml)")
     a.add_argument("--regions", nargs="+", help="unique_region names (default: all crops of the slides)")
-    a.add_argument("--todo", action="store_true", help="leave out regions already done")
-    b = sub.add_parser("run", help="segment one region")
+    a.add_argument("--todo", action="store_true", help="leave out regions that are up to date")
+    b = sub.add_parser("run", help="segment one region (if not up to date)")
     b.add_argument("--region-list")
     b.add_argument("--task-id", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)))
     b.add_argument("--region", help="unique_region or crop file name, instead of --region-list")
-    c = sub.add_parser("status", help="done / partial / failed per region, from the outputs and the task logs")
+    e = sub.add_parser("run-local", help="every region of the list in its own process, one after the other")
+    e.add_argument("--region-list", required=True)
+    e.add_argument("--logs", required=True)
+    e.add_argument("--stop-on-error", action="store_true")
+    s = sub.add_parser("submit", help="print the sbatch command (resources from settings.yaml segmentation.slurm)")
+    s.add_argument("--region-list", required=True)
+    s.add_argument("--logs", required=True, help="log folder (absolute)")
+    s.add_argument("--project", help="project folder as sbatch's PROJECT (default: the working directory)")
+    s.add_argument("--max-parallel", type=int, default=20)
+    s.add_argument("--submit", action="store_true", help="also run it")
+    c = sub.add_parser("status", help="state per region, task logs, CPU/thread check")
     c.add_argument("--region-list", required=True)
     c.add_argument("--logs", help="folder with the task logs")
     c.add_argument("--csv", help="also write the table here")
     args = ap.parse_args()
+    from phenalizer.segstate import SegStateError
     try:
-        {"list": cmd_list, "run": cmd_run, "status": cmd_status}[args.cmd](args)
-    except RunnerError as e:
+        if args.cmd == "list":
+            list_regions(context(), args.out, args.slides, args.regions, args.todo)
+        elif args.cmd == "run":
+            if args.region:
+                tif = _tif_arg(args.region)
+            else:
+                tifs = _read_list(args.region_list)
+                if not 1 <= args.task_id <= len(tifs):
+                    raise RunnerError(f"task {args.task_id}: the list has {len(tifs)} regions")
+                tif = tifs[args.task_id - 1]
+            print(f"task {args.task_id}: {tif}", flush=True)
+            run_one(tif)
+        elif args.cmd == "run-local":
+            res = run_local(os.path.abspath(args.region_list), os.path.abspath(args.logs),
+                            stop_on_error=args.stop_on_error)
+            sys.exit(1 if any(res.values()) else 0)
+        elif args.cmd == "submit":
+            cmd = sbatch_command(context(), os.path.abspath(args.region_list), os.path.abspath(args.logs),
+                                 os.path.abspath(args.project or os.getcwd()), max_parallel=args.max_parallel)
+            print(cmd)
+            if args.submit:
+                sys.exit(subprocess.call(cmd, shell=True))
+        elif args.cmd == "status":
+            _, ok = status(context(), args.region_list, args.logs, args.csv)
+            sys.exit(0 if ok else 1)
+    except (RunnerError, SegStateError) as e:
         sys.exit(f"ERROR: {e}")
+    except Exception as e:                      # settings / metadata / recipe / channel problems: the message only
+        if type(e).__name__ in ("SettingsError", "MetadataError", "MembraneRecipeError", "SegmentationError",
+                                "ChannelNameError"):
+            sys.exit(f"ERROR: {type(e).__name__}: {e}")
+        raise
 
 
 if __name__ == "__main__":
