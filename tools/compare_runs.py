@@ -17,8 +17,11 @@ Usage
     --no-hash   compare region TIFFs by size only (faster)
     --new-h5ad  clustered AnnData of the new run (notebook 04), to compare cluster labels
     --old-h5ad  clustered AnnData of the old run
-    --masks     also compare the Mesmer masks (seg_output_<region>.pickle in 04_Mesmer_segmentation_results,
+    --masks     also compare the Mesmer masks (seg_output_<region>__<seg_model>.pickle in 04_Mesmer_segmentation_results,
                 under 02_segmentation/ or next to it); slow, the pickles hold the whole region image
+    --map-legacy  match new names (<region>__<seg_model>_features.csv, seg_output_<region>__<seg_model>.pickle)
+                with old names (<region>_features.csv, ...) by region: only to compare a new run with an old
+                reference made before 2026-12-02. Without it, files are matched by region AND seg_model.
 
 Needs numpy and pandas (run it in the spacec environment).
 """
@@ -41,13 +44,21 @@ def md5(path, chunk=64 * 1024 * 1024):
     return h.hexdigest()
 
 
+MAP_LEGACY = False
+SEP = "__"          # <region>__<seg_model> in the segmentation file names (phenalizer/segstate.py)
+
+
+def _strip(stem):
+    return stem.split(SEP, 1)[0] if MAP_LEGACY else stem
+
+
 def key(path):
-    """Slide name + region number, so several slides can be compared at once."""
+    """Slide name + region number (+ __<seg_model>), so several slides can be compared at once."""
     name = os.path.basename(path)
     for suffix in ("_features.csv", ".tif"):
         if name.endswith(suffix):
             name = name[: -len(suffix)]
-    return name
+    return _strip(name)
 
 
 def find_tif_dir(root):
@@ -66,7 +77,7 @@ def files(folder, ending, pattern):
 def find_pickles(root, pattern):
     for d in (os.path.join(root, "02_segmentation", "04_Mesmer_segmentation_results"),
               os.path.join(root, "04_Mesmer_segmentation_results")):
-        found = {os.path.basename(p)[len("seg_output_"):-len(".pickle")]: p
+        found = {_strip(os.path.basename(p)[len("seg_output_"):-len(".pickle")]): p
                  for p in glob.glob(os.path.join(glob.escape(d), "seg_output_*.pickle")) if pattern in os.path.basename(p)}
         if found:
             return found
@@ -115,7 +126,12 @@ def main():
     ap.add_argument("--new-h5ad")
     ap.add_argument("--old-h5ad")
     ap.add_argument("--masks", action="store_true")
+    ap.add_argument("--map-legacy", action="store_true")
     a = ap.parse_args()
+    global MAP_LEGACY
+    MAP_LEGACY = a.map_legacy
+    if MAP_LEGACY:
+        print("--map-legacy: new names matched with old names by region (seg_model suffix ignored)")
     all_identical = True
 
     print("=== 1. Region TIFFs ===")

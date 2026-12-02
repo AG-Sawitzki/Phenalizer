@@ -2,7 +2,7 @@
 """Do the feature columns of a segmented region carry the right channel? Reads only.
 
 For each region and marker: the page of that marker on the region's slide (<slide>_channelnames.txt), its mean
-over each cell's Mesmer mask (seg_output_<region>.pickle), compared with the feature column of that name. A
+over each cell's Mesmer mask (seg_output_<region>__<seg_model>.pickle, or the old name), compared with the feature column of that name. A
 correct table agrees to rounding (< 1e-6). Also prints the correlation with the page the marker would be on with
 another slide's order, if that differs (what a wrongly named table would have read).
 
@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from phenalizer import channels  # noqa: E402
+from phenalizer import channels, segstate  # noqa: E402
 
 
 def main():
@@ -35,8 +35,8 @@ def main():
     args = ap.parse_args()
     import tifffile
 
-    tables = sorted(glob.glob(os.path.join(glob.escape(args.seg_dir), "*_features.csv")))
-    regions = [os.path.basename(t)[: -len("_features.csv")] for t in tables]
+    sets = segstate.region_sets(args.seg_dir, args.pickle_dir)       # new names (<region>__<seg_model>) or old
+    regions = [r for r in sets if "features" in sets[r]]
     if args.regions:
         regions = [r for r in regions if r in args.regions]
         lost = sorted(set(args.regions) - set(regions))
@@ -49,8 +49,8 @@ def main():
     bad = 0
     for region in regions:
         names = channels.region_channels(args.channels_dir, region)
-        feats = pd.read_csv(os.path.join(args.seg_dir, region + "_features.csv"))
-        with open(os.path.join(args.pickle_dir, f"seg_output_{region}.pickle"), "rb") as f:
+        feats = pd.read_csv(sets[region]["features"])
+        with open(sets[region]["seg_output"], "rb") as f:
             masks = np.asarray(pickle.load(f)["masks"]).squeeze()
         labels = feats["label"].to_numpy().astype(int)
         counts = np.bincount(masks.ravel(), minlength=labels.max() + 1)

@@ -477,6 +477,27 @@ class TestLegacy(unittest.TestCase):
             self.assertTrue(files["features"].endswith(f"{R1}_features.csv"))
 
 
+class TestReaders(unittest.TestCase):
+    def test_features_path_and_export_masks(self):
+        import pickle
+        from phenalizer import pdo
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Project(tmp)
+            ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(), runner="test")
+            self.assertTrue(ss.features_path(p.seg, R1).endswith(f"{R1}__mesmer_v1_features.csv"))
+            with self.assertRaises(FileNotFoundError):
+                ss.features_path(p.seg, R2)
+            with open(os.path.join(p.seg, f"{R2}_features.csv"), "w") as f:        # an old name
+                f.write("label\n1\n")
+            self.assertTrue(ss.features_path(p.seg, R2).endswith(f"{R2}_features.csv"))
+            for k in (R1 + "__mesmer_v1", R2):
+                with open(os.path.join(p.pickles, f"seg_output_{k}.pickle"), "wb") as f:
+                    pickle.dump({"masks": np.ones((1, 4, 4), np.int32)}, f)
+            out = os.path.join(tmp, "masks")
+            self.assertEqual(sorted(pdo.export_masks(p.pickles, out, verbose=False)), [R1, R2])
+            self.assertTrue(os.path.exists(os.path.join(out, f"{R1}_masks.npz")))
+
+
 class TestRunnerHelpers(unittest.TestCase):
     def test_sbatch_command(self):
         rn = _runner()

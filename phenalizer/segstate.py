@@ -703,6 +703,24 @@ def find_set(seg_dir, pickle_dir, key, inv=None):
     raise SegStateError(f"{key}: several sets in {seg_dir}: {sorted(str(m) for m in sets)}")
 
 
+def features_path(seg_dir, key):
+    """The feature table of a region for readers that only know segmentation_dir_02 (asinh layer, PDO lumen):
+    the record's seg_model, else the only table of the region (new or old name). Stops when there are several."""
+    seg_dir = str(seg_dir)
+    rec = read_record(seg_dir, key)
+    if is_v2(rec):
+        p = set_files(seg_dir, seg_dir, key, rec["seg_model"])["features"]
+        if os.path.exists(p):
+            return p
+    found = [p for p in glob.glob(os.path.join(glob.escape(seg_dir), f"{glob.escape(key)}*_features.csv"))
+             if (parse_name(os.path.basename(p)) or (None, None))[1] == key]
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise FileNotFoundError(f"no feature table for region {key!r} in {seg_dir}")
+    raise SegStateError(f"{key}: several feature tables in {seg_dir}: {sorted(os.path.basename(p) for p in found)}")
+
+
 def region_sets(seg_dir, pickle_dir):
     """{unique_region: {kind: path}} of every region of a folder (one set each; see find_set)."""
     inv = Inventory(seg_dir, pickle_dir)

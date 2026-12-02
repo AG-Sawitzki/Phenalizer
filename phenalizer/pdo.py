@@ -477,7 +477,8 @@ MORPHOLOGY_COLUMNS = ("label", "y", "x", "area", "eccentricity", "perimeter", "c
 
 
 def export_masks(pickle_dir, out_dir, overwrite=False, verbose=True):
-    """Write the Mesmer cell masks of every ``seg_output_<region>.pickle`` to ``<region>_masks.npz``.
+    """Write the Mesmer cell masks of every ``seg_output_<region>__<seg_model>.pickle`` (or the old
+    ``seg_output_<region>.pickle``) to ``<region>_masks.npz``.
 
     The pickles (``pickle_dir``, i.e. ``phenalizer.directories.pickle_dir``) hold the full image
     and are ~1.6 GB per region; the masks alone are ~1 MB. Mask label n = row with label n in
@@ -487,13 +488,23 @@ def export_masks(pickle_dir, out_dir, overwrite=False, verbose=True):
     import os
     import pickle
 
+    from phenalizer import segstate
+
     os.makedirs(out_dir, exist_ok=True)
     files = sorted(glob.glob(os.path.join(str(pickle_dir), "seg_output_*.pickle")))
     if not files:
         raise FileNotFoundError(f"no seg_output_*.pickle in {pickle_dir}")
-    written = []
+    # seg_output_<region>__<seg_model>.pickle (or the old seg_output_<region>.pickle): one per region
+    by_region = {}
     for path in files:
-        region = os.path.basename(path)[len("seg_output_"):-len(".pickle")]
+        parsed = segstate.parse_name(os.path.basename(path))
+        if parsed:
+            by_region.setdefault(parsed[1], []).append(path)
+    twice = {r: [os.path.basename(p) for p in ps] for r, ps in by_region.items() if len(ps) > 1}
+    if twice:
+        raise ValueError(f"several seg_output pickles for one region in {pickle_dir}: {twice}")
+    written = []
+    for region, (path,) in sorted(by_region.items()):
         out = os.path.join(str(out_dir), f"{region}_masks.npz")
         if os.path.exists(out) and not overwrite:
             continue
@@ -657,7 +668,8 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
                                          np.round(pd.to_numeric(y).to_numpy(float), 3))))
     jobs = []
     for region in pd.unique(regions[assigned]):
-        paths = {"features": seg / f"{region}_features.csv", "masks": mdir / f"{region}_masks.npz",
+        from phenalizer import segstate     # <region>__<seg_model>_features.csv, or the old name
+        paths = {"features": Path(segstate.features_path(seg, region)), "masks": mdir / f"{region}_masks.npz",
                  "image": idir / f"{region}.tif"}
         for kind, p in paths.items():
             if not p.exists():
