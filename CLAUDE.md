@@ -83,7 +83,9 @@ Last updated 2026-11-26.
   Each region's segmenter = its seg_model (metadata.csv via `metadata.seg_models` when settings.yaml has a metadata
   section, else `segmentation.active`); `settings.seg_model_source(id)`: a version -> that version's recipe, a
   trained model stops ("not supported yet"). Files carry the ID: `<unique_region>__<seg_model>_features.csv`,
-  `seg_output_` / `overlay_<unique_region>__<seg_model>.pickle`, `<...>__<seg_model>_mask_overview/_detail.png`;
+  `masks_` / `overlay_<unique_region>__<seg_model>.npz` (labels only; overlay uint8 at half size, read back at full
+  size by `segstate.load_overlay`; no more seg_output pickles with the crop twice, 2026-12-02: a version-2 set
+  still in pickle format is out of date), `<...>__<seg_model>_mask_overview/_detail.png`;
   no ID may contain `__` (settings load, model folders, metadata validate). Record `_runner/<unique_region>.done.json`
   (record_version 2): seg_model, recipe fingerprint + values, nuclei_channel/diameter, crop (file, bytes, shape,
   offset from `<slide>_region_offsets.csv`, sha256 from `<slide>_handover.csv` = "manifest", else computed once =

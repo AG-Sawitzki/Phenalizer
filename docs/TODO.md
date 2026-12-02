@@ -41,7 +41,7 @@
 ## Background mask (phenalizer/background.py)
 
 - Test on the multi-cancer TMA (many tissue types) and with Mesmer whole-cell masks; check the 4 µm margin.
-- Read Mesmer masks from the 02.1 pickles (now: .npy/.npz/.tif label masks only).
+- Read Mesmer masks from 02's `masks_<region>__<seg_model>.npz` (`segstate.load_masks`; now: .npy/.npz/.tif label masks only).
 - Decide whether the real ITCAIM project gets the layer now (tested on a copy only).
 
 ## QuPath display ranges and colours
@@ -146,12 +146,11 @@
     only those crops. A `regions` choice in 03.1 if needed;
   * the preview-all cell of 02.1/02.2 draws every region with the active recipe; regions with another seg_model
     get their own recipe only in the runner's per-region previews;
-  * segmentation.slurm for TopGut: needs the `sinfo` output (README "Running segmentation on a cluster");
-  * 02.2 into sync_notebooks CONVERTED: ask Matthias (project copies of 02.2 are local versions);
+  * segmentation.slurm for TopGut: sinfo received 2026-12-02; values proposed after the HPC test_run check;
+  * 02.2 synced (Matthias, 2026-12-02): only into test_run and TopGut_PCF_analysis (`ONLY_FOR`);
   * trained models (models/<ID>/; idea: MODEL.yaml with a sha256 of the weights, weights outside git): not now.
-- Pickles: `seg_output_<region>__<seg_model>.pickle` holds the region image twice (img_ref + image_dict, about 2x
-  the crop) + features + masks; TopGut: ~3.6 TB for 438 regions, more than work's 1 TB. Proposal (task 4 of
-  2026-12-02): masks npz + features csv + a downsampled uint8 overlay; decide before the TopGut run.
+- Pickles: done 2026-12-02 (Matthias: yes, half-size overlay): masks npz + features csv + overlay npz (uint8,
+  1/2) instead of the seg_output pickle (crop twice) and the float32 overlay pickle (~3.6 TB for TopGut).
 - Overlapping crops (TMA8 027/028, TMA9 029/030, TMA10 022/023): cells in the overlap are segmented twice (see below).
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)

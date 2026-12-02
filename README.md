@@ -163,8 +163,8 @@ same function, the same arguments and the same check as 02.1, and write the same
    and checks that all regions ran on one CPU model with one thread count (outliers are listed).
    On WSL, `run-local` (or 02.2 with `MODE = "wsl"`) runs the list one process per region, one after the other.
 
-Files per region: `<region>__<seg_model>_features.csv`, `seg_output_` / `overlay_<region>__<seg_model>.pickle`,
-the mask PNGs, and the record `02_segmentation/_runner/<region>.done.json` (seg_model, crop size/offset/sha256,
+Files per region: `<region>__<seg_model>_features.csv`, `masks_<region>__<seg_model>.npz` (the Mesmer label
+image), `overlay_<region>__<seg_model>.npz` (the mask overlay for 03.1's QC plots, uint8 at half size), the mask PNGs, and the record `02_segmentation/_runner/<region>.done.json` (seg_model, crop size/offset/sha256,
 recipe fingerprint, channel file, host, CPU, threads, package versions). 03.1 stops if any region is missing,
 out of date, failed or has two sets.
 

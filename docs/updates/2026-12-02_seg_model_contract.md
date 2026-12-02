@@ -101,6 +101,29 @@ and pdo.export_masks need only the masks; 03.1 only the overlay.
   vs nb21 (02 tables, masks, 03 table, 04 labels): RESULT: IDENTICAL. 03.1: 57,093 cells; 04: 10 metaclusters.
   From now on test_run uses the new file names; 02 comparisons go against this reference.
 
-## 5. Open
+## 5. Slim files, 02.2 sync (Matthias, 2026-12-02)
+
+* Instead of `seg_output_<...>.pickle` (crop twice + masks) and `overlay_<...>.pickle` (float32 RGB):
+  `masks_<region>__<seg_model>.npz` (the label image, dtype kept, compressed; `segstate.save_masks` / `load_masks`)
+  and `overlay_<region>__<seg_model>.npz` (uint8 RGB, mean of 2 x 2 blocks, + the full size;
+  `segstate.load_overlay` returns it at full size by repeating pixels, so cell x/y line up in 03.1's QC plots).
+  `utils.batch_segment_pickle_plot_then_store(..., slim=True)` from `segmentation.BATCH_ARGS`; old callers
+  (slim=False) keep the pickles. Readers take both formats: 03.1 (one overlay at a time, not all in memory),
+  compare_runs (npz vs pickle compares), pdo.export_masks, check_feature_pages, 02.1's legacy overlay-rebuild cell
+  (pickle folders only). A version-2 set still in pickle format: `out_of_date` ("old file format"), re-segmented,
+  its pickles deleted with the old set.
+* `tools/sync_notebooks.py`: 02.2 in CONVERTED, `ONLY_FOR` = test_run and TopGut_PCF_analysis (the other
+  projects keep their own 02.2).
+* WSL check (`~/phenalizer_runs/2026-12-02_seg_model/slim`, runner `list` + `run-local`, then 03.1 + 04 masters;
+  commit f012e64): 19 of 19 up to date, 0.8 min median / 1.8 max per region, peak memory 4.6 GB median / 6.8 GB
+  max per process (largest crop 1.3 GB). `compare_runs --masks` + h5ad vs test_run (pickle format): 19/19 tables,
+  19/19 masks (npz vs pickle), 03 table (57,093 cells, max abs diff 0) and both 04 label columns identical; the
+  only difference listed is test_run's check_features.csv (tables 19 vs 20). 03.1 drew all 38 QC1 + 608 QC2 plots
+  from the npz overlays (cells on the outlines as before, checked by eye on reg013).
+* Size: masks + overlays 29 MB for the 19 regions (pickles: 22 GB). reg011: masks 0.35 MB, overlay 1.6 MB.
+* test_run (still pickles) now reads as out_of_date 19 ("old file format") until its 02 is replaced by the slim
+  set (waits for Matthias's OK).
+
+## 6. Open
 
 See docs/TODO.md "Segmentation".
