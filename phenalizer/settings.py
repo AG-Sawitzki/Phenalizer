@@ -627,6 +627,20 @@ class Settings:
         value = entry.get("global_threshold")
         return tuple(value) if value is not None else None
 
+    def membrane_recipe(self, version=None):
+        """The checked membrane recipe of a segmentation version (phenalizer.membrane): what every 02 step uses.
+
+        dict version, source, membrane {channel: (low, high, weight)}, global_threshold (low, high), fingerprint.
+        Stops on a missing global_threshold, an empty membrane list or values out of range.
+        """
+        from phenalizer import membrane   # numpy only; imported here like metadata (no import cycle)
+        version = self.segmentation_version(version)
+        try:
+            return membrane.make_recipe(self.membrane_config(version), self.global_threshold(version),
+                                        version=version, source=self.path)
+        except membrane.MembraneRecipeError as e:
+            raise SettingsError(str(e)) from None
+
     def save_segmentation_record(self, folder, version=None):
         """Write the segmentation version used (name, note, values) next to segmentation results.
 
@@ -643,6 +657,7 @@ class Settings:
             "diameter": self.data["segmentation"]["diameter"],
             "global_threshold": list(self.global_threshold(version) or []),
             "membrane": {ch: list(v) for ch, v in self.membrane_config(version).items()},
+            "membrane_recipe": self.membrane_recipe(version)["fingerprint"],
         }
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)

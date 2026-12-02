@@ -24,6 +24,7 @@ if not SEGMENTATION_USE_GPU:
 
 # import spacec after environment configuration
 import spacec as sp
+from phenalizer import membrane
 
 import numpy as np
 import scanpy as sc
@@ -993,97 +994,110 @@ def save_labelled_tissue_v2(
 
 
 
-def _normalize_threshold_percentile_bounds(thresholds):
-    """Return (low, high) as normalized 0..1 floats.
+def _refuse_legacy(func, legacy):
+    if legacy:
+        raise TypeError(
+            f"{func}: {sorted(legacy)} no longer exist (2026-12-02). Pass recipe=settings.membrane_recipe() "
+            "(or phenalizer.membrane.make_recipe(membrane_config, global_threshold)): one recipe for the preview, "
+            "the test segmentation and the batch run.")
 
-    Accepts either a 2-item list/tuple of percentile bounds in 0..1 format,
-    a scalar upper percentile in 0..1 or 0..100 format.
+
+# What install_membrane_recipe put into SPACEc, and the membrane image SPACEc built last.
+_INSTALLED = {"recipe": None, "last": None}
+
+
+def install_membrane_recipe(recipe, verbose=True):
+    """Make SPACEc build the membrane image with ``membrane.combine_membrane(recipe)`` (instead of its max projection).
+
+    SPACEc calls combine_channels in three places (segmentation input, both mask plots); all three are replaced.
+    Called by the test segmentation cell and by batch_segment_pickle_plot_then_store before every region, so
+    Mesmer and the mask plots always get the recipe's image. SPACEc must ask for exactly the recipe's channels
+    (membrane_channel_list = list(recipe["membrane"])), otherwise it stops. installed_membrane_image() tells
+    what was handed over last (md5 of the image, recipe fingerprint).
     """
-    if thresholds is None:
-        thresholds = (0.0, 0.995)
+    import spacec.plotting._segmentation as plot_seg_module
+    import spacec.tools._segmentation as tools_seg_module
 
-    if np.isscalar(thresholds):
-        thresholds = (0.0, float(thresholds))
+    channels = list(recipe["membrane"])
 
-    bounds = np.asarray(thresholds, dtype=float).ravel()
-    if bounds.size != 2:
-        raise ValueError(
-            "threshold_combined_membrane_precentile must be a 2-item sequence "
-            "(lower, upper) in normalized 0..1 format."
-        )
+    def combine_channels(image_dict, channel_list, new_channel_name):
+        if list(channel_list) != channels:
+            raise membrane.MembraneRecipeError(
+                f"SPACEc asked for membrane channels {list(channel_list)}, recipe {recipe['fingerprint']} has "
+                f"{channels}: pass membrane_channel_list=list(recipe['membrane']).")
+        image = membrane.combine_membrane(image_dict, recipe)
+        image_dict[new_channel_name] = image
+        _INSTALLED["last"] = {"fingerprint": recipe["fingerprint"], "md5": membrane.image_md5(image),
+                              "shape": image.shape}
+        return image_dict
 
-    low, high = map(float, bounds)
+    combine_channels.recipe = recipe
+    sp._shared.segmentation.combine_channels = combine_channels
+    tools_seg_module.combine_channels = combine_channels
+    plot_seg_module.combine_channels = combine_channels
+    _INSTALLED["recipe"] = recipe
+    if verbose:
+        print(f"SPACEc membrane image: recipe {recipe['fingerprint']} installed (version {recipe.get('version')})")
+    return combine_channels
 
-    if low > high:
-        low, high = high, low
 
-    if any(val > 1.0 for val in (low, high)):
-        low /= 100.0
-        high /= 100.0
+def check_segmentation_output(seg_output, tif):
+    """Stop when SPACEc's cell_segmentation failed: it prints the error and returns None instead of raising."""
+    if seg_output is None:
+        raise RuntimeError(
+            f"SPACEc segmentation of {tif} failed (its message is printed above). Common cause: the Mesmer weights "
+            f"are looked up in models/Mesmer_model/ relative to the working directory ({os.getcwd()}): start from "
+            "the project folder that holds models/Mesmer_model.")
+    return seg_output
 
-    if not (0.0 <= low <= 1.0 and 0.0 <= high <= 1.0):
-        raise ValueError(
-            "threshold bounds must be in the normalized range 0..1; "
-            f"got {(low, high)}."
-        )
 
-    return low, high
+def installed_membrane_image():
+    """{fingerprint, md5, shape} of the membrane image SPACEc built last (None before the first one)."""
+    return _INSTALLED["last"]
 
 
 def membrane_channel_setup(
     tif,
-    membrane_config,
+    recipe,
     tissue_extract_dir_01,
     data_path,
     segmentation_dir_02,
     colormap="magma",
     plot_subdir="01_segmentation_channels_setup",
     input_format="Multichannel",
-    eps=1e-6,
-    threshold_combined_membrane_precentile=(0.0, 0.995),
-    use_combined_membrane_threshold=True,
+    show=True,
+    **legacy,
 ):
     """
-    Build and visualize a weighted membrane-combination channel for one tif file.
+    Build and plot the membrane image of one tif with the recipe (``membrane.combine_membrane``), the same image
+    Mesmer gets in the test segmentation and the batch run.
 
     Parameters
     ----------
     tif : str
         TIFF filename located in tissue_extract_dir_01.
-    membrane_config : dict[str, tuple[float, float, float]]
-        Mapping channel -> (clip_percentile_low, clip_percentile_high, weight).
-    tissue_extract_dir_01 : str
-        Directory containing tif ROIs.
-    data_path : str
-        Directory containing the per-slide channel files <slide>_channelnames.txt.
-    segmentation_dir_02 : str
-        Segmentation output root used for preview plot folder.
-    colormap : str
-        Colormap used for visualization.
-    plot_subdir : str
-        Subfolder inside segmentation_dir_02 where the preview PNG is stored.
+    recipe : dict
+        settings.membrane_recipe(): membrane {channel: (low, high, weight)}, global_threshold, fingerprint.
+    tissue_extract_dir_01, data_path, segmentation_dir_02 : str
+        Crops, the per-slide channel files <slide>_channelnames.txt, segmentation output root.
+    colormap, plot_subdir : str
+        Colormap; subfolder of segmentation_dir_02 for the PNG.
     input_format : str
-        Forwarded to SPACEc format_CODEX helper.
-    eps : float
-        Small denominator stabilizer for normalization.
-    threshold_combined_membrane_precentile : tuple[float, float] | list[float] | float
-        Lower and upper percentile bounds for the combined membrane signal, in
-        normalized 0..1 format (for example, (0.0, 0.995)). Single-value inputs
-        are treated as legacy upper-percentile values and converted to 0..1.
-    use_combined_membrane_threshold : bool
-        If True, clip the combined signal to the selected percentile bounds and
-        normalize within that range. If False, fall back to max-based
-        normalization.
+        Forwarded to SPACEc format_CODEX.
+    show : bool
+        plt.show() the figure (False: only save it).
 
     Returns
     -------
     tuple[list[str], np.ndarray, str]
-        membrane_channel_list, segmentation_data, saved_figure_path
+        membrane_channel_list, segmentation_data (the membrane image), saved_figure_path.
+        The image's md5 is printed (compare: installed_membrane_image() after the test segmentation).
     """
+    _refuse_legacy("membrane_channel_setup", legacy)
     import skimage.io
 
-    membrane_channel_list = list(membrane_config.keys())
-    print(f"Membrane channels to be used: {membrane_channel_list}")
+    membrane_channel_list = list(recipe["membrane"])
+    print("\n".join(membrane.recipe_lines(recipe)))
 
     plot_dir = os.path.join(segmentation_dir_02, plot_subdir)
     os.makedirs(plot_dir, exist_ok=True)
@@ -1099,54 +1113,14 @@ def membrane_channel_setup(
         channel_names=channel_names,
         input_format=input_format,
     )
-
-    combined_data = np.zeros(image_dict[membrane_channel_list[0]].shape, dtype=np.float32)
-
-    for ch in membrane_channel_list:
-        if ch not in image_dict:
-            continue
-
-        x = image_dict[ch].astype(np.float32)
-        p_low, p_high, weight = membrane_config[ch]
-
-        lo, hi = np.percentile(x, [p_low, p_high])
-        x_clipped = np.clip(x, lo, hi)
-        x_normalized = (x_clipped - lo) / (hi - lo + eps)
-        combined_data += weight * x_normalized
-
-    if use_combined_membrane_threshold:
-        lower_percentile, upper_percentile = _normalize_threshold_percentile_bounds(
-            threshold_combined_membrane_precentile
-        )
-        lower_clip, upper_clip = np.percentile(
-            combined_data,
-            [lower_percentile * 100.0, upper_percentile * 100.0],
-        )
-        combined_data = np.clip(combined_data, lower_clip, upper_clip)
-        if upper_clip > lower_clip:
-            combined_data = (combined_data - lower_clip) / (upper_clip - lower_clip + eps)
-        combined_threshold = upper_clip
-    else:
-        combined_threshold = combined_data.max()
-        if combined_threshold > 0:
-            combined_data = combined_data / combined_threshold
-
-    combined_data = np.clip(combined_data, 0, 1)
-
-    segmentation_data = combined_data
-    print(
-        "Combined membrane normalization bounds:",
-        (lower_percentile, upper_percentile),
-        "| clip range:",
-        (lower_clip, upper_clip),
-    )
+    segmentation_data = membrane.combine_membrane(image_dict, recipe)
 
     fig = plt.figure(figsize=(14, 10))
     gs = fig.add_gridspec(1, 2, width_ratios=[3, 1], wspace=0.3)
 
     ax_img = fig.add_subplot(gs[0])
     im = ax_img.imshow(segmentation_data, cmap=colormap, vmin=0, vmax=1)
-    ax_img.set_title("Membrane Segmentation Channels (with MEMBRANE_CONFIG)")
+    ax_img.set_title(f"Membrane image for Mesmer (recipe {recipe['fingerprint']})")
     ax_img.axis("off")
     cbar = plt.colorbar(im, ax=ax_img, fraction=0.046, pad=0.04)
     cbar.set_label("Norm. membrane")
@@ -1154,19 +1128,17 @@ def membrane_channel_setup(
     ax_legend = fig.add_subplot(gs[1])
     ax_legend.axis("off")
 
-    config_text = "MEMBRANE_CONFIG\n" + "=" * 35 + "\n\n"
-    for ch, (p_low, p_high, weight) in membrane_config.items():
+    config_text = "MEMBRANE RECIPE " + recipe["fingerprint"] + "\n"
+    if recipe.get("version"):
+        config_text += f"version {recipe['version']}\n"
+    config_text += "=" * 35 + "\n\n"
+    for ch, (p_low, p_high, weight) in recipe["membrane"].items():
         config_text += f"{ch}:\n"
         config_text += f"  Clip: [{p_low}, {p_high}]%\n"
-        config_text += f"  Weight: {weight:.1f}\n\n"
-
-    lower_percentile, upper_percentile = _normalize_threshold_percentile_bounds(
-        threshold_combined_membrane_precentile
-    )
+        config_text += f"  Weight: {weight}\n\n"
+    g_low, g_high = recipe["global_threshold"]
     config_text += "Global threshold:\n"
-    config_text += (
-        f"  Upper and lower percentiles: [{lower_percentile:.3f}, {upper_percentile:.3f}]\n"
-    )
+    config_text += f"  Lower and upper percentiles: [{g_low}, {g_high}]\n"
     config_text += "  Mode: clip + normalize\n\n"
 
     ax_legend.text(
@@ -1185,12 +1157,13 @@ def membrane_channel_setup(
     file_name = os.path.join(plot_dir, stem + "_segmentation_channels.png")
     plt.savefig(file_name, format="png", dpi=300, bbox_inches="tight")
     print(f"Saved: {file_name}")
-    plt.show()
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
 
-    vmin = segmentation_data.min()
-    vmax = segmentation_data.max()
-    print("Min value:", vmin)
-    print("Max value:", vmax)
+    print(f"Min/Max: {segmentation_data.min():.4f} / {segmentation_data.max():.4f} | "
+          f"membrane image md5 {membrane.image_md5(segmentation_data)}")
 
     return membrane_channel_list, segmentation_data, file_name
 
@@ -1203,8 +1176,7 @@ def batch_segment_pickle_plot_then_store(
     data_path,
     segmentation_dir_02,
     pickle_dir,
-    membrane_channel_list,
-    membrane_config=None,
+    recipe,
     n_subsamples=9,
     n_panel_columns=3,
     tile_size=200,
@@ -1220,8 +1192,7 @@ def batch_segment_pickle_plot_then_store(
     plot_subdir="03_Mesmer_segmentation_masks",
     overlay_dpi=600,
     subsamples_dpi=300,
-    threshold_combined_membrane_precentile=99.0,
-    use_combined_membrane_threshold=True,
+    **legacy,
 ):
     """
     Batch-segment tif ROIs and process each ROI in this strict order:
@@ -1239,10 +1210,9 @@ def batch_segment_pickle_plot_then_store(
         Output directory for segmentation artifacts from SPACEc.
     pickle_dir : str
         Directory where per-ROI seg_output pickles are written.
-    membrane_channel_list : list[str]
-        Channels passed to SPACEc membrane_channel_list.
-    membrane_config : dict[str, tuple[float, float, float]] | None
-        Mapping of membrane channel names to (low percentile, high percentile, weight).
+    recipe : dict
+        settings.membrane_recipe(): the membrane image of every region is built with it
+        (``membrane.combine_membrane``, installed into SPACEc before each region, the first one included).
     n_subsamples, n_panel_columns, tile_size, random_seed : int
         Parameters forwarded to sp.pl.show_masks.
     seg_method, nuclei_channel, diameter, use_gpu, input_format, resize_factor, size_cutoff
@@ -1255,14 +1225,6 @@ def batch_segment_pickle_plot_then_store(
         DPI used for full overlay figure export.
     subsamples_dpi : int
         DPI used for random tile subsample export.
-    threshold_combined_membrane_precentile : tuple[float, float] | list[float] | float
-        Lower and upper percentile bounds for the combined membrane signal in
-        normalized 0..1 units (for example, (0.0, 0.995)). Legacy single-value
-        inputs are accepted as an upper percentile and converted automatically.
-    use_combined_membrane_threshold : bool
-        If True, clip the combined membrane signal to the chosen percentile range
-        and normalize within it. If False, fall back to max-based normalization.
-
     Returns
     -------
     dict[str, object]
@@ -1276,70 +1238,9 @@ def batch_segment_pickle_plot_then_store(
     plot_dir = os.path.join(segmentation_dir_02, plot_subdir)
     os.makedirs(plot_dir, exist_ok=True)
 
-    if membrane_config is None:
-        membrane_config = {}
-
-    def combine_channels_with_clipping(image_dict, channel_list, new_channel_name, eps=1e-6):
-        """Combine channels using the same clipped-and-thresholded membrane logic."""
-        if not channel_list:
-            print("Warning: No channels provided to combine.")
-            return image_dict
-
-        valid_channels = [ch for ch in channel_list if ch in image_dict]
-        if not valid_channels:
-            print(f"Warning: None of specified channels {channel_list} found in image_dict.")
-            return image_dict
-
-        print(
-            f"Combining channels {valid_channels} into '{new_channel_name}' "
-            "with per-channel clipping/normalization."
-        )
-
-        ref_image = image_dict[valid_channels[0]]
-        out = np.zeros(ref_image.shape, dtype=np.float32)
-
-        for ch in valid_channels:
-            x = image_dict[ch].astype(np.float32)
-
-            if ch in membrane_config:
-                p_low, p_high, weight = membrane_config[ch]
-            else:
-                p_low, p_high, weight = 50, 99.95, 1.0
-
-            lo, hi = np.percentile(x, [p_low, p_high])
-            x_clipped = np.clip(x, lo, hi)
-            x_normalized = (x_clipped - lo) / (hi - lo + eps)
-            out += weight * x_normalized
-            print(f"  '{ch}': clipped [{lo:.1f}, {hi:.1f}], weight={weight:.2f}")
-
-        if use_combined_membrane_threshold:
-            lower_percentile, upper_percentile = _normalize_threshold_percentile_bounds(
-                threshold_combined_membrane_precentile
-            )
-            lower_clip, upper_clip = np.percentile(
-                out,
-                [lower_percentile * 100.0, upper_percentile * 100.0],
-            )
-            out = np.clip(out, lower_clip, upper_clip)
-            if upper_clip > lower_clip:
-                out = (out - lower_clip) / (upper_clip - lower_clip + eps)
-            threshold_value = upper_clip
-            threshold_mode = (
-                f"percentile_range=({lower_percentile:.4f}, {upper_percentile:.4f})"
-            )
-        else:
-            threshold_value = out.max()
-            threshold_mode = "max"
-
-        if threshold_value > 0 and not use_combined_membrane_threshold:
-            out = out / threshold_value
-        out = np.clip(out, 0, 1)
-
-        image_dict[new_channel_name] = out
-        print(
-            f"  combined threshold mode: {threshold_mode} | threshold value={threshold_value:.4f}"
-        )
-        return image_dict
+    _refuse_legacy("batch_segment_pickle_plot_then_store", legacy)
+    membrane_channel_list = list(recipe["membrane"])
+    print("\n".join(membrane.recipe_lines(recipe)))
 
     #seg_outputs = {}
     total_rois = len(tif_files)
@@ -1354,7 +1255,8 @@ def batch_segment_pickle_plot_then_store(
         from . import channels as chn
         region_channel_file = chn.region_channels_file(data_path, tif)
 
-        # 1) Segment current ROI.
+        # 1) Segment current ROI, with the recipe's membrane image (installed before every region, the first too).
+        install_membrane_recipe(recipe, verbose=(index == 1))
         seg_output = sp.tl.cell_segmentation(
             file_name=os.path.join(tissue_extract_dir_01, tif),
             channel_file=region_channel_file,   # this region's slide: <slide>_channelnames.txt
@@ -1370,20 +1272,14 @@ def batch_segment_pickle_plot_then_store(
             size_cutoff=size_cutoff,
         )
 
+        check_segmentation_output(seg_output, tif)
+
         # 2) Persist current ROI result immediately as a safety checkpoint.
         out_path = os.path.join(pickle_dir, f"seg_output_{output_key}.pickle")
         with open(out_path, "wb") as f:
             pickle.dump(seg_output, f)
 
-        # 3) Plot/export masks for the current ROI.
-        # Keep plotting aligned with whichever combine_channels implementation is active.
-        import spacec.plotting._segmentation as plot_seg_module
-
-        sp._shared.segmentation.combine_channels = combine_channels_with_clipping
-        seg_module = __import__("spacec.tools._segmentation", fromlist=["combine_channels"])
-        seg_module.combine_channels = combine_channels_with_clipping
-        plot_seg_module.combine_channels = combine_channels_with_clipping
-
+        # 3) Plot/export masks for the current ROI (show_masks builds the membrane image with the same recipe).
         overlay_data, rgb_images = sp.pl.show_masks(
             seg_output=seg_output,
             nucleus_channel=nuclei_channel,
