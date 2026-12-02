@@ -61,6 +61,9 @@ DEFAULTS = {
         "preview_region": None,    # region TIFF used to try out membrane settings; None = first region
         "active": None,
         "versions": {},
+        # SLURM resources of tools/hpc/segment.sbatch (tools/segment_regions.py submit); None = the sbatch defaults.
+        # Keys: partition, constraint, threads (= --cpus-per-task and the Mesmer/TensorFlow threads), mem, time.
+        "slurm": None,
     },
     "preprocessing": {
         "area_filter_percentile": 1,     # drop cells below this percentile of area
@@ -133,6 +136,8 @@ _PDO_METHODS = ("watershed", "graph")
 _NORMALISATION_METHODS = ("legacy", "zscore", "none")
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
+_SLURM_KEYS = {"partition", "constraint", "threads", "mem", "time"}
+ID_SEP = "__"     # separates unique_region and seg_model in the segmentation file names: not allowed in an ID
 
 
 class SettingsError(ValueError):
@@ -207,6 +212,9 @@ def _check_and_merge(raw, path):
     seg = merged["segmentation"]
     versions = seg["versions"] or {}
     for name, entry in versions.items():
+        if ID_SEP in str(name) or "/" in str(name):
+            raise SettingsError(f"{path}: segmentation version '{name}': no '{ID_SEP}' and no '/' in a version name "
+                                f"('{ID_SEP}' separates region and seg_model in the segmentation file names).")
         entry = entry or {}
         bad = sorted(set(entry) - _VERSION_KEYS)
         if bad:
@@ -221,6 +229,20 @@ def _check_and_merge(raw, path):
                 )
         versions[name] = entry
     seg["versions"] = versions
+    slurm = seg["slurm"]
+    if slurm is not None:
+        if not isinstance(slurm, dict):
+            raise SettingsError(f"{path}: segmentation 'slurm' must contain key: value lines {sorted(_SLURM_KEYS)}.")
+        bad = sorted(set(slurm) - _SLURM_KEYS)
+        if bad:
+            raise SettingsError(f"{path}: unknown key(s) {bad} in segmentation 'slurm'. Known: {sorted(_SLURM_KEYS)}")
+        t = slurm.get("threads")
+        if t is not None and (isinstance(t, bool) or not isinstance(t, int) or t < 1):
+            raise SettingsError(f"{path}: segmentation slurm 'threads: {t}' must be a whole number >= 1.")
+        for k in ("partition", "constraint", "mem", "time"):
+            if slurm.get(k) is not None and not re.fullmatch(r"[A-Za-z0-9_.:,&|\[\]*+-]+", str(slurm[k])):
+                raise SettingsError(f"{path}: segmentation slurm '{k}: {slurm[k]}': only letters, digits and _.:,&|[]*+-")
+        seg["slurm"] = {k: (str(v) if k != "threads" else v) for k, v in slurm.items() if v is not None}
     if versions and seg["active"] not in versions:
         raise SettingsError(
             f"{path}: segmentation 'active: {seg['active']}' is not one of the versions {list(versions)}."
@@ -328,6 +350,10 @@ def seg_model_ids(merged, path):
     folder has a version's name (the ID would be ambiguous)."""
     versions = [str(v) for v in (merged["segmentation"]["versions"] or {})]
     folders = trained_models(Path(path).parent / MODELS_DIR)
+    bad = [f for f in folders if ID_SEP in f]
+    if bad:
+        raise SettingsError(f"{path}: model folder(s) {bad} in {Path(path).parent / MODELS_DIR}: no '{ID_SEP}' in a "
+                            f"seg_model ID ('{ID_SEP}' separates region and seg_model in the file names): rename.")
     both = sorted(set(versions) & set(folders))
     if both:
         raise SettingsError(f"{path}: {both} is a segmentation version and a model folder in "

@@ -41,7 +41,7 @@
 ## Background mask (phenalizer/background.py)
 
 - Test on the multi-cancer TMA (many tissue types) and with Mesmer whole-cell masks; check the 4 µm margin.
-- Read Mesmer masks from the 02.1 pickles (now: .npy/.npz/.tif label masks only).
+- Read Mesmer masks from 02's `masks_<region>__<seg_model>.npz` (`segstate.load_masks`; now: .npy/.npz/.tif label masks only).
 - Decide whether the real ITCAIM project gets the layer now (tested on a copy only).
 
 ## QuPath display ranges and colours
@@ -66,8 +66,7 @@
 - Project copies of 02.2 (test_run, TopGut_Secondments_Pim, TopGut_PCF_analysis, KFO_project7) are local
   versions with hard-coded configs and are not synced (02.2 is not in sync_notebooks CONVERTED): with the new
   utils they stop with a TypeError (old arguments). Replace them by the master when one is needed again.
-- feature/parallel-segmentation: tools/segment_regions.py passes `patch_before_first=True` and membrane values;
-  when main (with this fix) is merged into it, switch it to `recipe=settings.membrane_recipe()` and drop the flag.
+- feature/parallel-segmentation: done 2026-12-02 (main merged in, the runner takes `recipe=`, flag dropped).
 
 ## QuPath annotation trial (TMA5; tools/hpc/annotation_trial.sh)
 
@@ -79,11 +78,9 @@
   seg_model (was seg_category: the segmenter ID, round 1 mesmer_v1), region_type (data | control | excluded);
   dictionary in settings.yaml `metadata:`, checked by `phenalizer.metadata.validate`. Biological columns are
   added by the annotator (unchecked until they get an entry in the section). Open:
-  * the segmenter reads seg_model per region (`metadata.seg_models`): tools/segment_regions.py
-    (feature/parallel-segmentation, not on main; main merged into it 2026-12-02, 3300415, runner unchanged)
-    still segments every region with `segmentation.active` and stops on a region done with another version
-    (`region_state`). Next: the seg_model contract (per-region model, done.json `segmentation_version` = the
-    seg_model ID used), then the 02.2 cells;
+  * the segmenter reads seg_model per region (`metadata.seg_models`): done 2026-12-02 on feature/parallel-segmentation
+    (phenalizer/segstate.py: per-region model, file names with the ID, records, up-to-date check; 02.2 = runner front
+    end). Open: see "Segmentation" below;
   * trained models: one folder per model in projects/<name>/models/<ID>/ (next to Mesmer_model/; the folder
     name is the seg_model ID, `settings.seg_model_source`). What the folder must contain: segmentation chat;
   * round-1 version is `mesmer_v1` (renamed from v1, eda9334). project/TopGut_mainrun has main merged in
@@ -138,6 +135,23 @@
   TMA3+ channelnames.txt (or the reverse) were made from other channels: segment again, not only rename.
 - `utils.extract_channel_names_from_qptiff` (single file, dedupes, reads every page) is only used by notebook 00's
   optional single-file cell.
+
+## Segmentation (02.1, 02.2, tools/segment_regions.py, phenalizer/segstate.py)
+
+- seg_model contract (2026-12-02, feature/parallel-segmentation, not on main): see CLAUDE.md "Segmentation per
+  region" and docs/updates/2026-12-02_seg_model_contract.md. Open:
+  * new test_run reference: done 2026-12-02 (19 regions, new names, records; old one in
+    test_run/old_results/2026-12-02_pre_membrane_fix/);
+  * 03.1 checks every crop of the settings' slides; a subset run (only some regions) needs a crop folder with
+    only those crops. A `regions` choice in 03.1 if needed;
+  * the preview-all cell of 02.1/02.2 draws every region with the active recipe; regions with another seg_model
+    get their own recipe only in the runner's per-region previews;
+  * segmentation.slurm for TopGut: sinfo received 2026-12-02; values proposed after the HPC test_run check;
+  * 02.2 synced (Matthias, 2026-12-02): only into test_run and TopGut_PCF_analysis (`ONLY_FOR`);
+  * trained models (models/<ID>/; idea: MODEL.yaml with a sha256 of the weights, weights outside git): not now.
+- Pickles: done 2026-12-02 (Matthias: yes, half-size overlay): masks npz + features csv + overlay npz (uint8,
+  1/2) instead of the seg_output pickle (crop twice) and the float32 overlay pickle (~3.6 TB for TopGut).
+- Overlapping crops (TMA8 027/028, TMA9 029/030, TMA10 022/023): cells in the overlap are segmented twice (see below).
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
 

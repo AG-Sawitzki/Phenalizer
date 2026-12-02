@@ -77,6 +77,30 @@ Last updated 2026-11-26.
   BFS hops to target cells, -1 = unreachable, -2 = excluded: cells in `exclude` areas leave the graph and the
   areas cut it like lumens, `--keep-excluded` off; Euclidean distance only within a piece). Tests: `tests.test_hops`.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
+- Segmentation per region (since 2026-12-02, `phenalizer/segstate.py` + `phenalizer/segmentation.py`): one function
+  for 02.1's batch cell, 02.2 and `tools/segment_regions.py` (list / run / run-local / submit / status;
+  `tools/hpc/segment.sbatch`, one array task per region, run from the project folder for models/Mesmer_model).
+  Each region's segmenter = its seg_model (metadata.csv via `metadata.seg_models` when settings.yaml has a metadata
+  section, else `segmentation.active`); `settings.seg_model_source(id)`: a version -> that version's recipe, a
+  trained model stops ("not supported yet"). Files carry the ID: `<unique_region>__<seg_model>_features.csv`,
+  `masks_` / `overlay_<unique_region>__<seg_model>.npz` (labels only; overlay uint8 at half size, read back at full
+  size by `segstate.load_overlay`; no more seg_output pickles with the crop twice, 2026-12-02: a version-2 set
+  still in pickle format is out of date), `<...>__<seg_model>_mask_overview/_detail.png`;
+  no ID may contain `__` (settings load, model folders, metadata validate). Record `_runner/<unique_region>.done.json`
+  (record_version 2): seg_model, recipe fingerprint + values, nuclei_channel/diameter, crop (file, bytes, shape,
+  offset from `<slide>_region_offsets.csv`, sha256 from `<slide>_handover.csv` = "manifest", else computed once =
+  "computed"; re-hashed only when size/mtime changed), channel file sha256, host, CPU model, threads, package
+  versions. Up to date = all of these match (`segstate.region_status`); only missing / out-of-date regions are
+  segmented: staging folder `_runner/_staging/` -> rename when complete -> record -> the region's other sets deleted.
+  A failure writes `_runner/<region>.failed.json` and never falls back to an old set; two complete sets = `doubled`,
+  stop and ask. `segmentation_<version>.yaml` per version used. 03.1 runs the same check first
+  (`segstate.files_for_03`: every crop of the settings' slides up to date, else stop with the list) and takes
+  seg_model_used from the record. Legacy mode: old names + no version-2 record + no metadata section (Pim_mainrun,
+  TopGut_Secondments_Pim, old test_run references) are read as before with a warning naming the project; no
+  migration. Readers of the files: `segstate.region_sets` / `features_path` / `find_set` (compare_runs
+  `--map-legacy` for a new run vs an old reference). SLURM resources: optional `segmentation.slurm` (partition,
+  constraint, threads, mem, time; `submit` builds the sbatch command); `status` checks one CPU model and one thread
+  count over the array. Masks are compared with `compare_runs.py --masks`. Tests: `tests/test_segstate.py`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
   HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days); final results go to work.
@@ -124,11 +148,10 @@ Last updated 2026-11-26.
   filled, subset columns filled; stops with region + column + value + suggestion. Called by
   `make_metadata_template.py --check --settings`, copy-uploads (`metadata_sheet.py merge --settings`; an upload
   is checked for values only), 03.1 (`check_metadata_03`), 03.2 (`preview_remap` stop list, `remap_metadata`)
-  and the segmenter's model selection (`metadata.seg_models(meta, settings, regions)`; the segmenter itself is
-  not wired yet). 01 (and `metadata_sheet.py master --settings`) adds the section's columns, fills new_rows,
+  and the segmenter's model selection (`metadata.seg_models(meta, settings, regions)`, used by segstate). 01 (and `metadata_sheet.py master --settings`) adds the section's columns, fills new_rows,
   writes `metadata_columns.txt` next to metadata.csv; `prepare` copies it into README.txt (METADATA COLUMNS).
-  03.1 writes obs["seg_model_used"] from the segmentation records (`_runner/<unique_region>.done.json` of
-  tools/segment_regions.py, branch feature/parallel-segmentation, not on main yet; else the one `segmentation_<version>.yaml` of segmentation_dir_02) and lists the
+  03.1 writes obs["seg_model_used"] from the segmentation records (`_runner/<unique_region>.done.json`, field
+  seg_model; legacy folders: the one `segmentation_<version>.yaml` of segmentation_dir_02) and lists the
   regions where seg_model != seg_model_used ("re-segment these"); 03.2 says so when seg_model changes.
   annotation_trial.sh uses `$SETTINGS` (conf), else projects/$PROJECT/settings.yaml, else settings.draft.yaml,
   of the checkout it is run from (TopGut: settings.yaml on project/TopGut_mainrun; main still has the draft).
