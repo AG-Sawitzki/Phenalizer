@@ -53,6 +53,21 @@
 - ITCAIM channel colours: lineage table `projects/ITCAIM/channel_colors.csv` (now tab20 in channel order);
   apply by re-conversion or by setting colours in `apply_display_ranges.groovy`.
 
+## Membrane image for Mesmer (fix/membrane-combine, 2026-12-02)
+
+- Fixed: the first region of every notebook batch (02.1 and 02.2) and the 02.1/02.2 test segmentation were
+  segmented with the patch cell's combination (no global_threshold, scaled by the max), all later regions with
+  the batch function's (with global_threshold). 02.2's batch call passed no membrane_config: from its second
+  region on every channel got the fallback (50, 99.95, 1.0) and global_threshold 99.995. Now one recipe
+  (`phenalizer/membrane.py`) for every step; see CLAUDE.md and docs/updates/2026-12-02_membrane_recipe.md.
+- Results segmented before the fix: in every notebook 02 run the first region of the batch differs from what
+  its preview showed (test_run: reg004; Pim_mainrun: the first region of each batch run). Not re-segmented;
+  decide per project whether it matters (only that region; compare_runs.py --masks shows the size).
+- Project copies of 02.2 (test_run, TopGut_Secondments_Pim, TopGut_PCF_analysis, KFO_project7) are local
+  versions with hard-coded configs and are not synced (02.2 is not in sync_notebooks CONVERTED): with the new
+  utils they stop with a TypeError (old arguments). Replace them by the master when one is needed again.
+- feature/parallel-segmentation: done 2026-12-02 (main merged in, the runner takes `recipe=`, flag dropped).
+
 ## QuPath annotation trial (TMA5; tools/hpc/annotation_trial.sh)
 
 - Trial folder on scratch (`annotation_trial/TMA5/download|upload`, purged after 13 days): copy every upload
@@ -64,7 +79,7 @@
   dictionary in settings.yaml `metadata:`, checked by `phenalizer.metadata.validate`. Biological columns are
   added by the annotator (unchecked until they get an entry in the section). Open:
   * the segmenter reads seg_model per region (`metadata.seg_models`): tools/segment_regions.py
-    (feature/parallel-segmentation, not on main; main merged into it 2026-12-02, 37032e9, runner unchanged)
+    (feature/parallel-segmentation, not on main; main merged into it 2026-12-02, 3300415, runner unchanged)
     still segments every region with `segmentation.active` and stops on a region done with another version
     (`region_state`). Next: the seg_model contract (per-region model, done.json `segmentation_version` = the
     seg_model ID used), then the 02.2 cells;

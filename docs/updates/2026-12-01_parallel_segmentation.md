@@ -29,6 +29,10 @@ segmented with the patch cell's version: no `global_threshold`, normalised by it
 the batch version (`patch_before_first=True`, new argument, default False = the notebook unchanged), which is what
 all membrane previews show. To decide: the same in the notebook (changes test_run's first region, reg004).
 
+**Superseded 2026-12-02** (fix/membrane-combine, docs/updates/2026-12-02_membrane_recipe.md): the notebook does the
+same now (one recipe, installed before every region); `patch_before_first` is gone and the runner passes
+`recipe=settings.membrane_recipe()`. The fixed notebook and this runner agree on all 19 test_run regions.
+
 ## Check on test_run (WSL, 2026-12-01)
 
 Notebook 02.1 from main e4cfd28 (nbconvert, 21 min) vs the runner (one fresh process per region, sequential),

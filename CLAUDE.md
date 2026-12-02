@@ -39,6 +39,17 @@ Last updated 2026-11-26.
   `merge_overlapping: true` merges regions with overlapping boxes into one (lowest number). Off by default
   and keep it off unless the pieces belong together: merged pieces cannot be told apart in the data, and
   cell-cell distances would include distances across the tear (bias in the direction of the tear).
+- Membrane image for Mesmer: one recipe, one function (`phenalizer/membrane.py`, since 2026-12-02). The recipe is
+  the active segmentation version (`settings.membrane_recipe()`: `membrane` clip percentiles + weights,
+  `global_threshold` as fractions, required; a fingerprint of the values). `membrane.combine_membrane` builds the
+  image for the setup preview, "preview all", the test segmentation, the batch run and the mask plots;
+  `utils.install_membrane_recipe` replaces SPACEc's combine_channels (a max projection) in its three places, and
+  `batch_segment_pickle_plot_then_store(..., recipe=)` installs it before every region, the first included (the old
+  patch cell, without global_threshold, is gone). 02.1/02.2 cells re-read settings.yaml and stop
+  (`membrane.check_unchanged`) if it no longer gives the recipe of the setup cell; the test segmentation checks
+  that Mesmer got the preview's image (md5). The fingerprint is printed, in every preview figure and in
+  `segmentation_<version>.yaml` (`membrane_recipe`). Old arguments (membrane_config, threshold_...) are refused.
+  Tests: `tests/test_membrane.py` (byte-identical to the old batch/preview code).
 - Staging of the crops: config key `extract_stage_path` (optional). Notebook 01 then writes to it
   (`tissue_extract_write_dir_01`), all later notebooks read `tissue_extract_dir_01`. Hand over the checked
   crops with `tools/handover_crops.py` (copy, sha256 per file, manifest; stops if old files of the slide are
@@ -68,10 +79,10 @@ Last updated 2026-11-26.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Segmentation on SLURM: `tools/segment_regions.py` (list / run / status) + `tools/hpc/segment.sbatch`, one array task
   per region, run from the project folder; same function and arguments as the batch cell of 02.1, same files, plus
-  `02_segmentation/_runner/<region>.done.json` (version, seconds, peak memory). Done regions are skipped; a region done
-  with another segmentation version stops the task. Unlike the notebook, every region gets the batch function's membrane
-  combination (`patch_before_first=True`): in the notebook the first region of a batch is segmented without the
-  global threshold (the patch cell's version). Masks are compared with `compare_runs.py --masks`.
+  `02_segmentation/_runner/<region>.done.json` (version, membrane recipe fingerprint, seconds, peak memory). Done
+  regions are skipped; a region done with another segmentation version stops the task. Membrane image: the same
+  recipe as the notebook (`settings.membrane_recipe()`, see "Membrane image for Mesmer"), so runner and notebook give
+  the same masks for every region. Masks are compared with `compare_runs.py --masks`.
 - Machine paths are separate: `phenalizer/directories.py` reads `PHENALIZER_CONFIG`, then config.yaml
   in cwd, then config.hpc.yaml if /data/cephfs-1 exists, else config.wsl.yaml.
   HPC: raw data on cephfs-2, scratch on cephfs-1 (purged after 13 days); final results go to work.

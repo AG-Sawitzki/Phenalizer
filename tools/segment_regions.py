@@ -13,10 +13,9 @@ and, for segmentation.preview_region only, 01_segmentation_channels_setup/<regio
 ``list`` also writes segmentation_<version>.yaml and settings_used_02_segmentation_<version>.yaml, as the notebook
 does after the batch.
 
-One difference from the notebook, on purpose: in the notebook the FIRST region of the batch is segmented with the
-membrane combination of the patch cell (no global_threshold clipping), all later ones with the batch function's own
-(with global_threshold), because the batch function swaps its version in only after the first region. Here every
-region gets the batch function's version (= what every preview shows). See docs/updates/2026-12-01_parallel_segmentation.md.
+The membrane image is built with settings.membrane_recipe() (phenalizer/membrane.py), as in the notebook: previews
+and segmentation with the same recipe, every region alike (since 2026-12-02 also the notebook's first region;
+docs/updates/2026-12-02_membrane_recipe.md). Its fingerprint goes into done.json (membrane_recipe).
 
 The runner adds one file per region, segmentation_dir_02/_runner/<region>.done.json (version, settings md5,
 seconds, peak memory), written last: a region counts as done only with it, its features.csv and both pickles.
@@ -96,7 +95,7 @@ def cmd_list(args):
     from phenalizer import channels
     version = settings.segmentation_version()
     seg = settings["segmentation"]
-    membrane = settings.membrane_config()
+    membrane = settings.membrane_recipe()["membrane"]          # checked recipe: stops on missing values
     slides = {channels.slide_stem(s) for s in settings["tissue_extraction"]["slides"]}
     crops = sorted(f for f in os.listdir(str(d.tissue_extract_dir_01)) if f.lower().endswith(".tif"))
     rx = re.compile(r"^(?P<slide>.+?)_reg\d+\.tif$")
@@ -164,9 +163,8 @@ def segment_one(tif):
 
     seg = settings["segmentation"]                                  # cell 11
     version = settings.segmentation_version()
-    membrane = settings.membrane_config()
-    global_threshold = settings.global_threshold()
-    check_channels(d, seg, membrane, tif)
+    recipe = settings.membrane_recipe()
+    check_channels(d, seg, recipe["membrane"], tif)
     if not os.path.exists(os.path.join(str(d.tissue_extract_dir_01), tif)):
         raise RunnerError(f"no crop {tif} in {d.tissue_extract_dir_01}")
     key = _key(tif)
@@ -174,25 +172,23 @@ def segment_one(tif):
         print(f"SKIP {key}: done with version {version}")
         return "skipped"
     t0 = time.time()
-    common = dict(membrane_config=membrane, tissue_extract_dir_01=d.tissue_extract_dir_01, data_path=d.data_path,
-                  segmentation_dir_02=d.segmentation_dir_02, input_format="Multichannel", eps=1e-6,
-                  threshold_combined_membrane_precentile=global_threshold, use_combined_membrane_threshold=True)
+    common = dict(recipe=recipe, tissue_extract_dir_01=d.tissue_extract_dir_01, data_path=d.data_path,
+                  segmentation_dir_02=d.segmentation_dir_02, input_format="Multichannel", show=False)
     preview = seg["preview_region"] or sorted(f for f in os.listdir(str(d.tissue_extract_dir_01))
                                               if f.lower().endswith(".tif"))[0]
     if tif == preview:
         utils.membrane_channel_setup(tif=tif, colormap="magma", plot_subdir="01_segmentation_channels_setup", **common)
         plt.close("all")
-    membrane_channel_list, _, _ = utils.membrane_channel_setup(   # cell 15
+    utils.membrane_channel_setup(                                  # cell 15
         tif=tif, colormap="inferno", plot_subdir="02_segmentation_channels_preview", **common)
     plt.close("all")
-    utils.batch_segment_pickle_plot_then_store(                     # cell 21, same arguments (+ patch_before_first)
+    utils.batch_segment_pickle_plot_then_store(                     # cell 21, same arguments
         tif_files=[tif],
         tissue_extract_dir_01=d.tissue_extract_dir_01,
         data_path=d.data_path,
         segmentation_dir_02=d.segmentation_dir_02,
         pickle_dir=d.pickle_dir,
-        membrane_channel_list=membrane_channel_list,
-        membrane_config=membrane,
+        recipe=recipe,
         n_subsamples=9,
         n_panel_columns=3,
         tile_size=200,
@@ -208,9 +204,6 @@ def segment_one(tif):
         plot_subdir="03_Mesmer_segmentation_masks",
         overlay_dpi=600,
         subsamples_dpi=300,
-        threshold_combined_membrane_precentile=global_threshold,
-        use_combined_membrane_threshold=True,
-        patch_before_first=True,      # this region gets the batch function's combination, like regions 2..N
     )
     plt.close("all")
     feats = os.path.join(str(d.segmentation_dir_02), f"{key}_features.csv")
@@ -218,7 +211,8 @@ def segment_one(tif):
         raise RunnerError(f"{key}: no feature table written ({feats}); see the SPACEc messages above")
     import pandas as pd
     n_cells = len(pd.read_csv(feats, usecols=[0]))
-    rec = dict(region=key, tif=tif, segmentation_version=version, settings=str(settings.path),
+    rec = dict(region=key, tif=tif, segmentation_version=version, membrane_recipe=recipe["fingerprint"],
+               settings=str(settings.path),
                settings_md5=_md5(settings.path), cells=n_cells, seconds=round(time.time() - t0, 1),
                peak_rss_gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2, 2),
                host=socket.gethostname(), slurm_job=os.environ.get("SLURM_JOB_ID"),
