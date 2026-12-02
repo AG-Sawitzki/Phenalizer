@@ -117,9 +117,10 @@ Last updated 2026-11-26.
   not wired yet). 01 (and `metadata_sheet.py master --settings`) adds the section's columns, fills new_rows,
   writes `metadata_columns.txt` next to metadata.csv; `prepare` copies it into README.txt (METADATA COLUMNS).
   03.1 writes obs["seg_model_used"] from the segmentation records (`_runner/<unique_region>.done.json` of
-  tools/segment_regions.py, else the one `segmentation_<version>.yaml` of segmentation_dir_02) and lists the
+  tools/segment_regions.py, branch feature/parallel-segmentation, not on main yet; else the one `segmentation_<version>.yaml` of segmentation_dir_02) and lists the
   regions where seg_model != seg_model_used ("re-segment these"); 03.2 says so when seg_model changes.
-  annotation_trial.sh uses `$SETTINGS` (conf), else projects/$PROJECT/settings.yaml, else settings.draft.yaml.
+  annotation_trial.sh uses `$SETTINGS` (conf), else projects/$PROJECT/settings.yaml, else settings.draft.yaml,
+  of the checkout it is run from (TopGut: settings.yaml on project/TopGut_mainrun; main still has the draft).
   Tests: `tests/test_metadata_columns.py`.
 - Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
   every new cell gets an `id` (nbformat 4.5; 01 is 4.4: no ids there). Edit a notebook on one machine at a time.
