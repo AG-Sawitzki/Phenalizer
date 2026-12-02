@@ -248,6 +248,12 @@ class InstallTest(unittest.TestCase):
         with self.assertRaises(mb.MembraneRecipeError):
             fn(images(), ["CD45"], "segmentation_channel")
 
+    def test_failed_segmentation_stops(self):
+        with self.assertRaises(RuntimeError) as cm:
+            self.utils.check_segmentation_output(None, "x_reg001.tif")
+        self.assertIn("models/Mesmer_model", str(cm.exception))
+        self.assertEqual(self.utils.check_segmentation_output({"masks": 1}, "x"), {"masks": 1})
+
     def test_old_arguments_refused(self):
         with self.assertRaises(TypeError) as cm:
             self.utils.batch_segment_pickle_plot_then_store(

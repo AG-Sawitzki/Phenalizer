@@ -1041,6 +1041,16 @@ def install_membrane_recipe(recipe, verbose=True):
     return combine_channels
 
 
+def check_segmentation_output(seg_output, tif):
+    """Stop when SPACEc's cell_segmentation failed: it prints the error and returns None instead of raising."""
+    if seg_output is None:
+        raise RuntimeError(
+            f"SPACEc segmentation of {tif} failed (its message is printed above). Common cause: the Mesmer weights "
+            f"are looked up in models/Mesmer_model/ relative to the working directory ({os.getcwd()}): start from "
+            "the project folder that holds models/Mesmer_model.")
+    return seg_output
+
+
 def installed_membrane_image():
     """{fingerprint, md5, shape} of the membrane image SPACEc built last (None before the first one)."""
     return _INSTALLED["last"]
@@ -1261,6 +1271,8 @@ def batch_segment_pickle_plot_then_store(
             resize_factor=resize_factor,
             size_cutoff=size_cutoff,
         )
+
+        check_segmentation_output(seg_output, tif)
 
         # 2) Persist current ROI result immediately as a safety checkpoint.
         out_path = os.path.join(pickle_dir, f"seg_output_{output_key}.pickle")
