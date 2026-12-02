@@ -21,7 +21,7 @@ Last updated 2026-11-26.
   absence must leave results unchanged (new options are off by default).
 - Sections: `project`, `asinh` (`cf`, cofactor 150), `tissue_extraction`, `segmentation` (named
   versions, never edited; `active`), `preprocessing`, `clustering`, `pdo` (organoid projects),
-  `annotation` (not checked yet).
+  `annotation` (not checked yet), `metadata` (the metadata.csv columns; keys are column names).
 - Order at the start of `04`: `clustering.subset` (keep cells by obs values) -> `clustering.exclude`
   (drop cells) -> `clustering.normalisation` -> cluster.
   - `normalisation.method: legacy` (also when the key is absent): X = per-region z-score from 03.1,
@@ -83,9 +83,11 @@ Last updated 2026-11-26.
 - Live metadata.csv (`phenalizer/metadata_sheet.py`): `root_path/metadata.csv` is the project's only metadata
   file from extraction on. a) 01 with `tissue_extraction.metadata_csv: true` (default false) creates it: one
   row per extracted region (region offsets), `qptiff_file, region, unique_region` (help only; 03.1 makes its
-  own and warns if it disagrees) and the empty managed columns `tissue_type, seg_category, region_type`
+  own and warns if it disagrees) and the managed columns `tissue_type, seg_model, region_type`
   (`MANAGED_COLUMNS` in metadata.py: read_metadata keeps them even when empty, so they are in
-  uns["metadata_columns"] from the start and 03.2 shows a filled value as `<empty> -> value`). Next to it
+  uns["metadata_columns"] from the start and 03.2 shows a filled value as `<empty> -> value`).
+  `seg_model` (was seg_category until 2026-12-01; an empty old column is dropped, a filled one stops) = the
+  segmenter ID for the region: a segmentation version name (e.g. mesmer_v1) or later a trained model's ID. Next to it
   `metadata_origin.json` (01 made it; separator, encoding) and `metadata_regions.csv` (box x, y, w, h per
   unique_region). A later 01 run only adds regions and missing managed columns; it maintains only a master it
   made (origin file): a hand-made metadata.csv (Pim_mainrun, test_run, KFO, ITCAIM) is never written, the
@@ -100,6 +102,25 @@ Last updated 2026-11-26.
   A clustering.subset column that is empty somewhere or missing (dropped as all-empty) stops 03.1/03.2.
   `make_metadata_template.py --check` (Excel dates or "7.0" as region, region_type values, changed
   separator/encoding of a 01-made master). Tests: `tests/test_metadata_sheet.py`.
+- Metadata columns in settings.yaml (`metadata:` section, data dictionary; absent = no checks, as before):
+  per column description, read_by, required_before (segmentation_round2 | preprocessing | clustering), allowed
+  list or `free_text: true`, example, new_rows (value 01 writes into every empty cell). seg_model takes no list:
+  its allowed values are the segmentation version names + the trained-model folders in projects/<name>/models/
+  (folder name = ID; not Mesmer_model; `settings.seg_model_source(id)`);
+  new_rows defaults to `segmentation.active`, never "default". clustering.subset/exclude values of a listed
+  column must be allowed (settings load stops). `phenalizer.metadata.validate(df, settings, stage)`: exact match
+  (case, spaces) with the nearest allowed value named, seg_model never empty, columns needed before the stage
+  filled, subset columns filled; stops with region + column + value + suggestion. Called by
+  `make_metadata_template.py --check --settings`, copy-uploads (`metadata_sheet.py merge --settings`; an upload
+  is checked for values only), 03.1 (`check_metadata_03`), 03.2 (`preview_remap` stop list, `remap_metadata`)
+  and the segmenter's model selection (`metadata.seg_models(meta, settings, regions)`; the segmenter itself is
+  not wired yet). 01 (and `metadata_sheet.py master --settings`) adds the section's columns, fills new_rows,
+  writes `metadata_columns.txt` next to metadata.csv; `prepare` copies it into README.txt (METADATA COLUMNS).
+  03.1 writes obs["seg_model_used"] from the segmentation records (`_runner/<unique_region>.done.json` of
+  tools/segment_regions.py, else the one `segmentation_<version>.yaml` of segmentation_dir_02) and lists the
+  regions where seg_model != seg_model_used ("re-segment these"); 03.2 says so when seg_model changes.
+  annotation_trial.sh uses `$SETTINGS` (conf), else projects/$PROJECT/settings.yaml, else settings.draft.yaml.
+  Tests: `tests/test_metadata_columns.py`.
 - Notebook files are written in Jupyter's own format (JSON, sorted keys, indent 1, trailing newline);
   every new cell gets an `id` (nbformat 4.5; 01 is 4.4: no ids there). Edit a notebook on one machine at a time.
 

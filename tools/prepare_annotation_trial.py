@@ -8,7 +8,8 @@
 <trial>/lists/      region list for the SLURM array (tools/hpc/ome_convert.sbatch)
 
 <TMA>_metadata.csv (worksheet): a copy of the slide's rows of --master (<root_path>/metadata.csv, written by
-notebook 01; phenalizer/metadata_sheet.py). The filled copy comes back as upload/<TMA>_metadata.csv and is
+notebook 01; phenalizer/metadata_sheet.py). What goes into its columns: metadata_columns.txt next to the master
+(written by 01 from the settings' metadata section), copied into README.txt (METADATA COLUMNS). The filled copy comes back as upload/<TMA>_metadata.csv and is
 merged into the master by annotation_trial.sh copy-uploads.
 
 Checks (stops on a mismatch): one slide matches the TMA; every region in <slide>_region_offsets.csv has its
@@ -124,7 +125,7 @@ def status(trial, stem, off):
                 missing=missing)
 
 
-def what_to_do(tag, stem, project, annotator, n_channels, colored):
+def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=None):
     """The annotator's steps (README.txt). Paths are examples on a local Windows drive."""
     local = f"D:/annotation/{tag}"
     proj = "D:/annotation/qupath"
@@ -145,7 +146,11 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored):
         "   Tears: polyline from outside the tissue to outside the tissue. All other classes: areas",
         "   (brush, wand, polygon). Save often (Ctrl+S; QuPath saves per image).",
         f"4. Fill {tag}_metadata.csv for the regions you annotated; keep the name {tag}_metadata.csv",
-        "   Columns: tissue_type, seg_category, region_type (data or control); leave a cell empty if unsure.",
+        ("   What goes into each column, and the allowed values: METADATA COLUMNS at the end of this file."
+         if dictionary else
+         "   Columns: tissue_type, seg_model, region_type (data, control or excluded)."),
+        "   Write allowed values exactly as listed (case and spaces count); leave a cell empty if unsure.",
+        "   seg_model is filled in already (the segmentation model of the region): change it only if we ask you to.",
         "   Do not change qptiff_file, region, unique_region. Your own extra columns are welcome. Excel is fine.",
         "   Values already filled in were entered before: correct one only by telling us (an upload never",
         "   overwrites a filled value; a different value is reported to us as a conflict).",
@@ -166,7 +171,7 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored):
     ]
 
 
-def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored):
+def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored, dictionary=None):
     g = 2 ** 30
     lines = [
         f"QuPath annotation {tag}  ({stem}), project {project}",
@@ -182,7 +187,7 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
     if st["ome_bytes"]:
         lines += [f"Download size: {st['ome_bytes'] / g:.1f} GiB for the {st['done']} images "
                   f"(+ {st['other_bytes'] / 2**20:.1f} MiB other files). Status: {st['done']}/{st['n']} converted and verified.", ""]
-    lines += what_to_do(tag, stem, project, annotator, n_channels, colored)
+    lines += what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary)
     lines += [
         "WHAT IS WHERE",
         "=============",
@@ -212,6 +217,8 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
         lines += ["  Other channels there are fine. Do not read that patch as 'no signal' in that channel.", ""]
     else:
         lines += ["Damaged tiles: none logged.", ""]
+    if dictionary:
+        lines += ["METADATA COLUMNS (" + f"{tag}_metadata.csv" + ")", "================", dictionary.rstrip("\n"), ""]
     lines += ["Checks: " + "; ".join(notes)]
     return "\n".join(lines) + "\n"
 
@@ -259,6 +266,14 @@ def main():
     notes.append(tnote)
     notes.append(order_note)
     dl, up, lists = (os.path.join(args.trial, d) for d in ("download", "upload", "lists"))
+    dict_path = os.path.join(os.path.dirname(os.path.abspath(args.master)), mmt.DICTIONARY_NAME)
+    dictionary = None
+    if os.path.isfile(dict_path):
+        with open(dict_path, encoding="utf-8") as f:
+            dictionary = f.read()
+        notes.append(f"column descriptions from {mmt.DICTIONARY_NAME} (in README.txt)")
+    else:
+        notes.append(f"no {mmt.DICTIONARY_NAME} next to the master (settings without a metadata section)")
 
     if args.action == "prepare":
         for d in (dl, up, lists, os.path.join(dl, stem)):
@@ -290,7 +305,7 @@ def main():
     st = status(args.trial, stem, off)
     with open(os.path.join(dl, "README.txt"), "w") as f:
         f.write(readme(args.tma, stem, args.trial, off, tiles, notes, st, args.archive, args.project, args.annotator,
-                       len(channels), colored))
+                       len(channels), colored, dictionary))
     for n in notes:
         print("check:", n)
     if len(tiles):

@@ -59,8 +59,16 @@
   to work at once (`annotation_trial.sh copy-uploads TMA5`).
 - Move the down/upload folders to cephfs-2 once the .temp files are gone there: change `TRIAL_BASE` in
   `tools/hpc/annotation_trial.conf` (the only place the paths are set).
-- Metadata template columns (2026-11-30): tissue_type, seg_category, region_type (data | control); biological
-  columns are added by the annotator. `make_metadata_template.py --check` validates a filled file.
+- Metadata columns (2026-12-01, feature/metadata-columns): tissue_type (TopGut: duodenum | tonsil | stomach),
+  seg_model (was seg_category: the segmenter ID, round 1 mesmer_v1), region_type (data | control | excluded);
+  dictionary in settings.yaml `metadata:`, checked by `phenalizer.metadata.validate`. Biological columns are
+  added by the annotator (unchecked until they get an entry in the section). Open:
+  * the segmenter reads seg_model per region (`metadata.seg_models`): tools/segment_regions.py
+    (feature/parallel-segmentation) still segments every region with `segmentation.active`;
+  * trained models: one folder per model in projects/<name>/models/<ID>/ (next to Mesmer_model/; the folder
+    name is the seg_model ID, `settings.seg_model_source`). What the folder must contain: segmentation chat;
+  * round-1 version is `mesmer_v1` in the draft and on project/TopGut_mainrun (renamed from v1, eda9334);
+  * 04 does not call validate (stage clustering) yet: only the subset rule of 03.1/03.2 guards it.
 - Live metadata.csv (2026-12-01, branch feature/metadata-live, replaces the template of feature/metadata-flow;
   see CLAUDE.md). TopGut, once merged: `bash tools/hpc/annotation_trial.sh metadata` creates
   `TopGut_PCF_analysis/metadata.csv` (438 regions) + origin + regions sidecar, then delete the old

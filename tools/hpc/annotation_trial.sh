@@ -11,12 +11,14 @@
 #                                                            into $PROJECT_ROOT/metadata.csv (backup + report)
 #
 # Paths: tools/hpc/annotation_trial.conf (the only place). Trial folder: $TRIAL_BASE/<TMA>/.
+# Settings (metadata section: columns, allowed values, seg_model): $SETTINGS from the conf, else
+# projects/$PROJECT/settings.yaml, else its settings.draft.yaml; metadata, prepare and copy-uploads use it.
 set -euo pipefail
 WT=$(cd "$(dirname "$0")/../.." && pwd)
 # ANNOTATION_TRIAL_CONF: another conf file (for a test outside the HPC); default the one next to this script
 source "${ANNOTATION_TRIAL_CONF:-$WT/tools/hpc/annotation_trial.conf}"
 cmd=${1:-}; tma=${2:-}
-[ -n "$cmd" ] || { sed -n 2,13p "$0"; exit 1; }
+[ -n "$cmd" ] || { sed -n 2,15p "$0"; exit 1; }
 if [ "$cmd" != metadata ]; then
     [[ "$tma" =~ ^[A-Za-z0-9-]+$ ]] || { echo "ERROR: give the slide tag (the slide whose name contains _<tag>_), e.g. TMA5"; exit 1; }
     TRIAL=$TRIAL_BASE/$tma
@@ -24,6 +26,12 @@ fi
 if [ -n "${ENV_ACTIVATE:-}" ]; then set +u; source "$ENV_ACTIVATE" spacec; set -u; fi
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 PROJECT=${PROJECT:-TopGut_PCF_analysis}; ANNOTATOR=${ANNOTATOR:-}; PROJECT_ROOT=${PROJECT_ROOT:-${TOPGUT_ROOT:-}}
+if [ -z "${SETTINGS:-}" ]; then
+    for f in "$WT/projects/$PROJECT/settings.yaml" "$WT/projects/$PROJECT/settings.draft.yaml"; do
+        [ -f "$f" ] && { SETTINGS=$f; break; }
+    done
+fi
+SETTINGS_ARGS=(); [ -n "${SETTINGS:-}" ] && SETTINGS_ARGS=(--settings "$SETTINGS")
 COLORS=$WT/projects/$PROJECT/channel_colors.csv
 COLOR_ARGS=(); [ -f "$COLORS" ] && COLOR_ARGS=(--colors "$COLORS")
 echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); phenalizer from $(python -c 'import phenalizer,os;print(os.path.dirname(phenalizer.__file__))')"
@@ -36,7 +44,8 @@ OME=(python "$WT/tools/region_to_ome.py" --crops "$CROPS_DIR" --qptiff-dir "$QPT
 case $cmd in
 metadata)
     [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf"; exit 1; }
-    python "$WT/tools/metadata_sheet.py" master --crops "$CROPS_DIR" --root "$PROJECT_ROOT" ;;
+    echo "settings: ${SETTINGS:-(none: no metadata checks)}"
+    python "$WT/tools/metadata_sheet.py" master --crops "$CROPS_DIR" --root "$PROJECT_ROOT" "${SETTINGS_ARGS[@]}" ;;
 prepare)
     [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf"; exit 1; }
     "${PREP[@]}" prepare "${COMMON[@]}" --master "$PROJECT_ROOT/metadata.csv" ;;
@@ -82,11 +91,11 @@ copy-uploads)
     if [ -f "$sheet" ]; then
         [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf: not merged"; exit 1; }
         python "$WT/tools/metadata_sheet.py" merge --tma "$tma" --crops "$CROPS_DIR" --upload "$sheet" \
-            --root "$PROJECT_ROOT" | tee -a "$DEST/copy_log.txt"
+            --root "$PROJECT_ROOT" "${SETTINGS_ARGS[@]}" | tee -a "$DEST/copy_log.txt"
         exit "${PIPESTATUS[0]}"
     else
         echo "no upload/${tma}_metadata.csv: metadata.csv not touched"
     fi ;;
 *)
-    echo "ERROR: unknown command $cmd"; sed -n 2,13p "$0"; exit 1 ;;
+    echo "ERROR: unknown command $cmd"; sed -n 2,15p "$0"; exit 1 ;;
 esac

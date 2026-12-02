@@ -72,3 +72,57 @@ tissue_extraction:
       lower_cutoff: 0.002
       upper_cutoff: 0.03
       regions: "1-35"    # all regions of the v2 detection (2026-11-26), fragments checked later
+
+# ---------------------------------------------------------------- 02 segmentation
+# Round 1 = the last tuned membrane set of the project's own 02.1 (= mesmer_v1 in settings.yaml of
+# project/TopGut_mainrun): the segmenter ID that metadata.csv's seg_model column names. Versions are never edited;
+# a new set is a new version. Trained models: one folder each in models/ (folder name = seg_model ID).
+segmentation:
+  nuclei_channel: DAPI
+  diameter: null             # Mesmer default: estimated by the model
+  preview_region: null       # region for the membrane preview in 02.1; null = the first region TIFF
+  active: mesmer_v1
+  versions:
+    mesmer_v1:
+      note: "round 1: last tuned set of the project's own 02.1 (20261012, tuned on TMA2 reg030 of the old numbering)"
+      global_threshold: [0.5, 0.990]
+      membrane:                 # channel: [low percentile, high percentile, weight]
+        CD45: [80, 99.998, 1.1]
+        E-cadherin: [80, 99.998, 1.6]
+        Caveolin: [90, 99.9998, 0.2]
+        CD147: [65, 99.99, 0.6]
+        CD31: [50, 99.9995, 0.4]
+        CD11b: [40, 99.9995, 1.2]
+        CD11c: [50, 99.999, 1.4]
+        CD56: [30, 99.9991, 0.5]
+        Pan-Cytokeratin: [40, 99.9995, 0.1]
+        SMA: [50, 99.996, 1.2]
+        Vimentin: [50, 99.996, 0.8]
+
+# ---------------------------------------------------------------- metadata.csv columns (data dictionary)
+# Checked in 01 (warnings), make_metadata_template.py --check, copy-uploads (before merging), 03.1, 03.2 and the
+# segmenter's model selection; written as metadata_columns.txt next to metadata.csv (and into the annotators'
+# README.txt). Values must match exactly (case, spaces). Biological columns (patient, condition, ...) are added
+# here once their values are fixed; until then an annotator's extra column is kept unchecked.
+metadata:
+  tissue_type:
+    description: tissue of the punch
+    read_by: [04 clustering.subset / exclude, plots and tables by tissue]
+    required_before: clustering
+    allowed: [duodenum, tonsil, stomach]
+    example: duodenum
+  seg_model:
+    description: >-
+      segmenter ID to use for this region: a segmentation version of settings.yaml (round 1: mesmer_v1) or,
+      later, a trained model = a folder in projects/TopGut_PCF_analysis/models/ (e.g. seg_epith_v001). What really segmented the cells is obs seg_model_used;
+      03.1 and 03.2 list the regions where the two differ (re-segment these)
+    read_by: [segmenter (model per region), 03.1 / 03.2 (seg_model vs seg_model_used)]
+    required_before: segmentation_round2
+    new_rows: mesmer_v1     # notebook 01 writes it into every row whose seg_model is empty
+    example: mesmer_v1
+  region_type:
+    description: "data = a punch for the analysis, control = a control punch, excluded = left out (damaged, fragment, no tissue)"
+    read_by: [04 clustering.exclude, statistics (controls apart)]
+    required_before: clustering
+    allowed: [data, control, excluded]
+    example: data

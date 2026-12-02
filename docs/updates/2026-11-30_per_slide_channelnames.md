@@ -62,7 +62,7 @@ Branch **`feature/annotation-trial-tma5`** (pushed up to 1ca917f; c61fcdc local,
    * A test_run check is not needed for either (the 02-04 code is untouched). The notebook 00 copy in test_run changed, but 00 is not part of the comparison.
 2. **Channel consumers** 01 / 02.1 / 03.1 per slide (section 1): its own branch, with the full test_run check.
 3. **Existing TopGut results:** which channelnames.txt was used per run, then fix TMA1/TMA2.
-4. **Metadata columns:** the final list (template proposal: tissue_type, patient_id, condition, seg_category, notes).
+4. **Metadata columns:** the final list (template proposal: tissue_type, patient_id, condition, seg_category, notes). Decided 2026-12-01: tissue_type, seg_model (replaces seg_category), region_type; see 2026-12-01_metadata_columns.md.
 5. **ITCAIM:** HPC paths, extraction state (v2 with region_map), colour table, then a conf for Juliette.
 6. **Trial folder to cephfs-2** once the .temp files are gone: `TRIAL_BASE` in the conf (one line).
 7. **Open from earlier:**
