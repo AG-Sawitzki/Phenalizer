@@ -64,8 +64,9 @@ def _check_offsets(ctx, picked):
 
 
 # --------------------------------------------------------------------------------------------- list
-def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=True, verbose=True):
-    """The regions to segment with their seg_model and state; writes the region list ``out`` (crop file names).
+def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=True, verbose=True, out_all=None):
+    """The regions to segment with their seg_model and state; writes the region list ``out`` (crop file names;
+    with ``todo`` only those not up to date) and ``out_all`` (every selected region, for status).
     Also writes segmentation_<version>.yaml + settings copy for every version used. Returns a DataFrame."""
     import pandas as pd
     from phenalizer import segmentation, segstate
@@ -80,9 +81,11 @@ def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=Tr
                             todo=s.state != segstate.UP_TO_DATE, reasons="; ".join(s.reasons))
                        for t, s in zip(picked, sts)])
     chosen = df[df.todo] if todo else df
-    if out:
-        with open(out, "w") as fh:
-            fh.write("".join(t + "\n" for t in chosen.tif))
+    for path, table in ((out, chosen), (out_all, df)):
+        if path:
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("".join(t + "\n" for t in table.tif))
     if verbose:
         print(f"{len(chosen)} regions{' -> ' + str(out) if out else ''} ({segstate.summary(sts)})"
               f"{' [--todo: up-to-date ones left out]' if todo else ''}")
@@ -279,6 +282,7 @@ def main():
     a.add_argument("--slides", nargs="+", help="slide tags, e.g. TMA2 TMA5 (default: all slides in settings.yaml)")
     a.add_argument("--regions", nargs="+", help="unique_region names (default: all crops of the slides)")
     a.add_argument("--todo", action="store_true", help="leave out regions that are up to date")
+    a.add_argument("--out-all", help="also write every selected region here (for status)")
     b = sub.add_parser("run", help="segment one region (if not up to date)")
     b.add_argument("--region-list")
     b.add_argument("--task-id", type=int, default=int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)))
@@ -301,7 +305,7 @@ def main():
     from phenalizer.segstate import SegStateError
     try:
         if args.cmd == "list":
-            list_regions(context(), args.out, args.slides, args.regions, args.todo)
+            list_regions(context(), args.out, args.slides, args.regions, args.todo, out_all=args.out_all)
         elif args.cmd == "run":
             if args.region:
                 tif = _tif_arg(args.region)
