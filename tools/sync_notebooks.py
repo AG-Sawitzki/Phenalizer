@@ -12,6 +12,8 @@ Usage (from anywhere inside the repository)
 
 Only notebooks listed in CONVERTED are copied, and only into projects that have a
 settings.yaml. Projects without settings.yaml still use their own older notebooks.
+A notebook listed in ONLY_FOR goes only into the projects named there (the others keep
+their own copy, which syncing would overwrite).
 """
 import shutil
 import sys
@@ -22,10 +24,17 @@ CONVERTED = [
     "00_setup_channelnames.ipynb",
     "01_tissue_extractor.ipynb",
     "02.1_cell_segmentation_Mesmer.ipynb",
+    "02.2_cell_segmentation_Mesmer.ipynb",
     "03.1_preprocessing.ipynb",
     "03.2_update_metadata.ipynb",
     "04_clustering.ipynb",
 ]
+
+# Notebooks copied only into these projects (Matthias, 2026-12-02: 02.2 = the runner's front end, only for the
+# converted projects; TopGut_Secondments_Pim, KFO_project7, ITCAIM keep their own 02.2).
+ONLY_FOR = {
+    "02.2_cell_segmentation_Mesmer.ipynb": ("test_run", "TopGut_PCF_analysis"),
+}
 
 
 def main(argv):
@@ -39,6 +48,8 @@ def main(argv):
             print(f"skip   {project.name}: no settings.yaml yet")
             continue
         for name in CONVERTED:
+            if name in ONLY_FOR and project.name not in ONLY_FOR[name]:
+                continue
             source, target = masters / name, project / name
             same = target.exists() and target.read_bytes() == source.read_bytes()
             if same:
