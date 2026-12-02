@@ -16,7 +16,10 @@ Empty values: they are listed (``check_empty_values``). The run stops only when 
 used by ``clustering.subset`` is empty somewhere, because 04 would silently leave those
 cells out.
 """
+import difflib
+import glob
 import hashlib
+import json
 import os
 import shutil
 import warnings
@@ -26,8 +29,19 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import yaml
 
 KEYS = ("qptiff_file", "region")
+# Columns kept by read_metadata even when empty in every row: notebook 01 writes them empty into a new
+# metadata.csv (phenalizer/metadata_sheet.py). Kept, they are in uns["metadata_columns"] from the start, so a
+# value filled in later shows in 03.2 as a change "<empty> -> value", and an empty one used by
+# clustering.subset stops 03.1/03.2 instead of vanishing.
+# seg_model: the segmenter ID to use for the region (a segmentation version of settings.yaml, e.g. mesmer_v1, or a
+# trained model's ID); what really segmented it is obs["seg_model_used"] (segmentation records, 03.1).
+MANAGED_COLUMNS = ("tissue_type", "seg_model", "region_type")
+SEG_MODEL, SEG_MODEL_USED = "seg_model", "seg_model_used"
+METADATA_STAGES = ("segmentation_round2", "preprocessing", "clustering")   # required_before, in pipeline order
+RUNNER_DIR = "_runner"         # tools/segment_regions.py: <segmentation_dir_02>/_runner/<unique_region>.done.json
 EMPTY = "<empty>"
 PREPROCESSED_H5AD = "03_Metadata-mapped_pre-processed.h5ad"
 CLUSTER_PREFIXES = ("flowSOM", "leiden", "louvain")
@@ -46,20 +60,29 @@ def _clean_columns(df):
         .str.strip()
     )
     df = df.loc[:, ~df.columns.str.match(r"^Unnamed:\s*\d+$", na=False)]
-    df = df.dropna(axis=1, how="all")
-    return df
+    empty = [c for c in df.columns if df[c].isna().all() and c not in MANAGED_COLUMNS]
+    return df.drop(columns=empty)
+
+
+def _read_csv(path, sep=","):
+    """pd.read_csv in UTF-8 (BOM stripped from the names later), else cp1252 (Excel's plain 'CSV')."""
+    try:
+        return pd.read_csv(path, sep=sep)
+    except UnicodeDecodeError:
+        return pd.read_csv(path, sep=sep, encoding="cp1252")
 
 
 def read_metadata(path):
     """Read metadata.csv (comma or semicolon separated) and add ``unique_region``.
 
-    Columns: BOM and spaces stripped from the names, empty and 'Unnamed' columns dropped.
+    Columns: BOM and spaces stripped from the names, 'Unnamed' columns and columns empty in every row
+    dropped, except MANAGED_COLUMNS (kept empty). UTF-8 with or without BOM, or cp1252.
     ``qptiff_file`` is stripped, ``region`` becomes a 3-digit string ("7" -> "007") and
     ``unique_region`` = qptiff_file + "_reg" + region. Reading a table cleaned this way
     once more gives the same table.
     """
-    meta_comma = _clean_columns(pd.read_csv(path))
-    meta_semicolon = _clean_columns(pd.read_csv(path, sep=";"))
+    meta_comma = _clean_columns(_read_csv(path))
+    meta_semicolon = _clean_columns(_read_csv(path, sep=";"))
     required = set(KEYS)
     if required.issubset(meta_comma.columns):
         print("Loaded metadata as comma-separated CSV.")
@@ -82,7 +105,15 @@ def read_metadata(path):
             "metadata.csv has non-numeric region values. Bad rows:\n" + bad.to_string(index=False)
         )
     meta["region"] = region_num.astype(int).map(lambda x: f"{x:03d}")
-    meta["unique_region"] = (meta["qptiff_file"] + "_reg" + meta["region"]).astype(str).str.strip()
+    made = (meta["qptiff_file"] + "_reg" + meta["region"]).astype(str).str.strip()
+    if "unique_region" in meta.columns:   # in the file only as a help: never used for the join
+        given = meta["unique_region"].astype(str).str.strip()
+        bad = (given != made) & meta["unique_region"].notna() & (given != "")
+        if bad.any():
+            print(f"*** WARNING: {int(bad.sum())} row(s) have a unique_region that is not qptiff_file + _reg + region "
+                  f"(a hand-edit error?); qptiff_file + region are used: "
+                  f"{list(zip(given[bad], made[bad]))[:5]}")
+    meta["unique_region"] = made
     return meta
 
 
@@ -185,14 +216,32 @@ def _subset_columns(settings=None, adata=None):
     return cols
 
 
+def missing_subset_columns(settings=None, adata=None, columns=None):
+    """clustering.subset columns (settings.yaml, and those recorded in ``adata``) that are not in
+    ``columns`` (default: adata.obs). Empty list if there is nothing to check against."""
+    if columns is None:
+        if adata is None:
+            return []
+        columns = adata.obs.columns
+    return sorted(c for c in _subset_columns(settings, adata) if c not in set(columns))
+
+
 def check_empty_values(adata=None, settings=None, table=None, metadata_columns=None, empty=None):
     """List regions with empty metadata values; stop if a clustering.subset column is empty.
 
     Give either ``adata`` (its region table is used) or ``empty`` ({region: [columns]}).
     Returns {region: [columns]}. Raises MetadataError when a column used by
     ``clustering.subset`` (from ``settings`` or recorded in the file) is empty in any region,
-    because 04 would leave those cells out without a message.
+    because 04 would leave those cells out without a message, or when such a column is not in
+    ``adata.obs`` at all (e.g. dropped by read_metadata because it was empty in every row).
     """
+    missing = missing_subset_columns(settings, adata)
+    if missing:
+        raise MetadataError(
+            f"Column(s) {missing} are used by clustering.subset but are not in the data (not in metadata.csv, "
+            "or empty in every row and therefore dropped). 04 could not select its cells. Add and fill them in "
+            "metadata.csv, then re-map with notebook 03.2 (or tools/remap_metadata.py)."
+        )
     if empty is None:
         if metadata_columns is None:
             metadata_columns = list(adata.uns.get("metadata_columns", []))
@@ -217,6 +266,177 @@ def check_empty_values(adata=None, settings=None, table=None, metadata_columns=N
             "(or tools/remap_metadata.py); 03.1 does not need to run again."
         )
     return empty
+
+
+# ---------------------------------------------------------------------------------- data dictionary
+def metadata_spec(settings):
+    """The metadata section of ``settings`` ({} without one, or for a plain dict / None: no checks)."""
+    get = getattr(settings, "metadata_spec", None)
+    return get() if callable(get) else {}
+
+
+def _is_empty(v):
+    return v is None or (not isinstance(v, str) and pd.isna(v)) or str(v).strip() == ""
+
+
+def _row_names(df):
+    """unique_region of every row (from qptiff_file + region; 'row N' where that fails)."""
+    q = df["qptiff_file"].astype(str).str.strip() if "qptiff_file" in df.columns else pd.Series([""] * len(df))
+    r = pd.to_numeric(df["region"].astype(str).str.strip(), errors="coerce") if "region" in df.columns \
+        else pd.Series([np.nan] * len(df))
+    return [f"{a}_reg{int(b):03d}" if a and not pd.isna(b) else f"row {i + 2}"
+            for i, (a, b) in enumerate(zip(q, r))]
+
+
+def nearest(value, allowed):
+    """The allowed value closest to ``value``: same apart from case/spaces first, else the most similar one."""
+    v = str(value).strip().lower()
+    for a in allowed:
+        if a.strip().lower() == v:
+            return a
+    hit = difflib.get_close_matches(v, [a.lower() for a in allowed], n=1, cutoff=0.0)
+    return next(a for a in allowed if a.lower() == hit[0]) if hit else None
+
+
+def _stage_reached(required, stage):
+    return required is not None and stage is not None and METADATA_STAGES.index(required) <= METADATA_STAGES.index(stage)
+
+
+def validation_problems(df, settings, stage=None, partial=False):
+    """Problems of a metadata table against the settings' metadata section; [] without a section (no checks).
+
+    Each problem names the region, column, value and a suggestion:
+    * a non-empty value outside a column's allowed list (exact match: case and spaces count), with the nearest
+      allowed value; seg_model's allowed values are the segmentation versions (Settings.metadata_spec);
+    * seg_model missing or empty (every region needs its segmenter ID);
+    * with ``stage`` (segmentation_round2 | preprocessing | clustering): a column whose required_before is that
+      stage or an earlier one that is missing or empty; at preprocessing/clustering also a clustering.subset
+      column that is missing or empty somewhere (04 would leave those cells out).
+    Free-text columns pass with any value. ``partial`` (a worksheet to merge: empty cells never change the
+    master): only the values are checked, not missing columns or empty cells."""
+    spec = metadata_spec(settings)
+    if not spec:
+        return []
+    names = _row_names(df)
+    problems = []
+    for col, sp in spec.items():
+        allowed = sp["allowed"]
+        if col not in df.columns:
+            if partial:
+                continue
+            if col == SEG_MODEL or _stage_reached(sp["required_before"], stage):
+                need = "every region needs its segmenter ID" if col == SEG_MODEL else f"needed before {sp['required_before']}"
+                problems.append(f"column {col} is missing ({need}; e.g. {sp.get('new_rows') or sp.get('example') or ''})")
+            continue
+        for name, v in zip(names, df[col]):
+            if _is_empty(v):
+                if col == SEG_MODEL and not partial:
+                    problems.append(f"{name}: {col} is empty -> fill in a segmenter ID, e.g. {sp.get('new_rows')!r} "
+                                    f"(allowed: {', '.join(allowed)})")
+                continue
+            if allowed is not None and str(v) not in allowed:
+                problems.append(f"{name}: {col} = {str(v)!r} is not allowed -> did you mean {nearest(v, allowed)!r}? "
+                                f"(allowed: {', '.join(allowed)}; exact spelling, case and spaces count)")
+        if col != SEG_MODEL and _stage_reached(sp["required_before"], stage):
+            empty = [n for n, v in zip(names, df[col]) if _is_empty(v)]
+            if empty:
+                problems.append(f"column {col} is empty in {len(empty)} region(s) but needed before "
+                                f"{sp['required_before']}: {empty[:10]}{' ...' if len(empty) > 10 else ''}")
+    if stage in ("preprocessing", "clustering"):
+        for col in settings["clustering"]["subset"]:
+            if col not in df.columns:
+                problems.append(f"column {col} is used by clustering.subset but is not in the metadata: add and fill it")
+            else:
+                empty = [n for n, v in zip(names, df[col]) if _is_empty(v)]
+                if empty and not _stage_reached(spec.get(col, {}).get("required_before"), stage):
+                    problems.append(f"column {col} is used by clustering.subset but empty in {len(empty)} region(s): "
+                                    f"{empty[:10]}{' ...' if len(empty) > 10 else ''}")
+    return problems
+
+
+def validate(df, settings, stage=None, source="metadata", partial=False):
+    """Stop (MetadataError) if ``df`` breaks the settings' metadata section (see validation_problems).
+    No metadata section in settings.yaml: no checks. Returns ``df``."""
+    problems = validation_problems(df, settings, stage, partial)
+    if problems:
+        shown = problems[:40]
+        more = f"\n  ... and {len(problems) - 40} more" if len(problems) > 40 else ""
+        raise MetadataError(f"{source}: {len(problems)} problem(s) against the metadata section of "
+                            f"{getattr(settings, 'path', 'settings.yaml')}:\n  " + "\n  ".join(shown) + more)
+    return df
+
+
+def seg_models(meta, settings, regions=None):
+    """{unique_region: seg_model} for the segmenter's model selection, validated first (allowed IDs, none empty).
+    ``regions``: the regions to be segmented; each must have a metadata row. ``meta``: path or read_metadata table."""
+    meta = _as_table(meta)
+    validate(meta, settings, stage="segmentation_round2", source="seg_model")
+    by = dict(zip(meta["unique_region"], meta[SEG_MODEL].astype(str).str.strip()))
+    if regions is not None:
+        lacking = [r for r in regions if r not in by]
+        if lacking:
+            raise MetadataError(f"seg_model: {len(lacking)} region(s) to segment have no row in metadata.csv: "
+                                f"{lacking[:10]}")
+        by = {r: by[r] for r in regions}
+    return by
+
+
+def segmentation_used(segmentation_dir, regions):
+    """{unique_region: segmentation version that made its masks} from the segmentation records:
+    <segmentation_dir>/_runner/<unique_region>.done.json (tools/segment_regions.py), else the one
+    segmentation_<version>.yaml of the folder (notebook 02.1) for every region; "" where it is not known
+    (no record, or several versions' records and no per-region one)."""
+    folder = str(segmentation_dir)
+    records = sorted(glob.glob(os.path.join(glob.escape(folder), "segmentation_*.yaml")))
+    versions = []
+    for p in records:
+        with open(p) as f:
+            v = (yaml.safe_load(f) or {}).get("segmentation_version")
+        if v:
+            versions.append(str(v))
+    folder_version = versions[0] if len(set(versions)) == 1 else ""
+    out = {}
+    for r in regions:
+        done = os.path.join(folder, RUNNER_DIR, f"{r}.done.json")
+        if os.path.exists(done):
+            with open(done) as f:
+                out[r] = str(json.load(f).get("segmentation_version") or "")
+        else:
+            out[r] = folder_version
+    return out
+
+
+def resegment_list(adata, verbose=True):
+    """Regions whose seg_model (metadata) differs from seg_model_used (what segmented them): re-segment these.
+    [] if either column is missing. Returns [(unique_region, seg_model, seg_model_used)]."""
+    obs = adata.obs
+    if SEG_MODEL not in obs.columns or SEG_MODEL_USED not in obs.columns:
+        return []
+    t = obs[["unique_region", SEG_MODEL, SEG_MODEL_USED]].astype(str).drop_duplicates("unique_region")
+    t = t.replace({"nan": ""})
+    rows = [(r, a, b) for r, a, b in t.itertuples(index=False) if a.strip() != b.strip()]
+    if verbose:
+        if rows:
+            print(f"*** {len(rows)} region(s) were segmented with another model than their seg_model: "
+                  "re-segment these:")
+            for r, a, b in sorted(rows):
+                print(f"    {r}: seg_model {a or EMPTY}, segmented with {b or '<unknown>'}")
+        else:
+            print("seg_model = seg_model_used in every region.")
+    return sorted(rows)
+
+
+def check_metadata_03(adata, meta, settings, segmentation_dir=None):
+    """03.1's metadata checks when settings.yaml has a metadata section (otherwise nothing is done):
+    validate the table (stage preprocessing), write obs["seg_model_used"] from the segmentation records
+    of ``segmentation_dir``, list the regions to re-segment. Returns that list (or None without a section)."""
+    if not metadata_spec(settings):
+        return None
+    validate(meta, settings, stage="preprocessing", source="metadata.csv")
+    if segmentation_dir is not None:
+        used = segmentation_used(segmentation_dir, sorted(set(adata.obs["unique_region"].astype(str))))
+        adata.obs[SEG_MODEL_USED] = adata.obs["unique_region"].astype(str).map(used).astype(str)
+    return resegment_list(adata)
 
 
 def save_metadata_copy(path, folder, name):
@@ -473,16 +693,54 @@ def preview_remap(adata, path, settings=None):
         else:
             print(f"\n*** WARNING: changed column(s) used by the clustering: {conflicts}\n"
                   "    After re-mapping, rerun 04 (its results from the old metadata are out of date).")
+    lost = _subset_columns_lost(settings, adata, diff)
+    if lost:
+        stop.append(f"clustering.subset column(s) {lost} not in the metadata file (or empty in every row); "
+                    "add and fill them")
     subset_cols = _subset_columns(settings, adata if clustered else None)
     blocking = {r: [c for c in cols if c in subset_cols] for r, cols in diff.empty_after.items()}
     blocking = {r: cols for r, cols in blocking.items() if cols}
     if blocking:
         stop.append(f"clustering.subset column(s) empty after re-mapping: {blocking}; fill them in the metadata file")
+    if metadata_spec(settings):
+        problems = validation_problems(meta, settings, stage="preprocessing")
+        if problems:
+            stop.append(f"{len(problems)} value(s) break the metadata section of settings.yaml:\n        "
+                        + "\n        ".join(problems[:40]))
+        _report_seg_model_change(adata, diff, meta)
     if stop:
         print("\n*** Applying would STOP:\n" + "\n".join(f"    - {s}" for s in stop))
     elif diff.has_changes:
         print("\nApplying is possible.")
     return diff, stop
+
+
+def _report_seg_model_change(adata, diff, meta):
+    """Print the seg_model changes of a re-mapping and the regions whose new seg_model is not what segmented them."""
+    ch = diff.changes[diff.changes["column"] == SEG_MODEL]
+    if len(ch):
+        print(f"\n*** seg_model changes in {len(ch)} region(s): their cells were segmented with the old model, "
+              "the new value asks for another segmentation:")
+        for _, r in ch.iterrows():
+            print(f"    {r['unique_region']}: {r['old']} -> {r['new']}")
+    if SEG_MODEL_USED in adata.obs.columns and SEG_MODEL in meta.columns:
+        used = adata.obs[["unique_region", SEG_MODEL_USED]].astype(str).drop_duplicates("unique_region")
+        new = dict(zip(meta["unique_region"], meta[SEG_MODEL].astype(str).str.strip()))
+        todo = [(r, new.get(r, ""), u) for r, u in used.itertuples(index=False) if new.get(r, "") != u.strip()]
+        if todo:
+            print(f"\n*** after re-mapping, {len(todo)} region(s) have a seg_model other than the model that "
+                  "segmented them (seg_model_used): re-segment these:")
+            for r, a, b in sorted(todo):
+                print(f"    {r}: seg_model {a or EMPTY}, segmented with {b or '<unknown>'}")
+
+
+def _subset_columns_lost(settings, adata, diff):
+    """clustering.subset columns that the new metadata file does not have and that would not be in obs
+    after re-mapping (a metadata column removed from the file, or a column that is in neither)."""
+    subset = _subset_columns(settings, adata if is_clustered(adata) else None)
+    have = set(diff.metadata_columns) | set(KEYS) | {"unique_region"}
+    old_meta = set(adata.uns.get("metadata_columns", []))
+    return sorted(c for c in subset if c not in have and (c in old_meta or c not in adata.obs.columns))
 
 
 def _md5(path):
@@ -520,8 +778,16 @@ def remap_metadata(adata, path, settings=None, verbose=True):
             f"depends on: {conflicts}. Not re-mapped: rerun 04 from the re-mapped 03.1 output "
             "(03.2 on 03_Metadata-mapped_pre-processed.h5ad, then 04)."
         )
+    lost = _subset_columns_lost(settings, adata, diff)
+    if lost:
+        raise MetadataError(
+            f"Column(s) {lost} are used by clustering.subset but are not in {path} (or empty in every row). "
+            "Not re-mapped: add and fill them."
+        )
     if diff.empty_after:
         check_empty_values(adata if clustered else None, settings, empty=diff.empty_after)
+    if metadata_spec(settings):
+        validate(meta, settings, stage="preprocessing", source=path)
     if conflicts:
         msg = (f"Changed column(s) used by the clustering: {conflicts}. "
                "The 04 results made from the old metadata are out of date: rerun 04.")
@@ -549,6 +815,8 @@ def remap_metadata(adata, path, settings=None, verbose=True):
     if verbose:
         print("Metadata re-mapped:", "no changes." if not diff.has_changes
               else f"{len(diff.changes)} changed value(s) in columns {diff.changed_columns}.")
+        if metadata_spec(settings):
+            resegment_list(adata)
 
     log = dict(adata.uns.get("metadata_remap", {}))
     entry = {
