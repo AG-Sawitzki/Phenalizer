@@ -100,14 +100,15 @@ def plan(ctx, tifs):
     return by, recipes
 
 
-def segment_regions(ctx, tifs, runner, previews=True, force=False, verbose=True):
+def segment_regions(ctx, tifs, runner, previews=True, force=False, verbose=True, write_records=True):
     """Segment the regions that are missing or out of date (all of ``tifs`` with ``force``), one after the other
-    in this process. Writes segmentation_<version>.yaml + settings copy for every version used. Stops at the first
+    in this process. Writes segmentation_<version>.yaml + settings copy for every version used (not with
+    ``write_records=False``: a SLURM task, where ``list`` wrote them once, not every task at once). Stops at the first
     failure (that region gets <unique_region>.failed.json; its old set, if any, is kept but not up to date).
     Returns {unique_region: "done" | "skipped"}."""
     by, recipes = plan(ctx, tifs)
     apply_thread_env()
-    for p in segstate.write_version_records(ctx, [r["version"] for r in recipes.values()]):
+    for p in (segstate.write_version_records(ctx, [r["version"] for r in recipes.values()]) if write_records else []):
         if verbose:
             print("record:", p)
     fn = _segment_fn(ctx, previews)

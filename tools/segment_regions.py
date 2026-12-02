@@ -125,7 +125,7 @@ def run_one(tif, runner="segment_regions"):
     from phenalizer import segmentation, segstate
     if not os.path.exists(os.path.join(ctx.crop_dir, tif)):
         raise RunnerError(f"no crop {tif} in {ctx.crop_dir}")
-    res = segmentation.segment_regions(ctx, [tif], runner=runner, verbose=False)
+    res = segmentation.segment_regions(ctx, [tif], runner=runner, verbose=False, write_records=False)  # list wrote them
     key = segstate.region_key(tif)
     rec = segstate.read_record(ctx.seg_dir, key)
     if res[key] == "skipped":
