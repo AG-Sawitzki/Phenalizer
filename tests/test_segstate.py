@@ -74,9 +74,10 @@ def fake_segment(cells=3, fail=False, detail=True):
         os.makedirs(os.path.join(sdir, ss.MASK_SUBDIR), exist_ok=True)
         pd.DataFrame({"label": range(1, cells + 1), "DAPI": [1.0] * cells}).to_csv(
             os.path.join(sdir, f"{stem}_features.csv"), index=False)
-        for name in (f"seg_output_{stem}.pickle", f"overlay_{stem}.pickle"):
-            with open(os.path.join(pdir, name), "wb") as f:
-                f.write(recipe["fingerprint"].encode())
+        with open(os.path.join(pdir, f"masks_{stem}.npz"), "wb") as f:     # + the recipe, to check which made it
+            np.savez_compressed(f, masks=np.arange(12, dtype=np.int32).reshape(3, 4),
+                                recipe=np.array(recipe["fingerprint"]))
+        ss.save_overlay(os.path.join(pdir, f"overlay_{stem}.npz"), np.full((1, 3, 4, 3), 0.5, np.float32))
         kinds = ["mask_overview"] + (["mask_detail"] if detail else [])
         for k in kinds:
             with open(os.path.join(sdir, ss.MASK_SUBDIR, f"{stem}_{k}.png"), "wb") as f:
@@ -129,7 +130,9 @@ class TestNames(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(ss.parse_name(f"{R1}__mesmer_v1_features.csv"), ("features", R1, "mesmer_v1"))
         self.assertEqual(ss.parse_name(f"seg_output_{R1}__mesmer_v1.pickle"), ("seg_output", R1, "mesmer_v1"))
-        self.assertEqual(ss.parse_name(f"overlay_{R1}.pickle"), ("overlay", R1, None))
+        self.assertEqual(ss.parse_name(f"overlay_{R1}.pickle"), ("overlay_pickle", R1, None))
+        self.assertEqual(ss.parse_name(f"masks_{R1}__v1.npz"), ("masks", R1, "v1"))
+        self.assertEqual(ss.parse_name(f"overlay_{R1}__v1.npz"), ("overlay", R1, "v1"))
         self.assertEqual(ss.parse_name(f"{R1}__v2_mask_overview.png"), ("mask_overview", R1, "v2"))
         self.assertIsNone(ss.parse_name("check_features.csv"))
         self.assertEqual(ss.region_key(f"{R1}__mesmer_v1_features.csv"), R1)
@@ -218,7 +221,7 @@ class TestUpToDate(unittest.TestCase):
         for k in ("host", "cpu_model", "threads", "packages"):
             self.assertIn(k, rec)
         self.assertIn("numpy", rec["packages"])
-        for k in ss.KINDS:
+        for k in ss.REQUIRED + ss.OPTIONAL:
             self.assertTrue(os.path.exists(ss.set_files(self.p.seg, self.p.pickles, R1, "mesmer_v1")[k]), k)
         self.assertEqual(os.listdir(os.path.join(self.p.seg, ss.RUNNER_DIR, ss.STAGING_DIR)), [])
         res, _ = self.run_one()                                       # second time: skipped
@@ -317,8 +320,8 @@ class TestUpToDate(unittest.TestCase):
         self.assertTrue(all(os.path.exists(new[k]) for k in ss.REQUIRED))
         self.assertEqual(self.state(T1, "mesmer_v2").state, ss.UP_TO_DATE)
         self.assertEqual(self.state(T2, "mesmer_v1").state, ss.UP_TO_DATE)    # the other region untouched
-        with open(new["seg_output"], "rb") as f:                             # made with v2's recipe
-            self.assertEqual(f.read().decode(), Settings(self.p.settings_path).membrane_recipe("mesmer_v2")["fingerprint"])
+        with np.load(new["masks"]) as z:                                       # made with v2's recipe
+            self.assertEqual(str(z["recipe"]), Settings(self.p.settings_path).membrane_recipe("mesmer_v2")["fingerprint"])
 
     def test_stale_optional_file_removed(self):
         self.run_one()
@@ -333,7 +336,8 @@ class TestUpToDate(unittest.TestCase):
         os.makedirs(pdir)
         fn(T1, sdir, pdir, "__mesmer_v2", Settings(self.p.settings_path).membrane_recipe("mesmer_v2"))
         for k, p in ss.set_files(sdir, pdir, R1, "mesmer_v2").items():
-            os.replace(p, ss.set_files(self.p.seg, self.p.pickles, R1, "mesmer_v2")[k])
+            if os.path.exists(p):
+                os.replace(p, ss.set_files(self.p.seg, self.p.pickles, R1, "mesmer_v2")[k])
         st = self.state()
         self.assertEqual(st.state, ss.DOUBLED)
         with self.assertRaisesRegex(ss.SegStateError, "doubled"):
@@ -358,7 +362,7 @@ class TestUpToDate(unittest.TestCase):
     def test_missing_output_is_a_failure(self):
         def no_overlay(tif, sdir, pdir, suffix, recipe):
             fake_segment()(tif, sdir, pdir, suffix, recipe)
-            os.remove(os.path.join(pdir, f"overlay_{ss.region_key(tif)}{suffix}.pickle"))
+            os.remove(os.path.join(pdir, f"overlay_{ss.region_key(tif)}{suffix}.npz"))
         with self.assertRaisesRegex(ss.SegStateError, "overlay"):
             self.run_one(fn=no_overlay)
         self.assertEqual(self.state().state, ss.FAILED)
@@ -435,7 +439,7 @@ class TestLegacy(unittest.TestCase):
         for key in (R1, R2):
             files = ss.legacy_files(p.seg, p.pickles, key)
             os.makedirs(os.path.dirname(files["mask_overview"]), exist_ok=True)
-            for k in ss.REQUIRED:
+            for k in ("features", "seg_output", "overlay_pickle", "mask_overview"):     # the old format
                 with open(files[k], "w") as f:
                     f.write("label,DAPI\n1,1\n")
 
@@ -448,6 +452,7 @@ class TestLegacy(unittest.TestCase):
             self.assertEqual(sorted(out), [R1, R2])
             self.assertTrue(warned and "legacy mode" in warned[0] and os.path.basename(tmp) in warned[0])
             self.assertTrue(out[R1]["features"].endswith(f"{R1}_features.csv"))
+            self.assertTrue(out[R1]["overlay"].endswith(f"overlay_{R1}.pickle"))
             with self.assertRaisesRegex(ss.SegStateError, "old-style"):
                 ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(), runner="test")
 
@@ -490,12 +495,65 @@ class TestReaders(unittest.TestCase):
             with open(os.path.join(p.seg, f"{R2}_features.csv"), "w") as f:        # an old name
                 f.write("label\n1\n")
             self.assertTrue(ss.features_path(p.seg, R2).endswith(f"{R2}_features.csv"))
-            for k in (R1 + "__mesmer_v1", R2):
-                with open(os.path.join(p.pickles, f"seg_output_{k}.pickle"), "wb") as f:
-                    pickle.dump({"masks": np.ones((1, 4, 4), np.int32)}, f)
+            with open(os.path.join(p.pickles, f"seg_output_{R2}.pickle"), "wb") as f:     # old format, old name
+                pickle.dump({"masks": np.ones((1, 4, 4), np.int32), "img_ref": np.zeros((2, 4, 4))}, f)
             out = os.path.join(tmp, "masks")
             self.assertEqual(sorted(pdo.export_masks(p.pickles, out, verbose=False)), [R1, R2])
-            self.assertTrue(os.path.exists(os.path.join(out, f"{R1}_masks.npz")))
+            with np.load(os.path.join(out, f"{R1}_masks.npz")) as z:                     # from the masks npz
+                self.assertTrue(np.array_equal(z["masks"], np.arange(12).reshape(3, 4)))
+            with np.load(os.path.join(out, f"{R2}_masks.npz")) as z:                     # from the pickle
+                self.assertEqual(z["masks"].shape, (4, 4))
+            with open(os.path.join(p.pickles, f"seg_output_{R1}__mesmer_v1.pickle"), "wb") as f:
+                pickle.dump({"masks": np.ones((4, 4), np.int32)}, f)
+            with self.assertRaisesRegex(ValueError, "several masks files"):
+                pdo.export_masks(p.pickles, out, overwrite=True, verbose=False)
+
+    def test_masks_roundtrip_exact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = np.random.default_rng(0).integers(0, 5000, (1, 37, 53)).astype(np.int32)
+            path = os.path.join(tmp, "m.npz")
+            ss.save_masks(path, {"masks": m, "img_ref": np.zeros((3, 37, 53)), "masks_nuclei": None})
+            got = ss.load_masks(path)
+            self.assertEqual(sorted(got), ["masks"])
+            self.assertEqual(got["masks"].dtype, np.int32)
+            self.assertTrue(np.array_equal(got["masks"], m[0]))
+            with self.assertRaises(ss.SegStateError):
+                ss.save_masks(path, {"img_ref": m})
+
+    def test_overlay_half_size_back_to_full(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ov = np.zeros((1, 5, 7, 3), np.float32)
+            ov[0, 2, :, 1] = 1.0                                  # a 1-px line: kept (fainter), not dropped
+            ov[0, :, 6, 0] = 1.0                                  # the odd last column
+            path = os.path.join(tmp, "o.npz")
+            ss.save_overlay(path, ov)
+            with np.load(path) as z:
+                self.assertEqual(z["overlay"].shape, (3, 4, 3))
+                self.assertEqual(z["overlay"].dtype, np.uint8)
+            full = ss.load_overlay(path)
+            self.assertEqual(full.shape, (5, 7, 3))
+            self.assertTrue((full[2, :6, 1] == 128).all(), full[:, :, 1])
+            self.assertTrue((full[:, 6, 0] == 255).all())       # edge padding: full value at the odd edge
+
+
+class TestPickleFormat(unittest.TestCase):
+    def test_v2_set_in_pickle_format_is_out_of_date_and_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Project(tmp)
+            ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(), runner="test")
+            f = ss.set_files(p.seg, p.pickles, R1, "mesmer_v1")
+            for k in ("masks", "overlay"):                       # as a set written before the slim files
+                os.remove(f[k])
+            for k in ("seg_output", "overlay_pickle"):
+                with open(f[k], "wb") as fh:
+                    fh.write(b"old")
+            st = ss.region_status(p.ctx(), T1, "mesmer_v1")
+            self.assertEqual(st.state, ss.OUT_OF_DATE)
+            self.assertIn("old file format", st.reasons[0])
+            res, _ = ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(), runner="test")
+            self.assertEqual(res, "done")
+            self.assertFalse(os.path.exists(f["seg_output"]) or os.path.exists(f["overlay_pickle"]))
+            self.assertEqual(ss.region_status(p.ctx(), T1, "mesmer_v1").state, ss.UP_TO_DATE)
 
 
 class TestRunnerHelpers(unittest.TestCase):

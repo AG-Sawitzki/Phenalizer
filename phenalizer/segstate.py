@@ -3,7 +3,9 @@
 One set of files per region, the segmenter ID (seg_model) in every name (decided 2026-12-01/02):
 
     segmentation_dir_02/<unique_region>__<seg_model>_features.csv
-    pickle_dir/seg_output_<unique_region>__<seg_model>.pickle, overlay_<unique_region>__<seg_model>.pickle
+    pickle_dir/masks_<unique_region>__<seg_model>.npz      the Mesmer label image(s), exact (``load_masks``)
+    pickle_dir/overlay_<unique_region>__<seg_model>.npz    the mask overlay, uint8 RGB at 1/OVERLAY_SCALE size
+                                                           (``load_overlay`` returns it at full size)
     segmentation_dir_02/03_Mesmer_segmentation_masks/<unique_region>__<seg_model>_mask_overview.png (+ _mask_detail.png)
     segmentation_dir_02/_runner/<unique_region>.done.json      the record (RECORD_VERSION 2), written with the set
     segmentation_dir_02/_runner/<unique_region>.failed.json    the last failed attempt (removed by the next success)
@@ -18,6 +20,10 @@ Writing (``commit_region``): the batch function writes into a staging folder (_r
 renamed to their final names only when the region is complete, then the record is written, then every other set
 of the region is deleted. A failure leaves the old set and record as they were (never used as a fallback: the
 region is "failed" until it succeeds). Two complete sets of one region: stop and ask (``doubled``).
+
+Slim files (2026-12-02): the old seg_output_<...>.pickle held the crop twice (img_ref + image_dict) next to the
+masks, the overlay pickle float32 RGB: ~3.6 TB for TopGut. Now masks npz + half-size uint8 overlay npz (reg011:
+0.35 + 1.4 MB instead of 1.65 GB + 150 MB). A version-2 set still in the pickle format is out of date (re-segment).
 
 Legacy mode: a folder with old names (<unique_region>_features.csv ...), no version-2 record and no metadata
 section in settings.yaml is read as before, with a warning naming the project (Pim_mainrun, ...). No migration.
@@ -37,9 +43,11 @@ RECORD_VERSION = 2
 RUNNER_DIR = "_runner"
 STAGING_DIR = "_staging"
 MASK_SUBDIR = "03_Mesmer_segmentation_masks"
-REQUIRED = ("features", "seg_output", "overlay", "mask_overview")
+REQUIRED = ("features", "masks", "overlay", "mask_overview")
 OPTIONAL = ("mask_detail",)
-KINDS = REQUIRED + OPTIONAL
+PICKLE_KINDS = ("seg_output", "overlay_pickle")       # the old format (legacy folders; version-2 sets before slim)
+KINDS = REQUIRED + OPTIONAL + PICKLE_KINDS
+OVERLAY_SCALE = 2                                     # overlay npz: 1/2 size in x and y
 
 # states
 UP_TO_DATE, TODO, OUT_OF_DATE, FAILED, PARTIAL, DOUBLED, LEGACY = (
@@ -69,8 +77,10 @@ def _paths(seg_dir, pickle_dir, stem):
     seg_dir, pickle_dir = str(seg_dir), str(pickle_dir)
     return {
         "features": os.path.join(seg_dir, f"{stem}_features.csv"),
+        "masks": os.path.join(pickle_dir, f"masks_{stem}.npz"),
+        "overlay": os.path.join(pickle_dir, f"overlay_{stem}.npz"),
         "seg_output": os.path.join(pickle_dir, f"seg_output_{stem}.pickle"),
-        "overlay": os.path.join(pickle_dir, f"overlay_{stem}.pickle"),
+        "overlay_pickle": os.path.join(pickle_dir, f"overlay_{stem}.pickle"),
         "mask_overview": os.path.join(seg_dir, MASK_SUBDIR, f"{stem}_mask_overview.png"),
         "mask_detail": os.path.join(seg_dir, MASK_SUBDIR, f"{stem}_mask_detail.png"),
     }
@@ -88,8 +98,10 @@ def legacy_files(seg_dir, pickle_dir, key):
 
 _NAME_RX = [
     ("features", re.compile(r"^(?P<stem>.+)_features\.csv$")),
+    ("masks", re.compile(r"^masks_(?P<stem>.+)\.npz$")),
+    ("overlay", re.compile(r"^overlay_(?P<stem>.+)\.npz$")),
     ("seg_output", re.compile(r"^seg_output_(?P<stem>.+)\.pickle$")),
-    ("overlay", re.compile(r"^overlay_(?P<stem>.+)\.pickle$")),
+    ("overlay_pickle", re.compile(r"^overlay_(?P<stem>.+)\.pickle$")),
     ("mask_overview", re.compile(r"^(?P<stem>.+)_mask_overview\.png$")),
     ("mask_detail", re.compile(r"^(?P<stem>.+)_mask_detail\.png$")),
 ]
@@ -194,6 +206,67 @@ class Inventory:
 
 def complete(files):
     return all(k in files for k in REQUIRED)
+
+
+def pickle_format(files):
+    """A set (still) in the old pickle format: seg_output / overlay pickles, no masks npz."""
+    return any(k in files for k in PICKLE_KINDS) and "masks" not in files
+
+
+# ------------------------------------------------------------------------------------------- slim files
+def save_masks(path, seg_output):
+    """The label image(s) of a SPACEc seg_output (masks, and masks_nuclei / masks_cytoplasm if present), exact
+    (dtype kept), compressed."""
+    import numpy as np
+    arrays = {k: np.squeeze(np.asarray(seg_output[k])) for k in ("masks", "masks_nuclei", "masks_cytoplasm")
+              if seg_output.get(k) is not None}
+    if "masks" not in arrays:
+        raise SegStateError(f"no masks in the segmentation output ({sorted(seg_output)})")
+    with open(path, "wb") as f:
+        np.savez_compressed(f, **arrays)
+
+
+def load_masks(path):
+    """{masks, [masks_nuclei, masks_cytoplasm]} (2-D) from a masks_<...>.npz or an old seg_output_<...>.pickle."""
+    import numpy as np
+    if str(path).endswith(".npz"):
+        with np.load(path) as z:
+            return {k: z[k] for k in z.files}
+    import pickle
+    with open(path, "rb") as f:
+        d = pickle.load(f)
+    return {k: np.squeeze(np.asarray(d[k])) for k in ("masks", "masks_nuclei", "masks_cytoplasm")
+            if d.get(k) is not None}
+
+
+def save_overlay(path, overlay, scale=OVERLAY_SCALE):
+    """The overlay of sp.pl.show_masks (float RGB 0..1, (1,) H x W x 3) as uint8 at 1/scale size: mean of each
+    scale x scale block (thin mask outlines stay visible, fainter), compressed; the full size is stored too."""
+    import numpy as np
+    ov = np.squeeze(np.asarray(overlay))
+    if ov.ndim not in (2, 3):
+        raise SegStateError(f"overlay of shape {np.shape(overlay)}: expected H x W (x channels)")
+    h, w = ov.shape[:2]
+    hp, wp = -(-h // scale) * scale, -(-w // scale) * scale
+    pad = [(0, hp - h), (0, wp - w)] + [(0, 0)] * (ov.ndim - 2)
+    x = np.pad(ov.astype(np.float32), pad, mode="edge")
+    x = x.reshape(hp // scale, scale, wp // scale, scale, *ov.shape[2:]).mean(axis=(1, 3))
+    small = np.round(np.clip(x, 0, 1) * 255).astype(np.uint8)
+    with open(path, "wb") as f:
+        np.savez_compressed(f, overlay=small, full_shape=np.array([h, w]), scale=np.array(scale))
+
+
+def load_overlay(path):
+    """The overlay at full crop size (cell x/y line up): from overlay_<...>.npz (uint8, each pixel repeated) or
+    an old overlay_<...>.pickle (as stored: float, maybe (1, H, W, 3))."""
+    import numpy as np
+    if str(path).endswith(".npz"):
+        with np.load(path) as z:
+            small, (h, w), s = z["overlay"], z["full_shape"], int(z["scale"])
+        return np.repeat(np.repeat(small, s, axis=0), s, axis=1)[:h, :w]
+    import pickle
+    with open(path, "rb") as f:
+        return pickle.load(f)
 
 
 # ------------------------------------------------------------------------------------------- identity
@@ -462,6 +535,9 @@ def region_status(ctx, tif, seg_model, rehash=True):
         return Status(key, seg_model, TODO, [], rec)
     used = rec.get("seg_model")
     files = new_sets.get(used, {})
+    if pickle_format(files):
+        return Status(key, seg_model, OUT_OF_DATE, ["old file format (seg_output/overlay pickles; now masks_/overlay_"
+                                                    "*.npz): re-segment"], rec, files, other_sets=sorted(new_sets))
     if not complete(files):
         missing = [k for k in REQUIRED if k not in files]
         return Status(key, seg_model, PARTIAL, [f"record says {used}, missing {missing}"], rec, files,
@@ -689,7 +765,8 @@ def write_version_records(ctx, versions, stamp_settings=True):
 # ------------------------------------------------------------------------------------------- readers
 def find_set(seg_dir, pickle_dir, key, inv=None):
     """{kind: path} + seg_model of the one set of a region for readers (compare_runs, pdo, check_feature_pages):
-    the record's set, else the only set (old or new names). Stops when there are two."""
+    the record's set, else the only set (old or new names). Stops when there are two. The masks are under "masks"
+    (npz) or "seg_output" (old pickle): ``masks_file(files)``; both open with ``load_masks``."""
     inv = inv or Inventory(seg_dir, pickle_dir)
     sets = inv.sets.get(key, {})
     rec = inv.records.get(key)
@@ -701,6 +778,11 @@ def find_set(seg_dir, pickle_dir, key, inv=None):
     if not sets:
         raise SegStateError(f"no segmentation files of {key} in {seg_dir}")
     raise SegStateError(f"{key}: several sets in {seg_dir}: {sorted(str(m) for m in sets)}")
+
+
+def masks_file(files):
+    """The file with a set's masks: masks npz, else the old seg_output pickle (None if neither)."""
+    return files.get("masks") or files.get("seg_output")
 
 
 def features_path(seg_dir, key):
@@ -749,7 +831,8 @@ def files_for_03(ctx, warn=print):
         for k in sorted(inv.sets):
             f = inv.sets[k].get(None, {})
             if "features" in f:
-                out[k] = {"features": f["features"], "overlay": f.get("overlay"), "seg_model_used": None}
+                out[k] = {"features": f["features"], "overlay": f.get("overlay") or f.get("overlay_pickle"),
+                          "seg_model_used": None}
         return out
     tifs, _ = select_crops(ctx.crop_dir, ctx.settings)
     if not tifs:

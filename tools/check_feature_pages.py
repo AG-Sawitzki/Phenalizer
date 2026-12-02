@@ -2,7 +2,7 @@
 """Do the feature columns of a segmented region carry the right channel? Reads only.
 
 For each region and marker: the page of that marker on the region's slide (<slide>_channelnames.txt), its mean
-over each cell's Mesmer mask (seg_output_<region>__<seg_model>.pickle, or the old name), compared with the feature column of that name. A
+over each cell's Mesmer mask (masks_<region>__<seg_model>.npz, or the old seg_output pickle), compared with the feature column of that name. A
 correct table agrees to rounding (< 1e-6). Also prints the correlation with the page the marker would be on with
 another slide's order, if that differs (what a wrongly named table would have read).
 
@@ -13,7 +13,6 @@ Exit code 1 if any marker disagrees.
 import argparse
 import glob
 import os
-import pickle
 import sys
 
 import numpy as np
@@ -50,8 +49,7 @@ def main():
     for region in regions:
         names = channels.region_channels(args.channels_dir, region)
         feats = pd.read_csv(sets[region]["features"])
-        with open(sets[region]["seg_output"], "rb") as f:
-            masks = np.asarray(pickle.load(f)["masks"]).squeeze()
+        masks = segstate.load_masks(segstate.masks_file(sets[region]))["masks"]
         labels = feats["label"].to_numpy().astype(int)
         counts = np.bincount(masks.ravel(), minlength=labels.max() + 1)
         tif = os.path.join(args.crops, region + ".tif")

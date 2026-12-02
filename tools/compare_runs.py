@@ -17,9 +17,10 @@ Usage
     --no-hash   compare region TIFFs by size only (faster)
     --new-h5ad  clustered AnnData of the new run (notebook 04), to compare cluster labels
     --old-h5ad  clustered AnnData of the old run
-    --masks     also compare the Mesmer masks (seg_output_<region>__<seg_model>.pickle in 04_Mesmer_segmentation_results,
-                under 02_segmentation/ or next to it); slow, the pickles hold the whole region image
-    --map-legacy  match new names (<region>__<seg_model>_features.csv, seg_output_<region>__<seg_model>.pickle)
+    --masks     also compare the Mesmer masks (masks_<region>__<seg_model>.npz, or the old seg_output_<...>.pickle,
+                in 04_Mesmer_segmentation_results under 02_segmentation/ or next to it; the two formats compare
+                with each other); slow for pickles, they hold the whole region image
+    --map-legacy  match new names (<region>__<seg_model>_features.csv, masks_<region>__<seg_model>.npz)
                 with old names (<region>_features.csv, ...) by region: only to compare a new run with an old
                 reference made before 2026-12-02. Without it, files are matched by region AND seg_model.
 
@@ -75,31 +76,43 @@ def files(folder, ending, pattern):
 
 
 def find_pickles(root, pattern):
+    """{region: masks file}: masks_<...>.npz (since 2026-12-02), else seg_output_<...>.pickle."""
     for d in (os.path.join(root, "02_segmentation", "04_Mesmer_segmentation_results"),
               os.path.join(root, "04_Mesmer_segmentation_results")):
-        found = {_strip(os.path.basename(p)[len("seg_output_"):-len(".pickle")]): p
-                 for p in glob.glob(os.path.join(glob.escape(d), "seg_output_*.pickle")) if pattern in os.path.basename(p)}
+        found = {}
+        for prefix, ext in (("seg_output_", ".pickle"), ("masks_", ".npz")):      # npz wins
+            for p in glob.glob(os.path.join(glob.escape(d), f"{prefix}*{ext}")):
+                if pattern in os.path.basename(p):
+                    found[_strip(os.path.basename(p)[len(prefix):-len(ext)])] = p
         if found:
             return found
     return {}
 
 
+def load_masks(path):
+    """{masks, ...} from a masks npz or a seg_output pickle (as phenalizer.segstate.load_masks)."""
+    if path.endswith(".npz"):
+        with np.load(path) as z:
+            return {k: z[k] for k in z.files}
+    import pickle
+    with open(path, "rb") as f:
+        d = pickle.load(f)
+    return {k: np.squeeze(np.asarray(d[k])) for k in ("masks", "masks_nuclei", "masks_cytoplasm")
+            if d.get(k) is not None}
+
+
 def compare_masks(new, old, pattern):
     """masks / masks_nuclei / masks_cytoplasm of every region in both runs: equal label images?"""
-    import pickle
     pn, po = find_pickles(new, pattern), find_pickles(old, pattern)
-    print("pickles new/old:", len(pn), len(po), "| same set:", set(pn) == set(po))
+    print("masks files new/old:", len(pn), len(po), "| same set:", set(pn) == set(po))
     if not pn or not po:
-        print("skipped: no seg_output pickles in both runs")
+        print("skipped: no masks npz / seg_output pickles in both runs")
         return False
     ok_all = set(pn) == set(po)
     for r in sorted(set(pn) - set(po)) + sorted(set(po) - set(pn)):
         print("  only in one run:", r)
     for r in sorted(set(pn) & set(po)):
-        with open(pn[r], "rb") as f:
-            x = pickle.load(f)
-        with open(po[r], "rb") as f:
-            y = pickle.load(f)
+        x, y = load_masks(pn[r]), load_masks(po[r])
         parts = []
         for k in ("masks", "masks_nuclei", "masks_cytoplasm"):
             a_, b_ = x.get(k), y.get(k)
@@ -178,7 +191,7 @@ def main():
         print("skipped: no feature tables in both runs")
 
     if a.masks:
-        print("\n=== 2b. Segmentation masks (seg_output pickles) ===")
+        print("\n=== 2b. Segmentation masks (masks npz / seg_output pickles) ===")
         all_identical &= compare_masks(a.new, a.old, a.pattern)
 
     print("\n=== 3. Preprocessed table (03) ===")

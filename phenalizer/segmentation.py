@@ -25,6 +25,7 @@ BATCH_ARGS = dict(
     plot_subdir=segstate.MASK_SUBDIR,
     overlay_dpi=600,
     subsamples_dpi=300,
+    slim=True,               # masks_/overlay_<...>.npz, not the pickles (segstate.save_masks / save_overlay)
 )
 
 
