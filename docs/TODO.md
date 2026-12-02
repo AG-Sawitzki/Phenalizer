@@ -59,8 +59,30 @@
   to work at once (`annotation_trial.sh copy-uploads TMA5`).
 - Move the down/upload folders to cephfs-2 once the .temp files are gone there: change `TRIAL_BASE` in
   `tools/hpc/annotation_trial.conf` (the only place the paths are set).
-- Metadata template columns (2026-11-30): tissue_type, seg_category, region_type (data | control); biological
-  columns are added by the annotator. `make_metadata_template.py --check` validates a filled file.
+- Metadata columns (2026-12-01; merged into main 2026-12-02, 5968508): tissue_type (TopGut: duodenum | tonsil | stomach),
+  seg_model (was seg_category: the segmenter ID, round 1 mesmer_v1), region_type (data | control | excluded);
+  dictionary in settings.yaml `metadata:`, checked by `phenalizer.metadata.validate`. Biological columns are
+  added by the annotator (unchecked until they get an entry in the section). Open:
+  * the segmenter reads seg_model per region (`metadata.seg_models`): tools/segment_regions.py
+    (feature/parallel-segmentation, not on main; main merged into it 2026-12-02, 37032e9, runner unchanged)
+    still segments every region with `segmentation.active` and stops on a region done with another version
+    (`region_state`). Next: the seg_model contract (per-region model, done.json `segmentation_version` = the
+    seg_model ID used), then the 02.2 cells;
+  * trained models: one folder per model in projects/<name>/models/<ID>/ (next to Mesmer_model/; the folder
+    name is the seg_model ID, `settings.seg_model_source`). What the folder must contain: segmentation chat;
+  * round-1 version is `mesmer_v1` (renamed from v1, eda9334). project/TopGut_mainrun has main merged in
+    (2026-12-02): its `projects/TopGut_PCF_analysis/settings.yaml` holds the segmentation + metadata sections,
+    settings.draft.yaml is gone there; on main the draft stays until project/TopGut_mainrun is merged;
+  * 04 does not call validate (stage clustering) yet: only the subset rule of 03.1/03.2 guards it.
+- Live metadata.csv (2026-12-01, feature/metadata-live, on main; replaces the template of feature/metadata-flow;
+  see CLAUDE.md). TopGut (run from the Phenalizer_topgut worktree, so its settings.yaml is used):
+  `bash tools/hpc/annotation_trial.sh metadata` creates
+  `TopGut_PCF_analysis/metadata.csv` (438 regions) + origin + regions sidecar, then delete the old
+  `metadata_template.csv` (empty; its values would be taken over). Then TMA5 `prepare` again (worksheet
+  `TMA5_metadata.csv`; the old empty `download/metadata_template.csv` is removed). Tell Adrian the names.
+- metadata.csv by hand: not while 01 or copy-uploads runs (the write is refused if the file changed meanwhile;
+  `metadata.csv.lock`). Renumbered slide (metadata_regions.csv stop): renumber the rows by hand from
+  `extractor_v2_run/compare/<TMA>_compare_old_new.csv`, then fix metadata_regions.csv.
 - TMA5 reg016, page 91 = **CD68** (TMA5's qptiff and the HPC channelnames.txt; the D: copy says CD117): one 512 px tile
   unreadable in the qptiff (tile 3247), zero in the crop. Cells there have CD68 = 0: drop or flag them in 03.1
   (region pixels x 1856-2368, y 2304-2816) before CD68 levels.
@@ -135,7 +157,7 @@
   estimated were matched by sha256): every old crop is reproduced byte for byte under its new number.
   Exceptions, as expected: TMA5 page 91 (old: all 0 in all 44 regions; new: real signal, only tile 3247 in
   reg016 zeroed) and TMA10 regions without an old crop (old run: 6 of 35).
-  Old -> new numbers per slide: `$RUN/compare_old_new.csv` on scratch (copy it before the purge).
+  Old -> new numbers per slide: `extractor_v2_run/compare/<TMA>_compare_old_new.csv` (work).
 - Still to do: the fragments (e.g. TMA4 4/5, TMA9 29/30). (TMA2, staging + verified handover: done, below.)
 - Overlapping crops (region preview, padding 0, 2026-11-27): TMA8 027/028 (027 = haze artefact, no tissue),
   TMA9 029/030 (speck), TMA10 022/023 (broken-off piece of 022, real tissue). Kept separate on purpose (no
@@ -156,11 +178,17 @@
   without any message; the tile reader would have logged it. Old TMA2 crops deleted afterwards.
 - Old crops: all 409 removed from `qptiff/01_tissue_extract` (the 6 small files kept). Old -> new numbers of
   all 10 slides: `/data/cephfs-1/work/projects/sawitzki-topgut-pcf/extractor_v2_run/compare/`.
-- Handover of all 10 slides started 2026-11-27 (jobs 32227329-32227338, chained with afterok): ~1.94 TB into a
-  quota with ~2.38 TB free (handover_crops.py checks file-system free space, not the CephFS quota: check
-  `getfattr -n ceph.quota.max_bytes` / `ceph.dir.rbytes` on the project dir by hand).
-- Region previews: TMA2's was written by its extraction (code e778772) and goes over with the handover. The
-  other 9 slides were extracted before the preview existed: their previews are in
+- Handover DONE (2026-12-01): all 10 slides in `qptiff/01_tissue_extract` (cephfs-2), each with its manifest
+  `<slide>_handover.csv` (file, bytes, sha256). Files per slide (crops + region map + offsets; TMA2 also the
+  preview png/csv, TMA5 also the corrupt-tile log): TMA1 44, TMA2 50, TMA3 48, TMA4 46, TMA5 47, TMA6 43,
+  TMA7 48, TMA8 49, TMA9 49, TMA10 37. Copy jobs 32227329-32227338 and staging-delete jobs (`--delete-staging`,
+  re-verifies sha256 first) 32522067-32522076, all exit 0. Re-checked 2026-12-01 against the manifests (every
+  file present, size matches). Scratch `extractor_v2/` removed. Executed notebooks of pass 2:
+  `extractor_v2_run/extract_notebooks/` (work). ~1.94 TB used of the quota; handover_crops.py checks
+  file-system free space, not the CephFS quota: check `getfattr -n ceph.quota.max_bytes` / `ceph.dir.rbytes`
+  on the project dir by hand before a big copy.
+- Region previews: TMA2's was written by its extraction (code e778772) and is in `qptiff/01_tissue_extract`. The
+  other 9 slides were extracted before the preview existed: their previews are only in
   `extractor_v2_run/01_tissue_extract/` (detect run, work) and on D: `extractor_v2_test/previews/`.
 
 ## Metadata (phenalizer/metadata.py, 03.2_update_metadata)

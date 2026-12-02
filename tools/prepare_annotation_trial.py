@@ -2,10 +2,15 @@
 """Build and check the download folder of a QuPath annotation trial for one slide (e.g. TMA5).
 
 <trial>/download/   <slide>/<unique_region>.ome.tif (+ .json, .display.json; written by tools/region_to_ome.py),
-                    <TMA>_region_map.png, metadata_template.csv, qupath_classes.csv, create_projects.groovy,
+                    <TMA>_region_map.png, <TMA>_metadata.csv, qupath_classes.csv, create_projects.groovy,
                     export_annotations.groovy, apply_display_ranges.groovy, qupath_annotation_howto.md, README.txt
 <trial>/upload/     for the annotator: GeoJSON, export_summary.csv, zipped QuPath project (no images)
 <trial>/lists/      region list for the SLURM array (tools/hpc/ome_convert.sbatch)
+
+<TMA>_metadata.csv (worksheet): a copy of the slide's rows of --master (<root_path>/metadata.csv, written by
+notebook 01; phenalizer/metadata_sheet.py). What goes into its columns: metadata_columns.txt next to the master
+(written by 01 from the settings' metadata section), copied into README.txt (METADATA COLUMNS). The filled copy comes back as upload/<TMA>_metadata.csv and is
+merged into the master by annotation_trial.sh copy-uploads.
 
 Checks (stops on a mismatch): one slide matches the TMA; every region in <slide>_region_offsets.csv has its
 crop <unique_region>.tif and there is no crop without an offsets row; the region map, the offsets and the crops
@@ -21,7 +26,6 @@ README.txt is written again with the download size.
 import argparse
 import datetime
 import glob
-import importlib.util
 import json
 import os
 import re
@@ -33,10 +37,8 @@ import pandas as pd
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 from phenalizer import channels as chn, ome  # noqa: E402
+from phenalizer import metadata_sheet as mmt  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("make_metadata_template", os.path.join(REPO, "tools", "make_metadata_template.py"))
-mmt = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(mmt)
 
 SCRIPTS = ["tools/qupath/create_projects.groovy", "tools/qupath/export_annotations.groovy",
            "tools/qupath/apply_display_ranges.groovy", "docs/qupath_annotation_howto.md"]
@@ -123,7 +125,7 @@ def status(trial, stem, off):
                 missing=missing)
 
 
-def what_to_do(tag, stem, project, annotator, n_channels, colored):
+def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=None):
     """The annotator's steps (README.txt). Paths are examples on a local Windows drive."""
     local = f"D:/annotation/{tag}"
     proj = "D:/annotation/qupath"
@@ -143,16 +145,22 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored):
         "3. Annotate. Every annotation needs a class (classes are in the project; see qupath_annotation_howto.md).",
         "   Tears: polyline from outside the tissue to outside the tissue. All other classes: areas",
         "   (brush, wand, polygon). Save often (Ctrl+S; QuPath saves per image).",
-        f"4. Fill metadata_template.csv for the regions you annotated; save it as metadata_{tag}.csv",
-        "   Columns: tissue_type, seg_category, region_type (data or control); leave a cell empty if unsure.",
+        f"4. Fill {tag}_metadata.csv for the regions you annotated; keep the name {tag}_metadata.csv",
+        ("   What goes into each column, and the allowed values: METADATA COLUMNS at the end of this file."
+         if dictionary else
+         "   Columns: tissue_type, seg_model, region_type (data, control or excluded)."),
+        "   Write allowed values exactly as listed (case and spaces count); leave a cell empty if unsure.",
+        "   seg_model is filled in already (the segmentation model of the region): change it only if we ask you to.",
         "   Do not change qptiff_file, region, unique_region. Your own extra columns are welcome. Excel is fine.",
+        "   Values already filled in were entered before: correct one only by telling us (an upload never",
+        "   overwrites a filled value; a different value is reported to us as a conflict).",
         "5. Export: with the project open, Script editor > export_annotations.groovy > Run (NOT 'Run for project').",
         f"   It writes {proj}/{stem}/annotations_geojson/ (one .geojson per region + export_summary.csv).",
         "   Read the warnings at the end (e.g. an annotation without a class), fix, save, export again.",
         f"6. Zip the project folder {proj}/{stem} (right-click > Send to > Compressed (zipped) folder).",
         "   The images are not in it, so the zip stays small.",
         f"7. Upload to upload/ (next to this download/ folder): the .geojson files, export_summary.csv,",
-        f"   metadata_{tag}.csv and the zip.",
+        f"   {tag}_metadata.csv and the zip.",
         "8. Tell us that you uploaded: we copy upload/ to permanent storage right away.",
         "Steps 4-8 can be repeated after every session; a new upload replaces the files of the same name, and the",
         "copy on permanent storage keeps the earlier versions.",
@@ -163,7 +171,7 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored):
     ]
 
 
-def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored):
+def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored, dictionary=None):
     g = 2 ** 30
     lines = [
         f"QuPath annotation {tag}  ({stem}), project {project}",
@@ -179,7 +187,7 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
     if st["ome_bytes"]:
         lines += [f"Download size: {st['ome_bytes'] / g:.1f} GiB for the {st['done']} images "
                   f"(+ {st['other_bytes'] / 2**20:.1f} MiB other files). Status: {st['done']}/{st['n']} converted and verified.", ""]
-    lines += what_to_do(tag, stem, project, annotator, n_channels, colored)
+    lines += what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary)
     lines += [
         "WHAT IS WHERE",
         "=============",
@@ -188,14 +196,14 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
         "             <unique_region>.json (slide offset, pixel size, channels; keep it next to the image),",
         "             <unique_region>.display.json (display ranges, set by create_projects.groovy)",
         f"  {tag}_region_map.png      region numbers on the slide (= the number in the image name, regNNN)",
-        "  metadata_template.csv      one row per region: fill in the empty columns for the regions you annotate",
+        f"  {tag}_metadata.csv          one row per region: fill in the empty columns for the regions you annotate",
         "  qupath_classes.csv         annotation classes (CLASSES_FILE in create_projects.groovy)",
         "  create_projects.groovy     builds the QuPath project from your local copy of the images",
         "  export_annotations.groovy  writes one GeoJSON per region + export_summary.csv",
         "  apply_display_ranges.groovy  only to reset the display ranges",
         "  qupath_annotation_howto.md the how-to (classes, how to draw them)",
         "upload/",
-        f"  put here: the GeoJSON files, export_summary.csv, metadata_{tag}.csv (the filled template),",
+        f"  put here: the GeoJSON files, export_summary.csv, {tag}_metadata.csv (filled in),",
         "            the zipped QuPath project folder (no images)",
         "",
         "Image name = unique_region = <slide>_regNNN; NNN is the region number on the region map.",
@@ -209,6 +217,8 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
         lines += ["  Other channels there are fine. Do not read that patch as 'no signal' in that channel.", ""]
     else:
         lines += ["Damaged tiles: none logged.", ""]
+    if dictionary:
+        lines += ["METADATA COLUMNS (" + f"{tag}_metadata.csv" + ")", "================", dictionary.rstrip("\n"), ""]
     lines += ["Checks: " + "; ".join(notes)]
     return "\n".join(lines) + "\n"
 
@@ -231,6 +241,7 @@ def main():
     ap.add_argument("--qptiff-dir", required=True, help="folder with <slide>.qptiff and <slide>_channelnames.txt")
     ap.add_argument("--trial", required=True, help="trial folder for this TMA, e.g. .../annotation_trial/TMA5")
     ap.add_argument("--archive", default="(archive folder on work)")
+    ap.add_argument("--master", required=True, help="<root_path>/metadata.csv: the worksheet holds its rows of this slide")
     args = ap.parse_args()
 
     stem = find_slide(args.crops, args.tma)
@@ -255,6 +266,14 @@ def main():
     notes.append(tnote)
     notes.append(order_note)
     dl, up, lists = (os.path.join(args.trial, d) for d in ("download", "upload", "lists"))
+    dict_path = os.path.join(os.path.dirname(os.path.abspath(args.master)), mmt.DICTIONARY_NAME)
+    dictionary = None
+    if os.path.isfile(dict_path):
+        with open(dict_path, encoding="utf-8") as f:
+            dictionary = f.read()
+        notes.append(f"column descriptions from {mmt.DICTIONARY_NAME} (in README.txt)")
+    else:
+        notes.append(f"no {mmt.DICTIONARY_NAME} next to the master (settings without a metadata section)")
 
     if args.action == "prepare":
         for d in (dl, up, lists, os.path.join(dl, stem)):
@@ -262,22 +281,22 @@ def main():
         changed = [n for s, n in [(map_src, f"{args.tma}_region_map.png"), (classes_src, "qupath_classes.csv")]
                    + [(os.path.join(REPO, p), os.path.basename(p)) for p in SCRIPTS]
                    if copy_if_changed(s, os.path.join(dl, n))]
-        meta_out = os.path.join(dl, "metadata_template.csv")
-        meta = mmt.template([os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX)])   # this slide's offsets only
-        if os.path.exists(meta_out):
-            old = pd.read_csv(meta_out, dtype=str, keep_default_na=False)
-            filled = [c for c in old.columns if c not in mmt.KEY_COLUMNS and (old[c].str.strip() != "").any()]
-            if list(old.columns) == list(meta.columns) and old["unique_region"].tolist() == meta["unique_region"].tolist():
-                print(f"{meta_out}: kept (same regions and columns)")
-            elif filled:
-                raise TrialError(f"{meta_out} has entries in {filled} but other regions or columns than the template; "
-                                 "not overwritten")
-            else:          # still empty, only the columns or regions changed: write the current template
-                mmt.write(meta, meta_out, force=True)
-                changed.append("metadata_template.csv (new columns)")
-        else:
-            mmt.write(meta, meta_out)
-            changed.append("metadata_template.csv")
+        # worksheet: a copy of the slide's rows of the master
+        meta_out = os.path.join(dl, f"{args.tma}_metadata.csv")
+        sheet, sheet_note = mmt.worksheet(stem, os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX), args.master)
+        mmt.write(sheet, meta_out + ".new", force=True)
+        if copy_if_changed(meta_out + ".new", meta_out):
+            changed.append(f"{args.tma}_metadata.csv")
+        os.remove(meta_out + ".new")
+        notes.append(f"{args.tma}_metadata.csv: {sheet_note}")
+        old_tpl = os.path.join(dl, "metadata_template.csv")      # before 2026-12: the worksheet had this name
+        if os.path.exists(old_tpl):
+            old = mmt.read_sheet(old_tpl)[0]
+            if any((old[c].str.strip() != "").any() for c in old.columns if c not in mmt.KEY_COLUMNS):
+                print(f"WARNING: {old_tpl} has entries: kept; merge it by hand (tools/metadata_sheet.py merge)")
+            else:
+                os.remove(old_tpl)
+                changed.append("metadata_template.csv removed (empty; replaced by the worksheet)")
         with open(os.path.join(lists, f"ome_{args.tma}.txt"), "w") as f:
             f.write("".join(r + "\n" for r in off["region"]))
         print(f"{stem}: {len(off)} regions; written/updated in download/: {changed or 'nothing'}")
@@ -286,7 +305,7 @@ def main():
     st = status(args.trial, stem, off)
     with open(os.path.join(dl, "README.txt"), "w") as f:
         f.write(readme(args.tma, stem, args.trial, off, tiles, notes, st, args.archive, args.project, args.annotator,
-                       len(channels), colored))
+                       len(channels), colored, dictionary))
     for n in notes:
         print("check:", n)
     if len(tiles):
@@ -301,5 +320,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except TrialError as e:
+    except (TrialError, mmt.SheetError) as e:
         sys.exit(f"ERROR: {e}")
