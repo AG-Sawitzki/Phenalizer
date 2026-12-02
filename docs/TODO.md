@@ -140,8 +140,8 @@
 
 - seg_model contract (2026-12-02, feature/parallel-segmentation, not on main): see CLAUDE.md "Segmentation per
   region" and docs/updates/2026-12-02_seg_model_contract.md. Open:
-  * new test_run 02/03/04 reference (19 regions, new names): move the old ones to
-    test_run/old_results/2026-12-02_pre_membrane_fix/ after Matthias's OK;
+  * new test_run reference: done 2026-12-02 (19 regions, new names, records; old one in
+    test_run/old_results/2026-12-02_pre_membrane_fix/);
   * 03.1 checks every crop of the settings' slides; a subset run (only some regions) needs a crop folder with
     only those crops. A `regions` choice in 03.1 if needed;
   * the preview-all cell of 02.1/02.2 draws every region with the active recipe; regions with another seg_model

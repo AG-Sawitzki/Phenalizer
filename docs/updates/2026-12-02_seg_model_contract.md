@@ -88,6 +88,19 @@ RGB, 12 B/px); masks as uint32 npz 0.35 MB (0.03 B/px); overlay as uint8 npz 5.3
 at 1/4. Only 02.1's overlay-rebuild cell needs the images (it could read the crop); compare_runs, check_feature_pages
 and pdo.export_masks need only the masks; 03.1 only the overlay.
 
-## 4. Open
+## 4. 04 cell 31 and the new test_run reference
+
+* 04 cell 31 (marker x metacluster heatmap, minmax, dendrogram order): `linkage(metric="correlation")` is undefined
+  for a constant row/column; on the 19 test_run regions MC06 (763 cells) is the lowest for every marker, an
+  all-zero column, and 04 stopped before writing its h5ad. Now that axis is ordered with euclidean distance (printed);
+  otherwise correlation as before (reg011 alone: flowSOM_1.5 and _meta10 labels identical to the run before the fix).
+* test_run (Matthias's OK, 2026-12-02): `02_segmentation`, `03_preprocessing`, `04_clustering`, `output` moved to
+  `test_run/old_results/2026-12-02_pre_membrane_fix/`; the nb21 results (02.1 master, 19 regions) copied in.
+  `qptiff/<slide>_channelnames.txt` added (byte-identical to the single channelnames.txt, sha256 d227c99b...).
+  With test_run's own config: segmentation check 19 regions up to date (seg_model_used v1); compare_runs --masks
+  vs nb21 (02 tables, masks, 03 table, 04 labels): RESULT: IDENTICAL. 03.1: 57,093 cells; 04: 10 metaclusters.
+  From now on test_run uses the new file names; 02 comparisons go against this reference.
+
+## 5. Open
 
 See docs/TODO.md "Segmentation".
