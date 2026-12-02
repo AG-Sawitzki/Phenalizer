@@ -1,6 +1,7 @@
 # 2026-12-01 Metadata columns: seg_model, the settings dictionary, validate
 
 Branch `feature/metadata-columns` (from main 4b8f260). Decisions: Matthias, 2026-12-01.
+Merged into main 2026-12-02 (5968508; 169 tests OK, test_run 03.1 + 04 before/after the merge: RESULT: IDENTICAL).
 
 ## 1. What is decided
 
