@@ -1192,6 +1192,8 @@ def batch_segment_pickle_plot_then_store(
     plot_subdir="03_Mesmer_segmentation_masks",
     overlay_dpi=600,
     subsamples_dpi=300,
+    name_suffix="",
+    slim=False,
     **legacy,
 ):
     """
@@ -1225,6 +1227,13 @@ def batch_segment_pickle_plot_then_store(
         DPI used for full overlay figure export.
     subsamples_dpi : int
         DPI used for random tile subsample export.
+    name_suffix : str
+        Added to every output name after the region (features, pickles, mask PNGs): "__<seg_model>" from
+        phenalizer.segmentation (file names with the seg_model ID, phenalizer/segstate.py). "" = the old names.
+    slim : bool
+        True (phenalizer.segmentation): masks_<key>.npz (label image only) and overlay_<key>.npz (uint8, half size)
+        instead of seg_output_<key>.pickle (crop twice + masks) and overlay_<key>.pickle (float32): see
+        segstate.save_masks / save_overlay. False = the old pickles (old callers).
     Returns
     -------
     dict[str, object]
@@ -1251,7 +1260,7 @@ def batch_segment_pickle_plot_then_store(
         progress_bar.set_description(f"Segmenting {index} of {total_rois} ROIs")
 
         stem = os.path.splitext(tif)[0]
-        output_key = stem.split("_X")[0]
+        output_key = stem.split("_X")[0] + name_suffix
         from . import channels as chn
         region_channel_file = chn.region_channels_file(data_path, tif)
 
@@ -1274,10 +1283,13 @@ def batch_segment_pickle_plot_then_store(
 
         check_segmentation_output(seg_output, tif)
 
-        # 2) Persist current ROI result immediately as a safety checkpoint.
-        out_path = os.path.join(pickle_dir, f"seg_output_{output_key}.pickle")
-        with open(out_path, "wb") as f:
-            pickle.dump(seg_output, f)
+        # 2) Persist current ROI result immediately as a safety checkpoint (slim: the masks only).
+        from . import segstate
+        if slim:
+            segstate.save_masks(os.path.join(pickle_dir, f"masks_{output_key}.npz"), seg_output)
+        else:
+            with open(os.path.join(pickle_dir, f"seg_output_{output_key}.pickle"), "wb") as f:
+                pickle.dump(seg_output, f)
 
         # 3) Plot/export masks for the current ROI (show_masks builds the membrane image with the same recipe).
         overlay_data, rgb_images = sp.pl.show_masks(
@@ -1290,10 +1302,12 @@ def batch_segment_pickle_plot_then_store(
             rand_seed=random_seed,
         )
 
-        # Persist the overlay for the QC section of 03.1 (read there as overlay_<region>.pickle).
-        overlay_path = os.path.join(pickle_dir, f"overlay_{output_key}.pickle")
-        with open(overlay_path, "wb") as f:
-            pickle.dump(overlay_data, f)
+        # Persist the overlay for the QC section of 03.1 (read there with segstate.load_overlay).
+        if slim:
+            segstate.save_overlay(os.path.join(pickle_dir, f"overlay_{output_key}.npz"), overlay_data)
+        else:
+            with open(os.path.join(pickle_dir, f"overlay_{output_key}.pickle"), "wb") as f:
+                pickle.dump(overlay_data, f)
 
         # Save full overlay figure.
         rgb_view = rgb_images[0, ...] if getattr(rgb_images, "ndim", 0) == 4 else rgb_images

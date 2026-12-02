@@ -334,6 +334,10 @@ def validation_problems(df, settings, stage=None, partial=False):
                     problems.append(f"{name}: {col} is empty -> fill in a segmenter ID, e.g. {sp.get('new_rows')!r} "
                                     f"(allowed: {', '.join(allowed)})")
                 continue
+            if col == SEG_MODEL and "__" in str(v):
+                problems.append(f"{name}: {col} = {str(v)!r} contains '__' (it separates region and seg_model in the "
+                                "segmentation file names; no segmenter ID may contain it)")
+                continue
             if allowed is not None and str(v) not in allowed:
                 problems.append(f"{name}: {col} = {str(v)!r} is not allowed -> did you mean {nearest(v, allowed)!r}? "
                                 f"(allowed: {', '.join(allowed)}; exact spelling, case and spaces count)")
@@ -400,7 +404,9 @@ def segmentation_used(segmentation_dir, regions):
         done = os.path.join(folder, RUNNER_DIR, f"{r}.done.json")
         if os.path.exists(done):
             with open(done) as f:
-                out[r] = str(json.load(f).get("segmentation_version") or "")
+                rec = json.load(f)
+            # record version 2 (phenalizer/segstate.py): seg_model = the ID used; older records: the version
+            out[r] = str(rec.get("seg_model") or rec.get("segmentation_version") or "")
         else:
             out[r] = folder_version
     return out

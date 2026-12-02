@@ -136,7 +136,8 @@ def write_all_slide_channelnames(data_path, out_dir=None, reference=None):
 # Every notebook and tool takes the channel names of a region from its slide's <slide>_channelnames.txt in
 # data_path (written by notebook 00). The single channelnames.txt is not read by the pipeline any more.
 
-REGION_RE = re.compile(r"^(?P<slide>.+?)_reg(?P<num>\d+)(?:_features\.csv|\.ome\.tif|\.tif|\.tiff)?$")
+# also <slide>_regNNN__<seg_model>_features.csv (segmentation file names since 2026-12-02, phenalizer/segstate.py)
+REGION_RE = re.compile(r"^(?P<slide>.+?)_reg(?P<num>\d+)(?:__[^/]+?)?(?:_features\.csv|\.ome\.tif|\.tif|\.tiff)?$")
 
 
 def region_slide(name):
