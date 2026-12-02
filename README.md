@@ -120,6 +120,54 @@ python tools/compare_runs.py --new <new results> --old <earlier results>
 
 The last line says `RESULT: IDENTICAL` or `DIFFERENCES FOUND`.
 
+## Running segmentation on a cluster
+
+Notebook 02.1 segments in one process (any workstation, tuning, small runs). For many regions use notebook 02.2
+or `tools/segment_regions.py` directly: one SLURM array task per region (`tools/hpc/segment.sbatch`). Both use the
+same function, the same arguments and the same check as 02.1, and write the same files.
+
+1. **Pick one node type.** Mesmer's time per region, and possibly the last digits of its output, depend on the
+   CPU, so the whole array should run on one CPU model with one thread count. Look at what the cluster has:
+
+   ```bash
+   sinfo -o "%P %a %l %D %c %m %f %G"
+   sinfo -N -o "%N %P %c %m %f %G" | sort -u -k2,2 -k3,3 -k6,6
+   ```
+
+2. **Put it in settings.yaml** (optional; without it the `#SBATCH` values of segment.sbatch are used):
+
+   ```yaml
+   segmentation:
+     slurm:
+       partition: <partition>
+       constraint: <node feature from %f>
+       threads: 16          # --cpus-per-task, and OMP / MKL / TensorFlow intra-op threads
+       mem: 96G
+       time: "08:00:00"
+   ```
+
+3. **List, submit, check** from the project folder (it holds `models/Mesmer_model`; the compute nodes cannot
+   download it). In 02.2 these are the `list`, `run` and `status` cells (`MODE = "hpc"`: the run cell prints the
+   sbatch command, `SUBMIT = True` submits it).
+
+   ```bash
+   cd projects/<name>
+   python ../../tools/segment_regions.py list --out $PWD/../../lists/todo.txt --out-all $PWD/../../lists/all.txt --todo
+   python ../../tools/segment_regions.py submit --region-list $PWD/../../lists/todo.txt --logs $PWD/../../logs/seg   # prints sbatch ...
+   python ../../tools/segment_regions.py status --region-list $PWD/../../lists/all.txt --logs $PWD/../../logs/seg
+   ```
+
+   `list` shows every region with its seg_model (metadata.csv `seg_model`, or `segmentation.active` without a
+   metadata section) and whether it is up to date; only missing or out-of-date regions are segmented, so
+   resubmitting is safe. `status` lists what is not up to date (with the reason and the task log's last error)
+   and checks that all regions ran on one CPU model with one thread count (outliers are listed).
+   On WSL, `run-local` (or 02.2 with `MODE = "wsl"`) runs the list one process per region, one after the other.
+
+Files per region: `<region>__<seg_model>_features.csv`, `seg_output_` / `overlay_<region>__<seg_model>.pickle`,
+the mask PNGs, and the record `02_segmentation/_runner/<region>.done.json` (seg_model, crop size/offset/sha256,
+recipe fingerprint, channel file, host, CPU, threads, package versions). 03.1 stops if any region is missing,
+out of date, failed or has two sets.
+
 ## Start a new project
 
 1. Create `projects/<new_name>/` with a `settings.yaml` (copy one from another project and

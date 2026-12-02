@@ -743,7 +743,7 @@ def files_for_03(ctx, warn=print):
         if ctx.settings.metadata_spec():
             raise SegStateError(f"{ctx.seg_dir}: old-style results (no seg_model in the names, no records), but "
                                 f"settings.yaml has a metadata section: re-segment with the current code.")
-        warn(f"WARNING legacy mode (project {ctx.project}): {ctx.seg_dir} has old file names and no segmentation "
+        warn(f"WARNING legacy mode (project {ctx.project}): {ctx.seg_dir} has old file names and no version-2 segmentation "
              "records, so nothing is checked (seg_model, crop, recipe, channel file); read as before.")
         out = {}
         for k in sorted(inv.sets):

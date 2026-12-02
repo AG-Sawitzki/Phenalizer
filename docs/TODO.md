@@ -78,11 +78,9 @@
   seg_model (was seg_category: the segmenter ID, round 1 mesmer_v1), region_type (data | control | excluded);
   dictionary in settings.yaml `metadata:`, checked by `phenalizer.metadata.validate`. Biological columns are
   added by the annotator (unchecked until they get an entry in the section). Open:
-  * the segmenter reads seg_model per region (`metadata.seg_models`): tools/segment_regions.py
-    (feature/parallel-segmentation, not on main; main merged into it 2026-12-02, 3300415, runner unchanged)
-    still segments every region with `segmentation.active` and stops on a region done with another version
-    (`region_state`). Next: the seg_model contract (per-region model, done.json `segmentation_version` = the
-    seg_model ID used), then the 02.2 cells;
+  * the segmenter reads seg_model per region (`metadata.seg_models`): done 2026-12-02 on feature/parallel-segmentation
+    (phenalizer/segstate.py: per-region model, file names with the ID, records, up-to-date check; 02.2 = runner front
+    end). Open: see "Segmentation" below;
   * trained models: one folder per model in projects/<name>/models/<ID>/ (next to Mesmer_model/; the folder
     name is the seg_model ID, `settings.seg_model_source`). What the folder must contain: segmentation chat;
   * round-1 version is `mesmer_v1` (renamed from v1, eda9334). project/TopGut_mainrun has main merged in
@@ -138,14 +136,22 @@
 - `utils.extract_channel_names_from_qptiff` (single file, dedupes, reads every page) is only used by notebook 00's
   optional single-file cell.
 
-## Segmentation (02.1, tools/segment_regions.py)
+## Segmentation (02.1, 02.2, tools/segment_regions.py, phenalizer/segstate.py)
 
-- **First region of a notebook batch** is segmented with the patch cell's membrane combination (no global_threshold
-  clipping, normalised by the max), all later ones with the batch function's (clipped to global_threshold). The SLURM
-  runner gives every region the batch version. Decide: fix the notebook (batch function `patch_before_first=True` in
-  cell 21) — changes the test_run reference for its first region (reg004) only.
-- Pickles: `seg_output_<region>.pickle` holds the whole region image (about 2x the crop); TopGut: ~4 TB for 438 regions,
-  more than work's 1 TB. Decide where they live (scratch is purged after 13 days), or keep only masks + features.
+- seg_model contract (2026-12-02, feature/parallel-segmentation, not on main): see CLAUDE.md "Segmentation per
+  region" and docs/updates/2026-12-02_seg_model_contract.md. Open:
+  * new test_run 02/03/04 reference (19 regions, new names): move the old ones to
+    test_run/old_results/2026-12-02_pre_membrane_fix/ after Matthias's OK;
+  * 03.1 checks every crop of the settings' slides; a subset run (only some regions) needs a crop folder with
+    only those crops. A `regions` choice in 03.1 if needed;
+  * the preview-all cell of 02.1/02.2 draws every region with the active recipe; regions with another seg_model
+    get their own recipe only in the runner's per-region previews;
+  * segmentation.slurm for TopGut: needs the `sinfo` output (README "Running segmentation on a cluster");
+  * 02.2 into sync_notebooks CONVERTED: ask Matthias (project copies of 02.2 are local versions);
+  * trained models (models/<ID>/; idea: MODEL.yaml with a sha256 of the weights, weights outside git): not now.
+- Pickles: `seg_output_<region>__<seg_model>.pickle` holds the region image twice (img_ref + image_dict, about 2x
+  the crop) + features + masks; TopGut: ~3.6 TB for 438 regions, more than work's 1 TB. Proposal (task 4 of
+  2026-12-02): masks npz + features csv + a downsampled uint8 overlay; decide before the TopGut run.
 - Overlapping crops (TMA8 027/028, TMA9 029/030, TMA10 022/023): cells in the overlap are segmented twice (see below).
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
