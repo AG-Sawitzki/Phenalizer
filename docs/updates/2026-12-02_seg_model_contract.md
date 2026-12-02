@@ -1,0 +1,93 @@
+# 2026-12-02 Segmentation: the seg_model contract, records, 02.2 as the runner's front end
+
+Branch `feature/parallel-segmentation` (from 8a20298). Decisions: Matthias, 2026-12-01/02 (see the brief of that day).
+
+## 1. What a region's segmentation is now
+
+* **Model per region.** With a `metadata:` section in settings.yaml the segmenter takes each region's `seg_model`
+  from `root_path/metadata.csv` (`metadata.seg_models`: validated first, stops with region + value + nearest
+  allowed value); without one (test_run, Pim_mainrun, KFO, ...) every region gets `segmentation.active`.
+  `settings.seg_model_source(id)`: `("version", v)` -> Mesmer with version v's membrane recipe
+  (`settings.membrane_recipe(v)`); `("model", folder)` -> stops: trained models are not supported yet.
+* **File names carry the ID**, one set per region, no archive:
+
+  | File | Name |
+  |---|---|
+  | features | `02_segmentation/<unique_region>__<seg_model>_features.csv` |
+  | pickles | `pickle_dir/seg_output_<unique_region>__<seg_model>.pickle`, `overlay_<...>.pickle` |
+  | mask PNGs | `03_Mesmer_segmentation_masks/<unique_region>__<seg_model>_mask_overview.png` (+ `_mask_detail.png`) |
+  | record | `02_segmentation/_runner/<unique_region>.done.json` (record_version 2) |
+  | last failure | `02_segmentation/_runner/<unique_region>.failed.json` (removed by the next success) |
+
+  No seg_model ID may contain `__`: version names and model folders stop the settings load, a metadata value
+  stops `validate`.
+* **Up to date** (`segstate.region_status`) = the record matches all of: seg_model; crop file, bytes, image shape,
+  slide offset (`<slide>_region_offsets.csv`, x/y/w/h), sha256; the version's recipe fingerprint; the sha256 of the
+  slide's `<slide>_channelnames.txt`; nuclei_channel and diameter (added: they change the masks too).
+  Crop sha256: from `<slide>_handover.csv` (source `manifest`; a manifest size that differs from the file stops),
+  else computed once at segmentation time (source `computed`); a later check re-hashes only when the crop's size
+  or mtime changed. States: up_to_date, todo, out_of_date (+ reasons), failed, partial, doubled, legacy.
+* **Writing** (`segstate.run_region`): only missing or out-of-date regions. The batch function writes into
+  `_runner/_staging/<region>__<seg_model>.<pid>/` (same file system), the files are renamed into place when the
+  region is complete, the record is written, then every other set of the region is deleted. A failure writes
+  `failed.json` and leaves the old set and record as they were; the region stays `failed` (03.1 stops) until a
+  run succeeds: never a fallback to the old set. Two complete sets of one region: `doubled`, stop and ask.
+* **Several versions in one folder**: `segmentation_<version>.yaml` + settings copy per version used (written by
+  `list` and by 02.1's batch cell, not by every SLURM task).
+* **Record** also: recipe values, files, cells, seconds, peak RSS, host, CPU model (/proc/cpuinfo), threads
+  (OMP / TF env, CPUs available, TensorFlow intra/inter-op), package versions (spacec, deepcell, tensorflow, numpy,
+  python), runner (02.1 / segment_regions), settings path + md5, SLURM job/task, finished.
+* **Legacy mode**: a folder with old names, no version-2 record and no metadata section is read by 03.1 as before
+  with `WARNING legacy mode (project <name>) ...`; no migration. Old names next to new ones, or old names in a
+  project with a metadata section, stop. Segmenting into a legacy folder stops (use a new folder).
+
+## 2. Code
+
+| Place | What |
+|---|---|
+| `phenalizer/segstate.py` (new) | names, record, inventory, crop identity, region_status, run_region, files_for_03, readers (region_sets, features_path, find_set) |
+| `phenalizer/segmentation.py` (new) | `segment_regions(ctx, tifs, runner)`: plan (seg_models, recipes, channels), previews + batch with `BATCH_ARGS` (= 02.1's arguments), per region through run_region; `apply_thread_env` |
+| `phenalizer/utils.py` | `batch_segment_pickle_plot_then_store(..., name_suffix="")` (default = old names) |
+| `phenalizer/settings.py` | `__` refused; `segmentation.slurm` (partition, constraint, threads, mem, time; absent = None = as before) |
+| `phenalizer/metadata.py` | `validate`: `__` in seg_model; `segmentation_used`: record v2 `seg_model` |
+| `phenalizer/channels.py` | `REGION_RE` accepts `<region>__<seg_model>_features.csv` |
+| `phenalizer/pdo.py`, `preprocessing.py` | export_masks, lumen_readout, asinh_layer_from_features find the new names |
+| `tools/segment_regions.py` | list (`--out-all`), run, run-local (one process per region), submit (sbatch command from segmentation.slurm), status (+ CPU/thread check) |
+| `tools/hpc/segment.sbatch` | OMP/MKL/TF intra threads = THREADS or SLURM_CPUS_PER_TASK, inter-op 2, printed |
+| `tools/compare_runs.py` | matches by region + seg_model; `--map-legacy` for a new run vs an old reference |
+| `tools/check_feature_pages.py` | region_sets |
+| notebook 02.1 | batch cell = `segmentation.segment_regions(..., runner="02.1", previews=False)`; overlay rebuild by set |
+| notebook 02.2 | setup/preview/test cells = 02.1's; load runner, list, run (WSL / HPC), status |
+| notebook 03.1 | `segstate.files_for_03` first (stops with the list); file pattern; overlays from the check |
+| README | "Running segmentation on a cluster" |
+
+## 3. Checks (WSL)
+
+Folders: `~/phenalizer_runs/2026-12-02_seg_model/` (nb21, nb22, q011, twover, smoke); crops linked from
+`D:/PCF/Processing/Phenalizer/test_run/01_tissue_extract`, data_path = `~/phenalizer_runs/2026-12-01_runner_check/data`,
+run from projects/test_run (models/Mesmer_model), test_run settings.yaml unchanged.
+
+| Check | Result |
+|---|---|
+| unittest (all; tests/test_segstate.py new, 34) | 217 tests OK |
+| 02.1 master (nbclient, 18.0 min) -> nb21; 02.2 master, run cell WSL mode (20.5 min) -> nb22 | 19 of 19 regions, records v2, recipe 20d2ad5c in segmentation_v1.yaml and all 38 records; crop checksums "computed" |
+| compare_runs --masks nb21 vs nb22 | RESULT: IDENTICAL (20 tables incl. check_features.csv, 63,825 cells; 19 masks identical) |
+| compare_runs --masks --map-legacy nb21 (and nb22) vs `2026-12-01_runner_check/rn` | 19 of 19 tables identical (58,546 cells), 19 of 19 masks identical; RESULT: DIFFERENCES FOUND only because the notebooks' check_features.csv (test segmentation cell) has no counterpart in rn (tables new/old: 20 19) |
+| 03.1 + 04 on reg011 alone (q011: reg011's set from nb21) vs today's test_run | 02 reg011 5236 -> 5279 cells; 03 table 5105 -> 5148 cells (+43); 04 5148 cells, labels not comparable cell by cell. As expected (fixed recipe) |
+| 03.1 on all 19 (nb21) | 57,093 cells after the filters (02: 58,546); 18 regions without metadata row (test_run's metadata.csv has reg011 only): warnings |
+| 04 on all 19 (nb21) | stops in cell 31 (marker x MC heatmap): `linkage(..., metric="correlation")` on an all-zero minmax row -> "The condensed distance matrix must contain only finite values". 04 is unchanged; test_run's 04 had only run on reg011 |
+| two-version test (twover: settings copy + metadata section + v2, 3 regions; reg013 v1, reg010 v1, reg020 v2) | per-region recipes (v1 20d2ad5c, v2 4f8db813), names `__v1` / `__v2`, segmentation_v1.yaml + _v2.yaml; status: up_to_date 3, one CPU model + thread count; 03.1 passes, seg_model = seg_model_used |
+| reg010 -> v2 in metadata.csv | list: only reg010 out_of_date ("seg_model 'v1' -> 'v2'; recipe 20d2ad5c -> 4f8db813"); 03.1 stops (SegStateError: out_of_date 1); runner re-segments reg010 only, its v1 set deleted; 03.1 passes, seg_model_used v2 |
+| legacy mode: `rn` (old names, old done.json, no metadata section) | files_for_03: 19 regions with "WARNING legacy mode (project test_run) ..." |
+| crop sha256 on /mnt/d (computed) | 0.3-1 s per crop on test_run (88 MB - 1.3 GB) |
+
+Pickles (task 4): `seg_output_<...>.pickle` = dict img_ref (C x H x W uint16 = the crop), image_dict (the same
+channels again, separate arrays, not views), features (DataFrame), masks (int32). So 2x the crop + masks: test_run
+22 GB for 10.3 GB of crops. reg011 (2752 x 4544, 5279 cells): pickle 1.65 GB, overlay pickle 150 MB (float32
+RGB, 12 B/px); masks as uint32 npz 0.35 MB (0.03 B/px); overlay as uint8 npz 5.3 MB full size, 1.4 MB at 1/2, 0.4 MB
+at 1/4. Only 02.1's overlay-rebuild cell needs the images (it could read the crop); compare_runs, check_feature_pages
+and pdo.export_masks need only the masks; 03.1 only the overlay.
+
+## 4. Open
+
+See docs/TODO.md "Segmentation".
