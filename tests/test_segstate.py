@@ -62,7 +62,7 @@ def _runner():
     return mod
 
 
-def fake_segment(cells=3, fail=False, detail=True):
+def fake_segment(cells=3, fail=False, detail=True, empty_table=False, zero_mask=False):
     """segment_fn writing what the batch function writes (names with the suffix), into the given folders."""
     calls = []
 
@@ -72,11 +72,14 @@ def fake_segment(cells=3, fail=False, detail=True):
             raise RuntimeError("Mesmer exploded")
         stem = ss.region_key(tif) + suffix
         os.makedirs(os.path.join(sdir, ss.MASK_SUBDIR), exist_ok=True)
-        pd.DataFrame({"label": range(1, cells + 1), "DAPI": [1.0] * cells}).to_csv(
-            os.path.join(sdir, f"{stem}_features.csv"), index=False)
+        if empty_table:                                                      # what SPACEc writes on no features
+            open(os.path.join(sdir, f"{stem}_features.csv"), "w").close()
+        else:
+            pd.DataFrame({"label": range(1, cells + 1), "DAPI": [1.0] * cells}).to_csv(
+                os.path.join(sdir, f"{stem}_features.csv"), index=False)
+        masks = np.zeros((3, 4), np.int32) if zero_mask else np.arange(12, dtype=np.int32).reshape(3, 4)
         with open(os.path.join(pdir, f"masks_{stem}.npz"), "wb") as f:     # + the recipe, to check which made it
-            np.savez_compressed(f, masks=np.arange(12, dtype=np.int32).reshape(3, 4),
-                                recipe=np.array(recipe["fingerprint"]))
+            np.savez_compressed(f, masks=masks, recipe=np.array(recipe["fingerprint"]))
         ss.save_overlay(os.path.join(pdir, f"overlay_{stem}.npz"), np.full((1, 3, 4, 3), 0.5, np.float32))
         kinds = ["mask_overview"] + (["mask_detail"] if detail else [])
         for k in kinds:
@@ -534,6 +537,45 @@ class TestReaders(unittest.TestCase):
             self.assertEqual(full.shape, (5, 7, 3))
             self.assertTrue((full[2, :6, 1] == 128).all(), full[:, :, 1])
             self.assertTrue((full[:, 6, 0] == 255).all())       # edge padding: full value at the odd edge
+
+
+class TestZeroCellsAndShape(unittest.TestCase):
+    def test_zero_cells_is_a_valid_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Project(tmp)
+            res, _ = ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(empty_table=True, zero_mask=True), runner="t")
+            ss.run_region(p.ctx(), T2, "mesmer_v1", fake_segment(), runner="t")
+            self.assertEqual(res, "done")
+            self.assertEqual(ss.read_record(p.seg, R1)["cells"], 0)
+            self.assertEqual(ss.region_status(p.ctx(), T1, "mesmer_v1").state, ss.UP_TO_DATE)
+            warned = []
+            out = ss.files_for_03(p.ctx(), warn=warned.append)
+            self.assertEqual(sorted(out), [R2])                              # left out of 03.1, with a warning
+            self.assertTrue(any("no cells" in w and R1 in w for w in warned), warned)
+
+    def test_empty_table_with_cells_in_the_mask_still_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Project(tmp)
+            with self.assertRaisesRegex(ss.SegStateError, "empty feature table"):
+                ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(empty_table=True), runner="t")
+            self.assertEqual(ss.region_status(p.ctx(), T1, "mesmer_v1").state, ss.FAILED)
+
+    def test_shape_read_once_while_the_crop_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Project(tmp)
+            ss.run_region(p.ctx(), T1, "mesmer_v1", fake_segment(), runner="t")
+            calls, real = [], ss._shape
+            ss._shape = lambda path: calls.append(path) or real(path)
+            try:
+                self.assertEqual(ss.region_status(p.ctx(), T1, "mesmer_v1").state, ss.UP_TO_DATE)
+                self.assertEqual(calls, [])                                   # recorded shape reused
+                path = os.path.join(p.crops, T1)
+                st = os.stat(path)
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10 ** 9))   # "changed": read again
+                ss.region_status(p.ctx(), T1, "mesmer_v1")
+                self.assertEqual(len(calls), 1)
+            finally:
+                ss._shape = real
 
 
 class TestPickleFormat(unittest.TestCase):

@@ -75,7 +75,7 @@ def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=Tr
         raise RunnerError(f"no crops selected in {ctx.crop_dir}")
     _check_offsets(ctx, picked)
     by, recipes = segmentation.plan(ctx, picked)                 # stops: metadata, '__', trained model, channels
-    sts = segstate.statuses(ctx, picked, by, rehash=rehash)
+    sts = segstate.statuses(ctx, picked, by, rehash=rehash, progress=100 if verbose and len(picked) > 100 else None)
     stop = [s for s in sts if s.state in segstate.STOP_STATES]
     df = pd.DataFrame([dict(tif=t, region=s.key, seg_model=s.seg_model, used=s.used, state=s.state,
                             todo=s.state != segstate.UP_TO_DATE, reasons="; ".join(s.reasons))
@@ -238,7 +238,7 @@ def status(ctx, list_path, logs=None, csv=None, rehash=True, verbose=True):
     from phenalizer import segstate
     tifs = _read_list(list_path)
     by = segstate.seg_models_for(ctx, [segstate.region_key(t) for t in tifs])
-    sts = segstate.statuses(ctx, tifs, by, rehash=rehash)
+    sts = segstate.statuses(ctx, tifs, by, rehash=rehash, progress=100 if verbose and len(tifs) > 100 else None)
     results = _log_results(logs)
     rows = []
     for i, (tif, s) in enumerate(zip(tifs, sts), 1):
@@ -262,6 +262,9 @@ def status(ctx, list_path, logs=None, csv=None, rehash=True, verbose=True):
                   f"{sec.max() / 60:.1f} max; peak memory {mem.median():.1f} GB median, {mem.max():.1f} max")
         for line in mlines:
             print(line)
+        empty = [s.key for s in sts if s.state == segstate.UP_TO_DATE and segstate.zero_cell(s.record)]
+        if empty:
+            print(f"0 cells (Mesmer found none; 03.1 leaves them out with a warning): {empty}")
         if len(bad):
             print("not up to date (segment only these: list --todo):")
             print(bad[["task", "region", "seg_model", "used", "state", "reasons", "log_result", "last_error"]]
