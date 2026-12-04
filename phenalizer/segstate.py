@@ -349,7 +349,12 @@ def crop_identity(crop_dir, tif, info=None, compute=True, previous=None):
     st = os.stat(path)
     key = region_key(tif)
     slide = _slide_of(key)
-    out = {"file": tif, "bytes": int(st.st_size), "mtime_ns": int(st.st_mtime_ns), "shape": _shape(path)}
+    prev = previous or {}
+    same_file = prev.get("bytes") == int(st.st_size) and prev.get("mtime_ns") == int(st.st_mtime_ns)
+    # the image shape: read from the TIFF only for a new or changed crop (reading it walks every page header:
+    # minutes for 438 multi-GB crops on cephfs-2); unchanged size + mtime = the recorded shape, like the checksum
+    shape = prev["shape"] if same_file and isinstance(prev.get("shape"), list) else _shape(path)
+    out = {"file": tif, "bytes": int(st.st_size), "mtime_ns": int(st.st_mtime_ns), "shape": shape}
     off_file, off_rows = info.offsets(slide)
     out["offsets_file"] = os.path.basename(off_file) if off_rows is not None else None
     out["offset"] = (off_rows or {}).get(key) if off_rows is not None else None
@@ -361,8 +366,7 @@ def crop_identity(crop_dir, tif, info=None, compute=True, previous=None):
                                 f"says {size}: the crop was changed after the handover.")
         out.update(checksum=sha, checksum_source="manifest", checksum_seconds=0.0)
         return out
-    prev = previous or {}
-    if prev.get("checksum") and prev.get("bytes") == out["bytes"] and prev.get("mtime_ns") == out["mtime_ns"]:
+    if prev.get("checksum") and same_file:
         out.update(checksum=prev["checksum"], checksum_source=prev.get("checksum_source", "computed"),
                    checksum_seconds=prev.get("checksum_seconds"))
         return out
@@ -553,10 +557,22 @@ def region_status(ctx, tif, seg_model, rehash=True):
     return Status(key, seg_model, OUT_OF_DATE if why else UP_TO_DATE, why, rec, files)
 
 
-def statuses(ctx, tifs, seg_models, rehash=True):
-    """[Status] for every crop (seg_models: {unique_region: seg_model})."""
+def statuses(ctx, tifs, seg_models, rehash=True, progress=None):
+    """[Status] for every crop (seg_models: {unique_region: seg_model}). ``progress``: print a line every that
+    many regions (long lists on a slow file system), else nothing."""
+    import sys
     ctx.refresh()
-    return [region_status(ctx, t, seg_models[region_key(t)], rehash=rehash) for t in tifs]
+    out, t0 = [], time.time()
+    for i, t in enumerate(tifs, 1):
+        out.append(region_status(ctx, t, seg_models[region_key(t)], rehash=rehash))
+        if progress and (i % progress == 0 or i == len(tifs)):
+            print(f"  checked {i} of {len(tifs)} regions ({time.time() - t0:.0f} s)", file=sys.stderr, flush=True)
+    return out
+
+
+def zero_cell(rec):
+    """A version-2 record of a region where Mesmer found no cells (a valid result: an empty punch, a fragment)."""
+    return is_v2(rec) and rec.get("cells") == 0
 
 
 def summary(sts):
@@ -700,13 +716,21 @@ def run_region(ctx, tif, seg_model, segment_fn, runner, force=False, extra=None)
         missing = [k for k in REQUIRED if k not in staged]
         if missing:
             raise SegStateError(f"{key}: the segmentation wrote no {missing} (see the SPACEc messages above)")
+        n_cells = None
         if os.path.getsize(staged["features"]) < 10:
-            raise SegStateError(f"{key}: empty feature table (SPACEc only prints a feature-extraction error)")
+            # SPACEc writes an empty table both when Mesmer finds no cells and when feature extraction fails:
+            # only an all-zero mask makes it a valid result (0 cells: an empty punch / fragment; status and 03.1
+            # name it, metadata region_type excluded removes it later)
+            if "masks" in staged and not load_masks(staged["masks"])["masks"].any():
+                n_cells = 0
+            else:
+                raise SegStateError(f"{key}: empty feature table (SPACEc only prints a feature-extraction error)")
         now = os.stat(os.path.join(ctx.crop_dir, tif))
         if (now.st_size, now.st_mtime_ns) != (crop["bytes"], crop["mtime_ns"]):
             raise SegStateError(f"{tif} changed during the segmentation")
         import pandas as pd
-        n_cells = len(pd.read_csv(staged["features"], usecols=[0]))
+        if n_cells is None:
+            n_cells = len(pd.read_csv(staged["features"], usecols=[0]))
     except BaseException as e:
         write_failure(ctx, key, seg_model, f"{type(e).__name__}: {e}")
         shutil.rmtree(sdir, ignore_errors=True)
@@ -843,10 +867,14 @@ def files_for_03(ctx, warn=print):
         raise SegStateError(f"segmentation not complete / not up to date ({summary(sts)}); re-segment these first "
                             "(02.1 / 02.2 / tools/segment_regions.py run only these):\n  "
                             + "\n  ".join(s.line() for s in bad))
+    empty = [s.key for s in sts if zero_cell(s.record)]
+    if empty:
+        warn(f"WARNING {len(empty)} region(s) where Mesmer found no cells, not read (an empty punch or fragment: "
+             f"set region_type excluded in metadata.csv, or leave it out of the extraction): {empty}")
     extra = sorted(set(inv.sets) - {region_key(t) for t in tifs})
     if extra:
         warn(f"WARNING {len(extra)} region(s) with segmentation files but no crop of a slide in settings.yaml, "
              f"not read: {extra[:10]}")
     print(f"segmentation check: {len(sts)} regions up to date ({summary(sts)})")
     return {s.key: {"features": s.files["features"], "overlay": s.files.get("overlay"), "seg_model_used": s.used}
-            for s in sts}
+            for s in sts if not zero_cell(s.record)}

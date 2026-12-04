@@ -124,6 +124,21 @@ and pdo.export_masks need only the masks; 03.1 only the overlay.
 * test_run (still pickles) now reads as out_of_date 19 ("old file format") until its 02 is replaced by the slim
   set (waits for Matthias's OK).
 
-## 6. Open
+## 6. TopGut round 1 on HPC (2026-12-02/03) and two fixes
+
+* test_run as a SLURM array on HPC (crops from cephfs-2 `qptiff_TopGut_Pim`, settings copy with
+  segmentation.slurm): 19 of 19 up to date, 58,546 cells (= WSL), one CPU (Xeon Gold 6240R), 8 threads; 1.8 min
+  median / 3.8 max, peak 3.3 / 5.8 GB.
+* TopGut round 1 (job 32594398, 438 regions, mesmer_v1 ef204623, cascadelake, 8 threads, 96G): 437 up to date,
+  10,804,195 cells; 5.7 min median / 10.5 max, peak 9.2 / 11.5 GB (largest crop 6.9 GB). One failed:
+  TMA7 reg021 (704 x 256 px, 37 MB): Mesmer found no cells (max label 0), SPACEc wrote an empty table.
+* Fix 1 (Matthias: yes): 0 cells is a valid result when the mask is all zero (record `cells: 0`, up to date;
+  `status` lists it; 03.1 leaves it out with a warning; region_type excluded later). An empty table with cells in
+  the mask is still a failure.
+* Fix 2: `status` took about an hour for 438 regions (checksums came from the manifests, mtimes equal): the crop
+  shape was read from each multi-GB TIFF on cephfs-2 every time. Now reused from the record while size + mtime are
+  unchanged (like the checksum); `list`/`status` print progress every 100 regions.
+
+## 7. Open
 
 See docs/TODO.md "Segmentation".
