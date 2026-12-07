@@ -317,6 +317,9 @@ def detect_tissue_ROIs(
     output_filename="TMA_layout_all_qptiff_side_by_side_v2.png",
     numbering="y_then_x",
     row_gap=0.5,
+    box_map=True,
+    box_map_filename="region_maps_all_TMA.png",
+    map_slides=None,
 ):
     """
     Run tissue detection on one or more qptiff files, sort ROI labels, and save a
@@ -342,6 +345,15 @@ def detect_tissue_ROIs(
     row_gap : float
         "rows" only: a new row starts where the centroid y jumps by more than row_gap x the median
         region height.
+    box_map : bool
+        Also write the box map (phenalizer.extract.plot_region_box_map): the brightened slide image with
+        one cyan box per region, labelled with the region (= crop) number, title with the cut-offs.
+        False skips it (tests, batch jobs). The coloured map above is written either way.
+    box_map_filename : str
+        Name of the box map in tissue_extract_dir_01 (all slides side by side).
+    map_slides : list[str] | None
+        None: box map of every slide. ["TMA6"]: only these slides, large, in region_maps_TMA6.png
+        ("all_TMA" in box_map_filename replaced by the names).
 
     Returns
     -------
@@ -530,6 +542,11 @@ def detect_tissue_ROIs(
         bbox_inches="tight",
     )
     plt.show()
+
+    if box_map:
+        from .extract import plot_region_box_map
+        plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_idx, summary_df,
+                            tissue_extract_dir_01, box_map_filename, map_slides=map_slides)
 
     return tissueframes_sorted_by_idx, summary_df
 
