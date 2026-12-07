@@ -304,3 +304,129 @@ def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, 
             print(f"     reg{int(r.region_id):03d}: {r.flags}")
         paths.append(png_path)
     return paths
+
+
+# ---------------------------------------------------------------- box map (detection, notebook 01)
+BOX_COLOR = "cyan"
+
+
+def slide_label(file_name):
+    """Short slide name for titles: the ``TMA<n>`` token of the file name, else the file stem."""
+    import re
+    base = os.path.basename(str(file_name))
+    m = re.search(r"(?<![A-Za-z0-9])TMA\d+(?![0-9])", base)
+    return m.group(0) if m else base.split(".")[0]
+
+
+def match_slides(file_names, names):
+    """Indices of the files whose name contains one of ``names`` as a whole token ("TMA1" never matches
+    TMA10), or equals it (file name or stem). Stops on a name that matches no file."""
+    import re
+    hits, unmatched = [], []
+    for name in names:
+        pat = re.compile(r"(?<![A-Za-z0-9])" + re.escape(str(name)) + r"(?![A-Za-z0-9])")
+        found = [i for i, f in enumerate(file_names)
+                 if os.path.basename(str(f)) == name or pat.search(os.path.basename(str(f)))]
+        if not found:
+            unmatched.append(name)
+        hits += [i for i in found if i not in hits]
+    if unmatched:
+        raise ValueError(f"map_slides: {unmatched} match no slide. Slides: "
+                         f"{[slide_label(f) for f in file_names]}")
+    return sorted(hits)
+
+
+def box_table(tissueframe, region_col="region1"):
+    """One row per region: min/max x and y of its pixels (downscaled grid, inclusive), label = region number."""
+    g = tissueframe.groupby(region_col).agg(x0=("x", "min"), x1=("x", "max"), y0=("y", "min"), y1=("y", "max"))
+    g = g.astype(int).reset_index().rename(columns={region_col: "region"})
+    g["region"] = g["region"].astype(int)
+    return g.sort_values("region").reset_index(drop=True)
+
+
+def stretch(im, low=1.0, high=99.5, gamma=0.5):
+    """Contrast stretch to the low/high percentile, then gamma (0.5 brightens dim punches)."""
+    im = np.asarray(im, dtype=float)
+    lo, hi = np.percentile(im, [low, high])
+    out = np.clip((im - lo) / (hi - lo), 0, 1) if hi > lo else np.zeros_like(im)
+    return out ** gamma
+
+
+def plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_idx, cutoffs, out_dir, filename,
+                        map_slides=None, region_col="region1", show=True):
+    """Box map of the detected regions, to see missed or cut punches while tuning the per-slide cut-offs.
+
+    Per slide: the downscaled tissue-finding image (``resized_im_by_file``; 1st-99.5th percentile stretch,
+    gamma 0.5), one cyan box per region (min/max x and y of the region's pixels in the tissueframe) labelled
+    with the region number = the number its crop gets (``<slide>_reg<NNN>.tif``, region_offsets.csv), title:
+    TMA name, region count, lower/upper cut-off. All slides side by side in one PNG.
+
+    Parameters
+    ----------
+    cutoffs : dict {idx: (lower, upper)} or DataFrame with columns idx, lower_cutoff, upper_cutoff
+        (summary_df of detect_tissue_ROIs).
+    filename : str
+        PNG name in ``out_dir`` (e.g. settings.output_name("region_maps_all_TMA.png")).
+    map_slides : list of str | None
+        None: every detected slide. Else only these slides (e.g. ["TMA6"], matched as a whole token of the
+        file name), drawn larger; "all_TMA" in ``filename`` is replaced by the names (region_maps_TMA6.png).
+    show : bool
+        plt.show() the figure (notebook); False closes it (batch, tests).
+
+    Returns
+    -------
+    png_path : str
+    boxes : DataFrame, one row per drawn box: idx, slide, region, x0, x1, y0, y1 (downscaled px, inclusive).
+    """
+    import matplotlib.pyplot as plt
+    import matplotlib.patheffects as pe
+    from matplotlib.patches import Rectangle
+
+    if hasattr(cutoffs, "itertuples"):
+        cutoffs = {int(r.idx): (float(r.lower_cutoff), float(r.upper_cutoff)) for r in cutoffs.itertuples()}
+    idx_list = sorted(tissueframes_sorted_by_idx)
+    if map_slides:
+        names = [str(n) for n in map_slides]
+        wanted = match_slides([file_path[i] for i in idx_list], names)
+        idx_list = [idx_list[i] for i in wanted]
+        tag = "_".join(names)
+        stem, ext = os.path.splitext(filename)
+        filename = stem.replace("all_TMA", tag) + ext if "all_TMA" in stem else f"{stem}_{tag}{ext}"
+    if not idx_list:
+        raise ValueError("plot_region_box_map: no detected slide to draw")
+
+    images = {i: resized_im_by_file[os.path.basename(str(file_path[i]))] for i in idx_list}
+    # size: every image pixel gets >= `scale` output pixels (single punches readable), within PNG limits
+    dpi = 150
+    scale = 4.0 if map_slides else 2.0
+    max_w = max(im.shape[1] for im in images.values())
+    max_h = max(im.shape[0] for im in images.values())
+    scale = min(scale, 30000 / (max_w * len(idx_list)), 30000 / max_h)
+    panel_w, panel_h = max_w * scale / dpi, max_h * scale / dpi
+    fontsize = max(6.0, min(14.0, 2.2 * scale))
+    fig, axes = plt.subplots(1, len(idx_list), figsize=(panel_w * len(idx_list), panel_h + 0.6), dpi=dpi,
+                             squeeze=False, constrained_layout=True)
+    rows = []
+    for ax, idx in zip(axes[0], idx_list):
+        fname = os.path.basename(str(file_path[idx]))
+        boxes = box_table(tissueframes_sorted_by_idx[idx], region_col)
+        ax.imshow(stretch(images[idx]), cmap="gray", vmin=0, vmax=1, interpolation="nearest")
+        for b in boxes.itertuples():
+            ax.add_patch(Rectangle((b.x0 - 0.5, b.y0 - 0.5), b.x1 - b.x0 + 1, b.y1 - b.y0 + 1,
+                                   fill=False, edgecolor=BOX_COLOR, linewidth=0.8))
+            t = ax.text(b.x0 - 0.5, b.y0 - 1.0, str(b.region), color=BOX_COLOR, fontsize=fontsize,
+                        fontweight="bold", ha="left", va="bottom")
+            t.set_path_effects([pe.Stroke(linewidth=2.0, foreground="black"), pe.Normal()])
+            rows.append(dict(idx=idx, slide=fname, region=b.region, x0=b.x0, x1=b.x1, y0=b.y0, y1=b.y1))
+        lo, hi = cutoffs.get(idx, (float("nan"), float("nan")))
+        ax.set_title(f"{slide_label(fname)} | {len(boxes)} regions | cut-off {lo:g} / {hi:g}\n{fname}",
+                     fontsize=fontsize + 2)
+        ax.set_axis_off()
+    png_path = os.path.join(str(out_dir), filename)
+    fig.savefig(png_path, dpi=dpi)
+    print(f"box map: {png_path}")
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
+    return png_path, pd.DataFrame(rows, columns=["idx", "slide", "region", "x0", "x1", "y0", "y1"])
