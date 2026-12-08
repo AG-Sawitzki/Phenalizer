@@ -5,8 +5,9 @@
 #SBATCH --output=x2_handover_%x_%j.log
 # Hand the checked v2 crops of ONE slide over from scratch (staging) to storage:
 #   scratch .../extractor_v2/<TMA>/01_tissue_extract  ->  qptiff/01_tissue_extract (cephfs-2)
-# Copy, sha256 check per file, manifest <slide>_handover.csv; stops if old files of this slide are still
-# in the final folder (old numbering: same names, other regions) or if space is short.
+# Copy, sha256 check per file (also against the staging manifest <slide>_handover.csv of notebook 01, when
+# there; a difference is a WARNING), new manifest <slide>_handover.csv in the final folder. Files of this slide
+# already in the final folder with other content are listed and overwritten; stops only if space is short.
 #   sbatch --job-name=ho_TMA3 tools/hpc/x2_handover.sbatch TMA3 --dry-run           (what would happen)
 #   sbatch --job-name=ho_TMA3 tools/hpc/x2_handover.sbatch TMA3                     (copy + verify)
 #   sbatch --job-name=ho_TMA3 tools/hpc/x2_handover.sbatch TMA3 --delete-staging    (copy, verify, delete scratch copy)
