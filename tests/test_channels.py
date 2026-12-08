@@ -93,13 +93,11 @@ class ChannelsTest(unittest.TestCase):
             self.q(f"S_TMA{t}_Scan1.er", self.common)
         for t in (1, 2):
             self.q(f"S_TMA{t}_Scan1.er", self.moved)
-        df = channels.write_all_slide_channelnames(self.d, reference=self.common).set_index("slide")
+        df = channels.write_all_slide_channelnames(self.d).set_index("slide")
         self.assertEqual(len(df), 5)
         self.assertEqual(df.loc["S_TMA3_Scan1.er", "order"], "A")              # majority order = A
         self.assertEqual(df.loc["S_TMA1_Scan1.er", "order"], "B")
         self.assertTrue(df["same_markers"].all())
-        self.assertEqual(df["same_as_reference"].sum(), 3)
-        self.assertEqual(df.loc["S_TMA2_Scan1.er", "first_diff_page"], 1)
         for slide in df.index:
             self.assertTrue(os.path.isfile(os.path.join(self.d, slide + channels.SUFFIX)))
         self.assertFalse(os.path.exists(os.path.join(self.d, "channelnames.txt")))   # the single file is not touched

@@ -188,8 +188,8 @@ Last updated 2026-11-26.
   `channel_file` per region), 03.1, OME-TIFFs. Never read channels by index or from one file for all slides.
   All slides of a project must have the same marker set (`channels.check_marker_sets`, else stop). 03.1 aligns
   the feature columns by name into the project order (page order of most slides; `03_preprocessing/channel_order.csv`).
-  The single `channelnames.txt` is no longer read by the pipeline. Checks: `tools/check_channel_order.py`
-  (qptiffs), `tools/check_ome_channels.py` (OME sidecars), `tools/audit_feature_order.py` (old feature tables).
+  There is no single `channelnames.txt` in the pipeline any more (tests/test_no_old_inputs.py). Checks:
+  `tools/check_ome_channels.py` (OME sidecars), `tools/audit_feature_order.py` (old feature tables).
 
 ## Statistics
 - One value per test unit, never per cell. The test unit is chosen explicitly per analysis:

@@ -7,7 +7,7 @@ line k = the instrument's ``<Biomarker>`` of full-resolution page k of that slid
 TIFFs. One name per page: unlike ``utils.extract_channel_names_from_qptiff`` nothing is deduplicated, and a
 name that occurs twice stops with an error (a duplicate would make the page order ambiguous).
 
-The single ``channelnames.txt`` is left as it is (still read by notebooks 01-03.1).
+There is no single ``channelnames.txt`` for all slides any more.
 
 No SPACEc or config import here, so the module also runs outside the notebooks.
 """
@@ -96,12 +96,11 @@ def write_slide_channelnames(qptiff_path, out_dir=None):
     return path, names, status
 
 
-def write_all_slide_channelnames(data_path, out_dir=None, reference=None):
+def write_all_slide_channelnames(data_path, out_dir=None):
     """``<slide>_channelnames.txt`` for every ``*.qptiff`` in ``data_path``; returns a summary table.
 
     Columns: slide, n_channels, order (A, B, ... : slides with the same page order share a letter, A = the
-    order of the most slides), same_markers (same set as order A), same_as_reference (page order equal to
-    ``reference``, e.g. the single channelnames.txt; None if not given), first_diff_page, file, status.
+    order of the most slides), same_markers (same set as order A), file, status.
     """
     import pandas as pd
 
@@ -117,19 +116,9 @@ def write_all_slide_channelnames(data_path, out_dir=None, reference=None):
         counts[r["names"]] = counts.get(r["names"], 0) + 1
     orders = sorted(counts, key=lambda k: (-counts[k], [r["names"] for r in rows].index(k)))
     letter = {k: chr(ord("A") + i) for i, k in enumerate(orders)}
-    ref = tuple(reference) if reference is not None else None
-    out = []
-    for r in rows:
-        n = r["names"]
-        first = next((i for i, (a, b) in enumerate(zip(n, ref)) if a != b), None) if ref is not None else None
-        if ref is not None and first is None and len(n) != len(ref):
-            first = min(len(n), len(ref))
-        out.append(dict(slide=r["slide"], n_channels=len(n), order=letter[n], same_markers=set(n) == set(orders[0]),
-                        same_as_reference=None if ref is None else n == ref, first_diff_page=first,
-                        file=r["file"], status=r["status"]))
-    df = pd.DataFrame(out)
-    df["first_diff_page"] = df["first_diff_page"].astype("Int64")
-    return df
+    out = [dict(slide=r["slide"], n_channels=len(r["names"]), order=letter[r["names"]],
+                same_markers=set(r["names"]) == set(orders[0]), file=r["file"], status=r["status"]) for r in rows]
+    return pd.DataFrame(out)
 
 
 # ------------------------------------------------------------------ per-region lookup and the project order
