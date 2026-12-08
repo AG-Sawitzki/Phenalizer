@@ -15,7 +15,7 @@ tissue_extraction:
   sigma: 5
   histogram_bins: 150
   histogram_clip_percentile: 60
-  padding: 0
+  padding: 2000 #px
   # extractor v2
   reader: tiles        # only the tiles inside each region; a corrupt tile is zeroed and logged, not the page
   numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
@@ -33,46 +33,46 @@ tissue_extraction:
   # the damaged one is ...qptiff.damaged); check its sha256 (18ae770b...) before extracting.
   # TMA10: the old run planned 1-35, but only 6 region TIFFs exist on the HPC (kernel died 2026-09-08).
   slides:
-    20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:   # old idx 0, old regions 1-42
-      lower_cutoff: 0.003
+    20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:  
+      lower_cutoff: 0.0008
       upper_cutoff: 0.03
-      regions: "1-42"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                     # WSL run, old regions 1-46
-      lower_cutoff: 0.004
+      regions: "1-42" 
+    20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                   
+      lower_cutoff: 0.0008
       upper_cutoff: 0.02
-      regions: "1-46"    # v2 detection 2026-11-26 (46 regions); new copy of the qptiff from D: (2026-11-27)
-    20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff:                     # old idx 1, old regions 1-46
-      lower_cutoff: 0.003
-      upper_cutoff: 0.03
-      regions: "1-46"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260731_101X_ABC_HMB_bleach45minx2_TMA4_Scan1.er.qptiff:                     # old idx 2, old regions 1-44
-      lower_cutoff: 0.003
-      upper_cutoff: 0.045    # region 9 splits into two punches at 0.03
-      regions: "1-44"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260803_101X_ABC_HMB_bleach45minx2_TMA5_Scan1.er.qptiff:                     # old idx 3, old regions 1-44
-      lower_cutoff: 0.003
-      upper_cutoff: 0.03
-      regions: "1-44"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260808_101X_ABC_HMB_bleach45minx2_TMA6_Scan1.er.qptiff:                     # old idx 4, old regions 1-41
-      lower_cutoff: 0.002
-      upper_cutoff: 0.03
-      regions: "1-41"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260812_101X_ABC_HMB_bleach45minx2_TMA7_Scan1.er.qptiff:                     # old idx 5, old regions 1-46
-      lower_cutoff: 0.002
-      upper_cutoff: 0.03
-      regions: "1-46"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260817_101X_ABC_HMB_bleach45minx2_TMA8_Scan1.er.qptiff:                     # old idx 6, old regions 1-47
-      lower_cutoff: 0.002
-      upper_cutoff: 0.03
-      regions: "1-47"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260821_101X_ABC_HMB_bleach45minx2_TMA9_Scan1.er.qptiff:                     # old idx 7, old regions 1-47
-      lower_cutoff: 0.002
-      upper_cutoff: 0.03
-      regions: "1-47"    # all regions of the v2 detection (2026-11-26), fragments checked later
-    20260825_101X_ABC_HMB_bleach45minx2_TMA10_Scan1.er.qptiff:                    # old idx 8, old regions 1-35
-      lower_cutoff: 0.002
-      upper_cutoff: 0.03
-      regions: "1-35"    # all regions of the v2 detection (2026-11-26), fragments checked later
+      regions: "1-46"    
+    20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff: 
+      lower_cutoff: 0.0001
+      upper_cutoff: 0.025 # 0.03 splits region 4 into 4&5 on top
+      regions: "1-44"  
+    20260731_101X_ABC_HMB_bleach45minx2_TMA4_Scan1.er.qptiff:
+      lower_cutoff: 0.0001 #003
+      upper_cutoff: 0.048 # reg4 and 5 stay separated, any attempt to merge them yields in reg7 and 12 to merge
+      regions: "1-44,!39"    # 39 speckle
+    20260803_101X_ABC_HMB_bleach45minx2_TMA5_Scan1.er.qptiff:            
+      lower_cutoff: 0.0003
+      upper_cutoff: 0.03 #03 was ok
+      regions: "1-44"   
+    20260808_101X_ABC_HMB_bleach45minx2_TMA6_Scan1.er.qptiff:                
+      lower_cutoff: 0.001 #0.0017, 002  is too high and misses a couple of weak bad punches
+      upper_cutoff: 0.013 #015
+      regions: "1-45,!21"  # 21 speckle
+    20260812_101X_ABC_HMB_bleach45minx2_TMA7_Scan1.er.qptiff:              
+      lower_cutoff: 0.0005
+      upper_cutoff: 0.02
+      regions: "1-47,!21"    # 21 speckle
+    20260817_101X_ABC_HMB_bleach45minx2_TMA8_Scan1.er.qptiff:                
+      lower_cutoff: 0.00001 # 0.0001 
+      upper_cutoff: 0.015 # 0.016 
+      regions: "1-48,!35"    # 35 probably speckle
+    20260821_101X_ABC_HMB_bleach45minx2_TMA9_Scan1.er.qptiff:           
+      lower_cutoff: 0.005 # 0.0004
+      upper_cutoff: 0.0108 #we cannot go below that
+      regions: "1-49,!3,!15,!32,!36"    # couple of speckles and (reg032) some tissue double counted
+    20260825_101X_ABC_HMB_bleach45minx2_TMA10_Scan1.er.qptiff:         
+      lower_cutoff: 0.001 #0008 
+      upper_cutoff: 0.0108
+      regions: "1-15,17-21,23-37,!31,!33,!34"    # couple of speckles
 
 # ---------------------------------------------------------------- 02 segmentation
 # A new attempt = a new version below + change 'active'. Never edit an old version:
