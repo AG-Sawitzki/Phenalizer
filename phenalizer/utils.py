@@ -132,9 +132,13 @@ def extract_channel_names_from_qptiff(path: Path):
 
     raise ValueError("Could not find channel names in QPTIFF page metadata.")
 
-# export the channelnames.txt file to the qptiff data folder (its called data_path in the notebook)
 def write_channelnames_txt(channel_names, output_dir):
-    """Write channelnames.txt into output_dir and return output path."""
+    """Write the single channelnames.txt into output_dir and return its path.
+
+    Only for the old notebooks of projects/KFO_project7 (not converted; its notebook 00 imports this). The
+    pipeline does not use it: every slide has its own <slide>_channelnames.txt (phenalizer.channels).
+    Remove it when KFO_project7 runs the master notebooks.
+    """
     formatted = "\n".join(channel_names)
     output_path = Path(output_dir) / "channelnames.txt"
     output_path.write_text(formatted + "\n", encoding="utf-8")

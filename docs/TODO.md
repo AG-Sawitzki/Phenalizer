@@ -102,7 +102,7 @@
 
 ## Channel order differs between slides (found 2026-11-30, urgent)
 
-- `tools/check_channel_order.py` on the HPC (2026-11-30, all 10 TopGut qptiffs; differing pages in
+- `tools/check_channel_order.py` (removed 2026-12-08) on the HPC (2026-11-30, all 10 TopGut qptiffs; differing pages in
   `/data/cephfs-1/work/projects/sawitzki-topgut-pcf/channel_order_check.csv`): TMA3-TMA10 match the HPC
   channelnames.txt; **TMA1 (2nd run) and TMA2 differ in pages 62-95**: their Caveolin cycle (AF 750) was
   imaged earlier (page 62; page 95 on the other slides), so pages 62-94 hold the next marker of the list.

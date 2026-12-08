@@ -19,12 +19,10 @@ SINGLE = re.compile(r"""['"]channelnames\.txt['"]|/channelnames\.txt\b""")
 DRAFT = "settings.draft.yaml"
 TEXT = (".py", ".sh", ".sbatch", ".conf", ".yaml", ".yml", ".groovy", ".txt", ".csv", ".json")
 
-# Known uses of the single file, on purpose (not part of the pipeline). Each needs a reason.
+# Known uses of the single file outside the pipeline. Each needs a reason.
 ALLOWED = {
-    ("tools/check_channel_order.py", "channelnames.txt"): "diagnostic: compares each qptiff with the single file",
-    ("tools/write_slide_channelnames.py", "channelnames.txt"): "compares the new per-slide files with the single "
-                                                               "file, only if it is there",
-    ("phenalizer/utils.py", "channelnames.txt"): "writes the single file (optional cell of notebook 00), no read",
+    ("phenalizer/utils.py", "channelnames.txt"): "write_channelnames_txt: writes it for KFO_project7's own old "
+                                                 "notebook 00 (not converted), no read",
 }
 
 
