@@ -12,7 +12,7 @@
 #
 # Paths: tools/hpc/annotation_trial.conf (the only place). Trial folder: $TRIAL_BASE/<TMA>/.
 # Settings (metadata section: columns, allowed values, seg_model): $SETTINGS from the conf, else
-# projects/$PROJECT/settings.yaml, else its settings.draft.yaml; metadata, prepare and copy-uploads use it.
+# projects/$PROJECT/settings.yaml (if it exists); metadata, prepare and copy-uploads use it.
 set -euo pipefail
 WT=$(cd "$(dirname "$0")/../.." && pwd)
 # ANNOTATION_TRIAL_CONF: another conf file (for a test outside the HPC); default the one next to this script
@@ -26,10 +26,8 @@ fi
 if [ -n "${ENV_ACTIVATE:-}" ]; then set +u; source "$ENV_ACTIVATE" spacec; set -u; fi
 export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 PROJECT=${PROJECT:-TopGut_PCF_analysis}; ANNOTATOR=${ANNOTATOR:-}; PROJECT_ROOT=${PROJECT_ROOT:-${TOPGUT_ROOT:-}}
-if [ -z "${SETTINGS:-}" ]; then
-    for f in "$WT/projects/$PROJECT/settings.yaml" "$WT/projects/$PROJECT/settings.draft.yaml"; do
-        [ -f "$f" ] && { SETTINGS=$f; break; }
-    done
+if [ -z "${SETTINGS:-}" ] && [ -f "$WT/projects/$PROJECT/settings.yaml" ]; then
+    SETTINGS=$WT/projects/$PROJECT/settings.yaml
 fi
 SETTINGS_ARGS=(); [ -n "${SETTINGS:-}" ] && SETTINGS_ARGS=(--settings "$SETTINGS")
 COLORS=$WT/projects/$PROJECT/channel_colors.csv

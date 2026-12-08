@@ -25,6 +25,51 @@ NUMBERING = ("y_then_x", "rows")
 READERS = ("page", "tiles")
 
 
+# ------------------------------------------------------------------ crop manifest
+# <slide>_handover.csv next to the crops: one row per region TIFF (file, bytes, sha256). Written by the crop cell
+# of notebook 01 (utils.extract_regions_from_spec_table) in the folder it writes to, and again by
+# tools/handover_crops.py in the final folder; the handover checks its copy against the staging manifest.
+MANIFEST_COLUMNS = ["file", "bytes", "sha256"]
+
+
+def manifest_path(folder, slide):
+    """``<folder>/<slide>_handover.csv`` (``slide`` = file stem of the qptiff)."""
+    return os.path.join(str(folder), f"{slide}_handover.csv")
+
+
+def sha256_file(path, block=64 << 20):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(block), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def manifest_row(folder, name):
+    """Manifest row of the file ``<folder>/<name>``."""
+    path = os.path.join(str(folder), name)
+    return {"file": name, "bytes": os.path.getsize(path), "sha256": sha256_file(path)}
+
+
+def read_manifest(folder, slide):
+    """{file: (bytes, sha256)} of ``<slide>_handover.csv`` in ``folder``, or None if there is none."""
+    path = manifest_path(folder, slide)
+    if not os.path.exists(path):
+        return None
+    df = pd.read_csv(path, dtype={"file": str, "sha256": str})
+    return {r.file: (int(r.bytes), r.sha256) for r in df.itertuples(index=False)}
+
+
+def write_manifest(folder, slide, rows):
+    """Write ``<slide>_handover.csv`` (sorted by file; replaces an older one). Returns its path."""
+    path = manifest_path(folder, slide)
+    df = pd.DataFrame(list(rows), columns=MANIFEST_COLUMNS).sort_values("file")
+    df.to_csv(path + ".part", index=False)
+    os.replace(path + ".part", path)
+    return path
+
+
 class TileReader:
     """Crops of qptiff pages that decode only the tiles (or strips) inside the crop."""
 

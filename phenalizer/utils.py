@@ -615,6 +615,10 @@ def extract_regions_from_spec_table(
     region_map : bool
         Also write <slide>_region_offsets.csv and <slide>_region_map.png (positions on the slide, flags).
 
+    Every region TIFF written is listed with its size and sha256 in <slide>_handover.csv in the same folder
+    (phenalizer.extract.write_manifest; the format of tools/handover_crops.py). Region TIFFs of a slide that are
+    already there are overwritten, with one note per slide.
+
     Returns
     -------
     pd.DataFrame
@@ -699,6 +703,12 @@ def extract_regions_from_spec_table(
         all_corrupted_pages = set()  # Track all corrupted pages for this file
         failed_regions = []
         bad_tiles = []               # reader="tiles": one row per tile that could not be decoded
+        manifest_rows = []           # <slide>_handover.csv: file, bytes, sha256 of every region TIFF written
+
+        # crops of this slide from an earlier run: a note, then they are overwritten (never a stop)
+        earlier = glob.glob(os.path.join(glob.escape(str(tissue_extract_dir_01)), glob.escape(file_tag) + "_reg*.tif"))
+        if earlier:
+            print(f"{file_tag}: {len(earlier)} files already there, overwriting")
 
         if region_map:
             boxes = ex.flag_boxes(ex.region_boxes(tissueframe, selected_region_ids, region_col,
@@ -805,6 +815,8 @@ def extract_regions_from_spec_table(
                         pass
                 continue
 
+            manifest_rows.append(ex.manifest_row(tissue_extract_dir_01, os.path.basename(out_path)))
+
             if corrupted_pages:
                 print(
                     f"idx={idx} saved region {region_num}/{n_regions} "
@@ -816,6 +828,14 @@ def extract_regions_from_spec_table(
                     f"idx={idx} saved region {region_num}/{n_regions} "
                     f"id={region_id} [{ymin}:{ymax}, {xmin}:{xmax}]"
                 )
+
+        # manifest of exactly the region TIFFs written now (rows of files not written this time are dropped)
+        old_manifest = ex.read_manifest(tissue_extract_dir_01, file_tag) or {}
+        dropped = sorted(set(old_manifest) - {r["file"] for r in manifest_rows})
+        if dropped:
+            print(f"  manifest: {len(dropped)} row(s) of an earlier run removed (not written now), e.g. {dropped[:3]}")
+        manifest = ex.write_manifest(tissue_extract_dir_01, file_tag, manifest_rows)
+        print(f"  manifest: {manifest} ({len(manifest_rows)} region TIFFs)")
 
         tiles_note = {}
         if reader == "tiles":
