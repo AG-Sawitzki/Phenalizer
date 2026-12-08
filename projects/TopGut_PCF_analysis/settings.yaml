@@ -15,7 +15,7 @@ tissue_extraction:
   sigma: 5
   histogram_bins: 150
   histogram_clip_percentile: 60
-  padding: 2000 #px
+  padding: 20 #px
   # extractor v2
   reader: tiles        # only the tiles inside each region; a corrupt tile is zeroed and logged, not the page
   numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
