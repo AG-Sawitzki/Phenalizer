@@ -7,6 +7,9 @@
 #   sbatch --job-name=ho_TMA6 tools/hpc/handover_regions.sbatch <project> TMA6 --dry-run          (what would happen)
 #   sbatch --job-name=ho_TMA6 tools/hpc/handover_regions.sbatch <project> TMA6                    (copy + verify)
 #   sbatch --job-name=ho_TMA6 tools/hpc/handover_regions.sbatch <project> TMA6 --delete-staging   (copy, verify, delete pickup copy)
+#   ... --remove-stale    also delete this slide's files in the final folder that are not in the pickup folder (old
+#                         crops whose numbers the new extraction does not have), after the copy is verified;
+#                         with --dry-run: list them as "would remove"
 #   ... [--staging DIR]   take the crops from DIR instead of the pickup folder
 # <project> = folder name under projects/; the slide is found as in extract_regions.sbatch (<tag>.qptiff or the one
 # *_<tag>_*.qptiff in data_path). Paths from projects/<project>/config.hpc.yaml:
@@ -15,13 +18,13 @@
 #                   config has no scratch_path)
 # The copy is tools/handover_crops.py: sha256 check per file (also against the pickup manifest <slide>_handover.csv
 # of notebook 01, when there; a difference is a WARNING), new manifest <slide>_handover.csv in the final folder.
-# Files of this slide already in the final folder with other content are listed and overwritten; stops only if
-# space is short.
+# Files of this slide already in the final folder with other content are listed and overwritten; files of this
+# slide not in the pickup folder are listed and kept (deleted with --remove-stale); stops only if space is short.
 # ENV_ACTIVATE: the conda activate script (default below; set it empty to keep the environment sbatch inherits).
 set -euo pipefail
 project=${1:-}; tag=${2:-}
 if [ -z "$project" ] || [ -z "$tag" ]; then
-    echo "usage: sbatch --job-name=ho_<tag> tools/hpc/handover_regions.sbatch <project> <tag> [--dry-run|--delete-staging] [--staging DIR]"; exit 1
+    echo "usage: sbatch --job-name=ho_<tag> tools/hpc/handover_regions.sbatch <project> <tag> [--dry-run|--delete-staging] [--remove-stale] [--staging DIR]"; exit 1
 fi
 shift 2
 STAGE_ARG=; pass=()

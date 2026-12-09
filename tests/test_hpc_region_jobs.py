@@ -166,6 +166,13 @@ class RegionJobs(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(final)), sorted(
             [SLIDE6 + n for n in ("_reg001.tif", "_reg002.tif", "_region_offsets.csv", "_handover.csv")]))
         self.assertTrue(os.path.exists(os.path.join(stage, SLIDE6 + "_reg001.tif")))   # kept without --delete-staging
+        # an old crop the new extraction does not have: removed with --remove-stale (passed through to the tool)
+        stale = os.path.join(final, SLIDE6 + "_reg021.tif")
+        open(stale, "wb").close()
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--remove-stale")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"removed stale {SLIDE6}_reg021.tif", r.stdout)
+        self.assertFalse(os.path.exists(stale))
 
     def test_handover_staging_override_and_stage_path(self):
         old_run = os.path.join(self.tmp, "scratch", "extractor_v2", "TMA6", "01_tissue_extract")

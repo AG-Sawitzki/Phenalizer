@@ -16,7 +16,9 @@ Files already in the final folder
 ---------------------------------
 * identical to the staging file: left as they are (not copied again);
 * same name, other content (e.g. old crops with the old numbering): listed, then overwritten;
-* files of this slide that are not in the staging folder: listed and left as they are (not in the new manifest).
+* files of this slide that are not in the staging folder (e.g. a region the new ``regions`` spec leaves out, or
+  numbers the old cut-offs found and the new ones do not): listed and left as they are (not in the new manifest);
+  with ``--remove-stale`` they are deleted, after every copied file was verified.
 The tool warns, it never blocks the copy; segstate (step 02) notices which crops changed.
 
 Stops only if the final file system has not enough free space for the copy. Deletes the staging copy (and the
@@ -25,6 +27,7 @@ staging manifest) only with ``--delete-staging``, and only after every file was 
 Usage
 -----
     python tools/handover_crops.py --staging <dir> --final <dir> --slide <stem> [--dry-run] [--delete-staging]
+                                   [--remove-stale]
 """
 import argparse
 import os
@@ -42,6 +45,9 @@ def main(argv=None):
     ap.add_argument("--slide", required=True, help="file stem of the slide, e.g. 20260803_..._TMA5_Scan1.er")
     ap.add_argument("--dry-run", action="store_true", help="only list what would be copied")
     ap.add_argument("--delete-staging", action="store_true", help="delete the staging files after verification")
+    ap.add_argument("--remove-stale", action="store_true",
+                    help="delete the files of this slide in the final folder that are not in the staging folder "
+                         "(after verification)")
     a = ap.parse_args(argv)
 
     manifest_name = os.path.basename(ex.manifest_path(a.staging, a.slide))
@@ -69,7 +75,8 @@ def main(argv=None):
 
     os.makedirs(a.final, exist_ok=True)
     existing = [f for f in os.listdir(a.final)
-                if f.startswith(a.slide + "_") and f != manifest_name and not f.endswith(".part")]
+                if f.startswith(a.slide + "_") and f != manifest_name and not f.endswith(".part")
+                and os.path.isfile(os.path.join(a.final, f))]
     staged = set(files)
     others = sorted(f for f in existing if f not in staged)
     h_src = {}
@@ -89,9 +96,12 @@ def main(argv=None):
         for f in differing:
             print("   ", f)
     if others:
-        print(f"{len(others)} file(s) of this slide in {a.final} are not in the staging folder, left as they are:")
+        what = "removed after the copy (--remove-stale)" if a.remove_stale else "left as they are"
+        print(f"{len(others)} file(s) of this slide in {a.final} are not in the staging folder, {what}:")
         for f in others:
             print("   ", f)
+        if not a.remove_stale:
+            print("    (--remove-stale deletes them after the copy)")
 
     todo = [f for f in files if f not in identical]
     # space: each copy replaces the file of the same name; the largest .part exists next to its old file
@@ -106,6 +116,9 @@ def main(argv=None):
     if a.dry_run:
         for f in todo:
             print("  would overwrite" if f in differing else "  would copy", f)
+        if a.remove_stale:
+            for f in others:
+                print("  would remove", f)
         for w in warnings:
             print("WARNING:", w)
         return 0
@@ -127,6 +140,10 @@ def main(argv=None):
         rows.append(dict(file=f, bytes=os.path.getsize(dst), sha256=h))
     manifest = ex.write_manifest(a.final, a.slide, rows)
     print(f"all {len(rows)} files verified in {a.final}; manifest {manifest}")
+    if a.remove_stale:
+        for f in others:
+            os.remove(os.path.join(a.final, f))
+            print(f"  removed stale {f}")
     for w in warnings:
         print("WARNING:", w)
     if a.delete_staging:
