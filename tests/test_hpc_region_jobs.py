@@ -1,8 +1,8 @@
-"""HPC slide jobs (2026-12-09): extract_slide.sbatch, handover_slide.sbatch, detect_slides.sbatch on a fake project.
+"""HPC region jobs (2026-12-09): extract_regions.sbatch, handover_regions.sbatch, detect_regions.sbatch on a fake project.
 
 The scripts run with plain bash (no SLURM): SLURM_SUBMIT_DIR = a temporary worktree whose projects/fake/ holds
 config.hpc.yaml and settings.yaml, ENV_ACTIVATE empty, `python` = this interpreter and `jupyter` a stub that only
-records what notebook 01 would have been given. handover_slide.sbatch runs the real tools/handover_crops.py.
+records what notebook 01 would have been given. handover_regions.sbatch runs the real tools/handover_crops.py.
 Checked: the paths read from the config, the pickup folder, the slide lookup and the generated run files.
 """
 import glob
@@ -28,7 +28,7 @@ mkdir -p 01_tissue_extract
 """
 
 
-class SlideJobs(unittest.TestCase):
+class RegionJobs(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         t = self.tmp
@@ -77,9 +77,9 @@ class SlideJobs(unittest.TestCase):
         with open(self.stub_log) as f:
             return dict(line.rstrip("\n").split("=", 1) for line in f)
 
-    # extract_slide.sbatch
+    # extract_regions.sbatch
     def test_extract_default_pickup(self):
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA6")
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         stage = os.path.join(self.scratch, "01_tissue_extract_staging")
         run = os.path.join(self.scratch, "01_extract_runs", "TMA6")
@@ -107,7 +107,7 @@ class SlideJobs(unittest.TestCase):
     def test_extract_stage_path_from_config_and_full_stem(self):
         stage = os.path.join(self.tmp, "pickup")
         self.write_config(extract_stage_path=stage)
-        r = self.run_script("extract_slide.sbatch", "fake", SLIDE6)
+        r = self.run_script("extract_regions.sbatch", "fake", SLIDE6)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"pickup folder: {stage}\n", r.stdout)
         run = os.path.join(self.scratch, "01_extract_runs", SLIDE6)
@@ -117,33 +117,33 @@ class SlideJobs(unittest.TestCase):
         stage = os.path.join(self.scratch, "01_tissue_extract_staging")
         os.makedirs(stage)
         open(os.path.join(stage, SLIDE6 + "_reg001.tif"), "w").close()
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA6")
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"{SLIDE6}: 1 files already there, overwriting", r.stdout)
 
     def test_extract_refusals(self):
-        r = self.run_script("extract_slide.sbatch", "fake")
+        r = self.run_script("extract_regions.sbatch", "fake")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("usage:", r.stdout)
-        r = self.run_script("extract_slide.sbatch", "nope", "TMA6")
+        r = self.run_script("extract_regions.sbatch", "nope", "TMA6")
         self.assertIn("ERROR: no", r.stdout)
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA7")
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA7")
         self.assertIn("ERROR: 0 qptiffs match *_TMA7_*.qptiff", r.stdout)
         open(os.path.join(self.data, "20260902_rerun_TMA6_Scan1.er.qptiff"), "w").close()
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA6")
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
         self.assertIn("ERROR: 2 qptiffs match", r.stdout)
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA16")   # no channel file
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA16")   # no channel file
         self.assertIn("_channelnames.txt (write it with notebook 00", r.stdout)
         open(os.path.join(self.data, SLIDE16 + "_channelnames.txt"), "w").close()
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA16")   # no regions
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA16")   # no regions
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("has no regions", r.stdout + r.stderr)
         self.assertFalse(os.path.exists(self.stub_log))
         self.write_config(scratch_path=None)
-        r = self.run_script("extract_slide.sbatch", "fake", "TMA6")
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
         self.assertIn("ERROR: no scratch_path", r.stdout)
 
-    # handover_slide.sbatch (real tools/handover_crops.py)
+    # handover_regions.sbatch (real tools/handover_crops.py)
     def stage_files(self, stage):
         os.makedirs(stage, exist_ok=True)
         for n in ("_reg001.tif", "_reg002.tif", "_region_offsets.csv"):
@@ -155,13 +155,13 @@ class SlideJobs(unittest.TestCase):
         stage = os.path.join(self.scratch, "01_tissue_extract_staging")
         final = os.path.join(self.data, "01_tissue_extract")
         self.stage_files(stage)
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6", "--dry-run")
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"pickup folder: {stage}\n", r.stdout)
         self.assertIn(f"final folder: {final}\n", r.stdout)
         self.assertIn(f"would copy {SLIDE6}_reg001.tif", r.stdout)
         self.assertEqual(glob.glob(os.path.join(final, "*")), [])
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6")
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(sorted(os.listdir(final)), sorted(
             [SLIDE6 + n for n in ("_reg001.tif", "_reg002.tif", "_region_offsets.csv", "_handover.csv")]))
@@ -171,29 +171,29 @@ class SlideJobs(unittest.TestCase):
         old_run = os.path.join(self.tmp, "scratch", "extractor_v2", "TMA6", "01_tissue_extract")
         self.stage_files(old_run)
         self.write_config(extract_stage_path=os.path.join(self.tmp, "pickup"))
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6", "--dry-run", "--staging", old_run)
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run", "--staging", old_run)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"pickup folder: {old_run}\n", r.stdout)
         self.assertIn("would copy", r.stdout)
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6", "--dry-run")
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run")
         self.assertIn(f"pickup folder: {os.path.join(self.tmp, 'pickup')}\n", r.stdout)
         self.assertNotEqual(r.returncode, 0)   # nothing there
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6", "--staging")
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--staging")
         self.assertIn("--staging needs a folder", r.stdout)
 
     def test_handover_without_scratch_path(self):
         self.write_config(scratch_path=None)
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6", "--dry-run")
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run")
         self.assertIn("neither extract_stage_path nor scratch_path", r.stdout)
         stage = os.path.join(self.tmp, "pickup")
         self.stage_files(stage)
-        r = self.run_script("handover_slide.sbatch", "fake", "TMA6", "--dry-run", "--staging", stage)
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run", "--staging", stage)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(f"final folder: {os.path.join(self.root, '01_tissue_extract')}\n", r.stdout)
 
-    # detect_slides.sbatch
+    # detect_regions.sbatch
     def test_detect(self):
-        r = self.run_script("detect_slides.sbatch", "fake")
+        r = self.run_script("detect_regions.sbatch", "fake")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         run = os.path.join(self.scratch, "01_extract_runs", "detect")
         self.assertIn(f"skipped (no {SLIDE16}_channelnames.txt", r.stdout)

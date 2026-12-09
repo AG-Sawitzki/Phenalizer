@@ -1,14 +1,14 @@
 #!/bin/bash
-#SBATCH --job-name=handover_slide
+#SBATCH --job-name=handover_regions
 #SBATCH --time=24:00:00
 #SBATCH --mem=4G
-#SBATCH --output=handover_slide_%x_%j.log
+#SBATCH --output=handover_regions_%x_%j.log
 # Hand the checked crops of ONE slide over from the pickup folder (staging) to storage. Submit from the worktree root:
-#   sbatch --job-name=ho_TMA6 tools/hpc/handover_slide.sbatch <project> TMA6 --dry-run          (what would happen)
-#   sbatch --job-name=ho_TMA6 tools/hpc/handover_slide.sbatch <project> TMA6                    (copy + verify)
-#   sbatch --job-name=ho_TMA6 tools/hpc/handover_slide.sbatch <project> TMA6 --delete-staging   (copy, verify, delete pickup copy)
+#   sbatch --job-name=ho_TMA6 tools/hpc/handover_regions.sbatch <project> TMA6 --dry-run          (what would happen)
+#   sbatch --job-name=ho_TMA6 tools/hpc/handover_regions.sbatch <project> TMA6                    (copy + verify)
+#   sbatch --job-name=ho_TMA6 tools/hpc/handover_regions.sbatch <project> TMA6 --delete-staging   (copy, verify, delete pickup copy)
 #   ... [--staging DIR]   take the crops from DIR instead of the pickup folder
-# <project> = folder name under projects/; the slide is found as in extract_slide.sbatch (<tag>.qptiff or the one
+# <project> = folder name under projects/; the slide is found as in extract_regions.sbatch (<tag>.qptiff or the one
 # *_<tag>_*.qptiff in data_path). Paths from projects/<project>/config.hpc.yaml:
 #   pickup folder = extract_stage_path if set, else <scratch_path>/01_tissue_extract_staging
 #   final folder  = the one the notebooks read: data_path/01_tissue_extract (root_path/01_tissue_extract if the
@@ -21,7 +21,7 @@
 set -euo pipefail
 project=${1:-}; tag=${2:-}
 if [ -z "$project" ] || [ -z "$tag" ]; then
-    echo "usage: sbatch --job-name=ho_<tag> tools/hpc/handover_slide.sbatch <project> <tag> [--dry-run|--delete-staging] [--staging DIR]"; exit 1
+    echo "usage: sbatch --job-name=ho_<tag> tools/hpc/handover_regions.sbatch <project> <tag> [--dry-run|--delete-staging] [--staging DIR]"; exit 1
 fi
 shift 2
 STAGE_ARG=; pass=()
