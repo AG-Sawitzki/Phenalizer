@@ -133,6 +133,41 @@ class Handover(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.final, f"{SLIDE}_reg099.tif")))
         self.assertNotIn(f"{SLIDE}_reg099.tif", ex.read_manifest(self.final, SLIDE))
 
+    def test_remove_stale(self):
+        os.makedirs(self.final)
+        stale = [f"{SLIDE}_reg021.tif", f"{SLIDE}_corrupt_tiles.csv"]     # old run: a region the new spec leaves out
+        for f in stale:
+            write(os.path.join(self.final, f), b"old run")
+        other = "20260102_other_TMA2_Scan1.er_reg021.tif"                  # another slide: never touched
+        write(os.path.join(self.final, other), b"other slide")
+        rc, out = self.run_tool()                                         # without the option: kept, hint printed
+        self.assertEqual(rc, 0, out)
+        self.assertIn("not in the staging folder, left as they are:", out)
+        self.assertIn("--remove-stale deletes them after the copy", out)
+        self.assertTrue(all(os.path.exists(os.path.join(self.final, f)) for f in stale))
+        rc, out = self.run_tool("--remove-stale", "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("removed after the copy (--remove-stale)", out)
+        for f in stale:
+            self.assertIn(f"would remove {f}", out)
+            self.assertTrue(os.path.exists(os.path.join(self.final, f)))   # dry run: nothing removed
+        rc, out = self.run_tool("--remove-stale")
+        self.assertEqual(rc, 0, out)
+        for f in stale:
+            self.assertIn(f"removed stale {f}", out)
+        self.assertEqual(sorted(os.listdir(self.final)),
+                         sorted(list(self.data) + [f"{SLIDE}_handover.csv", other]))
+        self.assertLess(out.index("all 3 files verified"), out.index("removed stale"))   # only after the copy
+
+    def test_remove_stale_not_after_a_failed_copy(self):
+        os.makedirs(self.final)
+        write(os.path.join(self.final, f"{SLIDE}_reg021.tif"), b"old run")
+        with mock.patch.object(handover_crops.ex, "sha256_file", side_effect=lambda p: p):   # every copy "differs"
+            with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+                handover_crops.main(["--staging", self.stage, "--final", self.final, "--slide", SLIDE,
+                                     "--remove-stale"])
+        self.assertTrue(os.path.exists(os.path.join(self.final, f"{SLIDE}_reg021.tif")))
+
     def test_space_stop(self):
         Usage = namedtuple("Usage", "total used free")
         with mock.patch.object(handover_crops.shutil, "disk_usage", return_value=Usage(10, 10, 100)):
