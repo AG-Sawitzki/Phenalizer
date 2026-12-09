@@ -166,9 +166,11 @@
 
 
 ### TopGut re-extraction with extractor v2 (2026-11-26)
-- Pass 1 (detection, `tools/hpc/x2_detect.sbatch`): 10 slides, same region counts as the old run, rows OK.
+- Pass 1 (detection, `x2_detect.sbatch`, now `tools/hpc/detect_slides.sbatch <project>`): 10 slides, same
+  region counts as the old run, rows OK.
   Peak memory 64G (the limit): `downscale_local_mean` makes a float64 copy of the full slide. Pass 2 asks 96G.
-- Pass 2 (`tools/hpc/x2_extract.sbatch TMA<n>`, one job per slide): regions "1-N" (fragments later), crops
+- Pass 2 (`x2_extract.sbatch TMA<n>`, now `tools/hpc/extract_slide.sbatch <project> TMA<n>`; one job per slide):
+  regions "1-N" (fragments later), crops
   to scratch `/data/cephfs-1/scratch/projects/sawitzki-topgut-pcf/extractor_v2/<TMA>/01_tissue_extract`
   (purged after 13 days!). cephfs-2 is full (14.8/15 TB): decide where the crops are stored before the purge.
 - TMA2: wait for the new copy (old one renamed to ...qptiff.damaged); check sha256 18ae770b... first.
@@ -184,8 +186,8 @@
   merge: distances across the tear). But the overlapping stripe is in both crops, so its cells are segmented
   twice. To do (02/03): keep a cell only in the region whose watershed mask contains it (region offsets +
   the detection's region mask), or drop cells inside the other region's box.
-- Handover (2026-11-27): crops stay on scratch (staging) until checked, then `tools/hpc/x2_handover.sbatch
-  TMA<n>` copies them to `qptiff/01_tissue_extract` (cephfs-2) with sha256 per file. The old crops of a slide
+- Handover (2026-11-27): crops stay on scratch (staging) until checked, then `x2_handover.sbatch TMA<n>` (now
+  `tools/hpc/handover_slide.sbatch <project> TMA<n>`) copies them to `qptiff/01_tissue_extract` (cephfs-2) with sha256 per file. The old crops of a slide
   must be removed there first (same names, old numbering; cephfs-2 is full anyway): the user's decision.
 - TMA2 (2026-11-27): new copy from D: on the HPC, the damaged one renamed to `...qptiff.damaged`. sha256 of the
   WHOLE file = the D: copy (18ae770b5c44e9723a3c3515b60c35879f3dbfad6cf64ef69128c5abcfd0807b; damaged copy
@@ -207,6 +209,11 @@
   `extractor_v2_run/extract_notebooks/` (work). ~1.94 TB used of the quota; handover_crops.py checks
   file-system free space, not the CephFS quota: check `getfattr -n ceph.quota.max_bytes` / `ceph.dir.rbytes`
   on the project dir by hand before a big copy.
+- HPC slide jobs for any project (2026-12-09): x2_extract/x2_handover/x2_detect renamed to
+  `tools/hpc/extract_slide.sbatch <project> <tag>`, `handover_slide.sbatch <project> <tag> [--dry-run|--delete-staging]
+  [--staging DIR]`, `detect_slides.sbatch <project>`; paths from `projects/<project>/config.hpc.yaml`. One pickup
+  folder shared with notebook 01: `extract_stage_path` if set, else `<scratch_path>/01_tissue_extract_staging/`;
+  run files in `<scratch_path>/01_extract_runs/<tag>/`. `x2_compare.sbatch` is left as it was (old crops are gone).
 - Region previews: TMA2's was written by its extraction (code e778772) and is in `qptiff/01_tissue_extract`. The
   other 9 slides were extracted before the preview existed: their previews are only in
   `extractor_v2_run/01_tissue_extract/` (detect run, work) and on D: `extractor_v2_test/previews/`.
