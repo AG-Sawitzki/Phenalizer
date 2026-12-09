@@ -73,7 +73,6 @@ def write_manifest(folder, slide, rows):
 
 # ------------------------------------------------------------------ tissue finding (notebook 01)
 NORMALISE = ("minmax", "glass")
-GLASS_HIGH_PERCENTILE = 99.5
 
 
 def recorded_blocks(img, factor):
@@ -96,7 +95,9 @@ def glass_level(values):
     """(glass, otsu): Otsu threshold of ``values`` (recorded pixels), glass = median of the values below it.
 
     The lower Otsu class is the glass (plus faint background); its median does not depend on how much of the
-    recorded area is tissue, i.e. on whether the slide was scanned whole or punch by punch."""
+    recorded area is tissue, i.e. on whether the slide was scanned whole or punch by punch. The threshold is
+    computed on log intensities: on the linear scale one very bright punch (a control) draws it up between the
+    ordinary tissue and that punch."""
     from skimage.filters import threshold_otsu
 
     v = np.asarray(values, dtype=float).ravel()
@@ -104,7 +105,8 @@ def glass_level(values):
         raise ValueError("glass_level: no recorded pixels")
     if v.min() == v.max():
         return float(v[0]), float(v[0])
-    t = float(threshold_otsu(v))
+    t = float(np.exp(threshold_otsu(np.log(np.maximum(v, np.finfo(float).tiny)))))
+    t = min(max(t, float(v.min())), float(v.max()))   # exp(log) round-off must not leave the value range
     return float(np.median(v[v <= t])), t
 
 
@@ -119,9 +121,11 @@ def tissue_find_image(combined, downscale_factor, sigma, normalise="minmax"):
     * ``glass``: pixels that are exactly 0 are ignored: a block's value is the mean of its non-zero pixels,
       a block is recorded if more than half of its pixels are non-zero. Not-recorded blocks are filled with
       the glass level before the Gaussian (no dark rim around skipped tiles) and set to 0 afterwards.
-      Scaled as (x - glass) / (high - glass), clipped to [0, 1]: glass = median of the recorded pixels below
-      their Otsu threshold, high = the 99.5th percentile of the recorded pixels above it (the tissue). The
-      cut-offs then mean the same on every slide: a fraction of the tissue's brightness above the glass.
+      Scaled as (x - glass) / (anchor - glass), clipped to [0, 1]: glass = median of the recorded pixels below
+      their Otsu threshold, anchor = median of the recorded pixels above it (the tissue), so one very bright
+      punch (a control) does not set the scale; about half of the tissue pixels are at 1. The cut-offs then
+      mean the same on every slide: a fraction of the typical tissue brightness above the glass.
+      info: glass, anchor, otsu, recorded_share, tissue_at_1 (share of the tissue pixels clipped to 1).
     """
     from skimage.exposure import rescale_intensity
     from skimage.filters import gaussian
@@ -147,11 +151,15 @@ def tissue_find_image(combined, downscale_factor, sigma, normalise="minmax"):
     v = filtered[recorded]
     glass, otsu = glass_level(v)
     tissue = v[v > otsu]
-    high = float(np.percentile(tissue, GLASS_HIGH_PERCENTILE)) if tissue.size else float(v.max())
-    image = np.clip((filtered - glass) / (high - glass), 0, 1) if high > glass else np.zeros_like(filtered)
+    anchor = float(np.median(tissue)) if tissue.size else float(v.max())
+    if anchor > glass:
+        image = np.clip((filtered - glass) / (anchor - glass), 0, 1)
+        tissue_at_1 = float((tissue >= anchor).mean()) if tissue.size else 0.0
+    else:
+        image, tissue_at_1 = np.zeros_like(filtered), 0.0
     image[~recorded] = 0
-    info = {"normalise": "glass", "glass": glass, "high": high, "otsu": otsu,
-            "recorded_share": float(recorded.mean())}
+    info = {"normalise": "glass", "glass": glass, "anchor": anchor, "otsu": otsu,
+            "recorded_share": float(recorded.mean()), "tissue_at_1": tissue_at_1}
     return image, recorded, info
 
 
