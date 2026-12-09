@@ -215,6 +215,9 @@
   [--staging DIR]`, `detect_regions.sbatch <project>`; paths from `projects/<project>/config.hpc.yaml`. One pickup
   folder shared with notebook 01: `extract_stage_path` if set, else `<scratch_path>/01_tissue_extract_staging/`;
   run files in `<scratch_path>/01_extract_runs/<tag>/`. `x2_compare.sbatch` is left as it was (old crops are gone).
+- Handover `--remove-stale` (2026-12-09): deletes the slide's files in the final folder that are not in the pickup
+  folder (old crops, e.g. TMA6 reg021 after the new spec left region 21 out), after every copy is verified; with
+  `--dry-run` listed as "would remove". Without it they are kept and listed, as before.
 - Region previews: TMA2's was written by its extraction (code e778772) and is in `qptiff/01_tissue_extract`. The
   other 9 slides were extracted before the preview existed: their previews are only in
   `extractor_v2_run/01_tissue_extract/` (detect run, work) and on D: `extractor_v2_test/previews/`.
