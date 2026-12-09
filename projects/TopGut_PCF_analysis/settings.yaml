@@ -12,6 +12,7 @@ project:
 # ---------------------------------------------------------------- 01 tissue extractor
 tissue_extraction:
   channels: [DAPI, Pan-Cytokeratin, E-cadherin, Podoplanin, CD147, SMA, Siglec1, Beta-actin]
+  normalise: glass     # minmax (default, old: slide min..max) | glass (relative to the glass; exact-0 pixels = not recorded, ignored)
   sigma: 5
   histogram_bins: 150
   histogram_clip_percentile: 60
@@ -36,23 +37,23 @@ tissue_extraction:
     20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:  
       lower_cutoff: 0.0008
       upper_cutoff: 0.03
-      regions: "1-42" 
+      regions: "1-42" # all good new extractor and new handover to cephf2 test. 
     20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                   
       lower_cutoff: 0.0008
       upper_cutoff: 0.02
-      regions: "1-46"    
+      regions: "1-46"  # all good  
     20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff: 
       lower_cutoff: 0.0001
       upper_cutoff: 0.025 # 0.03 splits region 4 into 4&5 on top
-      regions: "1-44"  
+      regions: "1-45,!5"  #5 possible overlap. 5 is small anyway
     20260731_101X_ABC_HMB_bleach45minx2_TMA4_Scan1.er.qptiff:
       lower_cutoff: 0.0001 #003
       upper_cutoff: 0.048 # reg4 and 5 stay separated, any attempt to merge them yields in reg7 and 12 to merge
-      regions: "1-44,!39"    # 39 speckle
+      regions: "1-44,!39"    # 39 speckle. watch out region 4&5 same punch. cannot be merged without regions 7 and 12 to merge first
     20260803_101X_ABC_HMB_bleach45minx2_TMA5_Scan1.er.qptiff:            
-      lower_cutoff: 0.0003
-      upper_cutoff: 0.03 #03 was ok
-      regions: "1-44"   
+      lower_cutoff: 0.0001 #0.0003
+      upper_cutoff: 0.038 # with 0.003 lowest row two merge, but like this a fragment on the first punch splits. remove:
+      regions: "1-45,!2"   
     20260808_101X_ABC_HMB_bleach45minx2_TMA6_Scan1.er.qptiff:                
       lower_cutoff: 0.001 #0.0017, 002  is too high and misses a couple of weak bad punches
       upper_cutoff: 0.013 #015
@@ -60,19 +61,19 @@ tissue_extraction:
     20260812_101X_ABC_HMB_bleach45minx2_TMA7_Scan1.er.qptiff:              
       lower_cutoff: 0.0005
       upper_cutoff: 0.02
-      regions: "1-47,!21"    # 21 speckle
+      regions: "1-48,!21"    # 21 speckle, 45 split anchor, we might need that one. 
     20260817_101X_ABC_HMB_bleach45minx2_TMA8_Scan1.er.qptiff:                
-      lower_cutoff: 0.00001 # 0.0001 
-      upper_cutoff: 0.015 # 0.016 
-      regions: "1-48,!35"    # 35 probably speckle
+      lower_cutoff: 0.00001  
+      upper_cutoff: 0.015  
+      regions: "1-48,!35"    # 35 probably weakly stained tissue. the punch between reg040 and reg041 is even dimmer and dropped
     20260821_101X_ABC_HMB_bleach45minx2_TMA9_Scan1.er.qptiff:           
       lower_cutoff: 0.005 # 0.0004
       upper_cutoff: 0.0108 #we cannot go below that
-      regions: "1-49,!3,!15,!32,!36"    # couple of speckles and (reg032) some tissue double counted
+      regions: "1-48,!30"    # 30 tissue overlap. Kept 45 because never trash anchor tissue. never
     20260825_101X_ABC_HMB_bleach45minx2_TMA10_Scan1.er.qptiff:         
       lower_cutoff: 0.001 #0008 
       upper_cutoff: 0.0108
-      regions: "1-15,17-21,23-37,!31,!33,!34"    # couple of speckles
+      regions: "1-35,!21,!31"  # 21&31 speckles, 32 probably anchor
 
 # ---------------------------------------------------------------- 02 segmentation
 # A new attempt = a new version below + change 'active'. Never edit an old version:
