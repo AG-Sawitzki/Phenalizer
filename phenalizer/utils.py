@@ -170,6 +170,7 @@ def tissue_finding_overview_all_files(
     row_height_in=3.8,
     output_filename="TMA_tissue_find_all_files.png",
     normalise="minmax",
+    cutoff_table=None,
 ):
     """Build tissue-finding overview plots for all qptiff files and return processed images.
 
@@ -179,8 +180,12 @@ def tissue_finding_overview_all_files(
     ``normalise`` (settings: tissue_extraction.normalise), see phenalizer.extract.tissue_find_image:
     ``minmax`` (default, the old image): scaled from the slide's min to its max. ``glass``: pixels that are
     exactly 0 (tiles the scanner skipped) are ignored, the image is scaled from the glass level (0) to the
-    tissue's 99.5th percentile (1), and the histogram shows the recorded pixels only, so the cut-offs mean
-    the same on every slide.
+    median of the tissue (1), so the cut-offs mean the same on every slide. The plot then shows the image with
+    gamma 0.5 on the same 0..1 colour range for every slide, and a histogram of the recorded pixels above the
+    glass (no histogram_clip_percentile cut, log y-axis) with the slide's cut-offs as vertical lines.
+
+    ``cutoff_table`` (optional, glass mode): DataFrame idx, lower_cutoff, upper_cutoff (settings.slide_tables),
+    idx = position in ``file_path``; drawn into the histogram.
 
     Returns an extract.TissueImages dict {file name: image}, with ``.recorded`` (bool mask per slide) and
     ``.scaling`` (glass level etc. per slide).
@@ -227,6 +232,10 @@ def tissue_finding_overview_all_files(
         axes = np.array([axes])
 
     resized_im_by_file = ex.TissueImages()
+    cutoff_lookup = {}
+    if cutoff_table is not None:
+        cutoff_lookup = {int(r.idx): (float(r.lower_cutoff), float(r.upper_cutoff))
+                         for r in cutoff_table.itertuples(index=False)}
 
     for active_file_idx in range(n_files):
         active_file_path = file_path[active_file_idx]
@@ -248,31 +257,48 @@ def tissue_finding_overview_all_files(
         resized_im_by_file.recorded[active_file] = recorded
         resized_im_by_file.scaling[active_file] = info
         if normalise == "glass":
-            print(f"  glass level {info['glass']:.1f}, tissue {ex.GLASS_HIGH_PERCENTILE}th pct {info['high']:.1f}, "
+            print(f"  glass level {info['glass']:.1f}, anchor (tissue median) {info['anchor']:.1f}, "
+                  f"tissue pixels at 1: {100 * info['tissue_at_1']:.0f}%, "
                   f"recorded {100 * info['recorded_share']:.0f}% of the slide")
 
         image_ax = axes[active_file_idx, 0]
         hist_ax = axes[active_file_idx, 1]
 
-        image_plot = image_ax.imshow(resized_im, cmap="viridis")
+        if normalise == "glass":   # gamma 0.5 as in the box map, the same colour range on every slide
+            from matplotlib.colors import PowerNorm
+            image_plot = image_ax.imshow(resized_im, cmap="viridis", norm=PowerNorm(gamma=0.5, vmin=0, vmax=1))
+        else:
+            image_plot = image_ax.imshow(resized_im, cmap="viridis")
         image_ax.set_title(f"Tissue find | [{active_file_idx}] {active_file}", fontsize=10)
         image_ax.set_axis_off()
         fig.colorbar(image_plot, ax=image_ax, fraction=0.046, pad=0.04)
 
         if normalise == "glass":
-            histogram_values = resized_im[recorded].ravel()   # recorded pixels only (the glass is at 0)
+            # recorded pixels above the glass, all of them (no percentile cut), log counts, cut-offs drawn
+            histogram_values = resized_im[recorded & (resized_im > 0)].ravel()
+            hist_ax.hist(histogram_values, bins=histogram_bins, range=(0, 1), color="gray", edgecolor="black",
+                         log=True)
+            hist_ax.set_xlim(0, 1 + 3.0 / histogram_bins)   # the last bar (pixels clipped to 1) clear of the axis
+            hist_ax.annotate(f"{100 * info['tissue_at_1']:.0f}% of the tissue at 1", xy=(1, 1),
+                             xycoords=("data", "axes fraction"), xytext=(-4, -4), textcoords="offset points",
+                             ha="right", va="top", fontsize=8)
+            cuts = cutoff_lookup.get(active_file_idx)
+            if cuts is not None:
+                for value, name, colour in zip(cuts, ("lower_cutoff", "upper_cutoff"), ("tab:blue", "tab:red")):
+                    hist_ax.axvline(value, color=colour, linewidth=1.2, label=f"{name} {value:g}")
+                hist_ax.legend(fontsize=8, loc="upper center")
+            hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
+            hist_ax.set_xlabel("Intensity above glass (0 = glass, 1 = tissue median), recorded pixels")
+            hist_ax.set_ylabel("Pixel count (log)")
         else:
             histogram_values = resized_im[resized_im > 0].ravel()
-        clip_threshold = np.percentile(histogram_values, histogram_clip_percentile)
-        histogram_values_clipped = histogram_values[histogram_values <= clip_threshold]
+            clip_threshold = np.percentile(histogram_values, histogram_clip_percentile)
+            histogram_values_clipped = histogram_values[histogram_values <= clip_threshold]
 
-        hist_ax.hist(histogram_values_clipped, bins=histogram_bins, color="gray", edgecolor="black")
-        hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
-        if normalise == "glass":
-            hist_ax.set_xlabel(f"Intensity above glass, recorded pixels (<= {histogram_clip_percentile}th pct)")
-        else:
+            hist_ax.hist(histogram_values_clipped, bins=histogram_bins, color="gray", edgecolor="black")
+            hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
             hist_ax.set_xlabel(f"Intensity (<= {histogram_clip_percentile}th pct)")
-        hist_ax.set_ylabel("Pixel count")
+            hist_ax.set_ylabel("Pixel count")
 
     fig.savefig(os.path.join(tissue_extract_dir_01, output_filename), dpi=300, bbox_inches="tight")
     plt.show()

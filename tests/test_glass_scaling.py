@@ -2,6 +2,8 @@
 
 * extract.tissue_find_image: ``minmax`` (default) is the old image exactly; with ``glass`` the glass level of a
   slide with a not-recorded (exactly 0) block lands where it lands on a slide without one, minmax shifts it.
+* glass anchor (follow-up): 1 = the median of the tissue, so one very bright control punch does not push the
+  other punches down; the overview plot in glass mode (gamma 0.5, fixed range, log histogram, cut-off lines).
 * the region preview / box map draw regions outside the slide's ``regions`` spec grey: an excluded speck that
   overlaps a punch makes nothing red.
 """
@@ -86,7 +88,7 @@ class TissueFindImage(unittest.TestCase):
         # within 1% of the tissue-glass range (6 punches = a quarter of the slide; the Gaussian rims of the
         # punches fall into the lower Otsu class and lift its median a little)
         self.assertAlmostEqual(few["glass"], many["glass"], delta=0.01 * (TISSUE - GLASS))
-        self.assertAlmostEqual(few["high"], many["high"], delta=150)
+        self.assertAlmostEqual(few["anchor"], many["anchor"], delta=150)
 
     def test_recorded_blocks(self):
         im = np.ones((20, 19), np.uint16)
@@ -108,6 +110,19 @@ class TissueFindImage(unittest.TestCase):
         self.assertAlmostEqual(glass, 100, delta=2)
         self.assertGreater((v[:9000] <= otsu).mean(), 0.99)   # the threshold lies in the gap
         self.assertTrue((v[9000:] > otsu).all())
+
+    def test_bright_control_punch_does_not_set_the_scale(self):
+        im = slide(n_punches=4).astype(float)
+        im[40:104, 260:324] = 5 * TISSUE          # one control punch, 5x as bright as the others
+        image, _, info = ex.tissue_find_image(im.astype(np.uint16), F, SIGMA, "glass")
+        # the ordinary punch centres stay near 1 (with a 99.5th-percentile anchor they were ~0.2)
+        for y, x in ((8, 8), (23, 8), (8, 20), (23, 20)):
+            self.assertGreater(image[y - 1:y + 2, x - 1:x + 2].mean(), 0.8)
+        self.assertLess(info["anchor"], 1.1 * TISSUE)
+        self.assertGreater(info["anchor"], GLASS)
+        self.assertTrue(0.3 < info["tissue_at_1"] < 0.7, info["tissue_at_1"])   # the median: about half at 1
+        self.assertEqual(set(info), {"normalise", "glass", "anchor", "otsu", "recorded_share", "tissue_at_1"})
+        self.assertLessEqual(image.max(), 1.0)
 
     def test_unknown_normalise(self):
         with self.assertRaisesRegex(ValueError, "normalise"):
@@ -219,3 +234,93 @@ class SettingsKey(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OverviewPlot(unittest.TestCase):
+    """utils.tissue_finding_overview_all_files: glass mode plot (gamma 0.5 on 0..1, log histogram over the
+    pixels above the glass, cut-off lines); minmax keeps the old plot."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.boot = tempfile.TemporaryDirectory()     # phenalizer.utils loads a config and settings on import
+        b = cls.boot.name
+        with open(os.path.join(b, "settings.yaml"), "w") as f:
+            f.write("project: {}\n")
+        with open(os.path.join(b, "config.yaml"), "w") as f:
+            f.write(f"root_path: {b}/root\ndata_path: {b}/data\n")
+        cls.env = {k: os.environ.get(k) for k in ("PHENALIZER_SETTINGS", "PHENALIZER_CONFIG")}
+        os.environ.setdefault("PHENALIZER_SETTINGS", os.path.join(b, "settings.yaml"))
+        os.environ.setdefault("PHENALIZER_CONFIG", os.path.join(b, "config.yaml"))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                from phenalizer import utils
+        except ImportError as e:                                 # pragma: no cover
+            raise unittest.SkipTest(f"phenalizer.utils needs spacec: {e}")
+        cls.utils = utils
+
+    @classmethod
+    def tearDownClass(cls):
+        for k, v in cls.env.items():                 # the boot folder is removed: do not leave it in the env
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        cls.boot.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        self.files = []
+        for k, name in enumerate(("20260101_run_TMA1_Scan1.er", "20260101_run_TMA2_Scan1.er")):
+            path = os.path.join(d, name + ".qptiff")
+            im = slide(n_punches=2 + k, seed=k)
+            tifffile.imwrite(path, np.stack([im, im // 2]))
+            with open(os.path.join(d, name + "_channelnames.txt"), "w") as fh:
+                fh.write("DAPI\nCD3\n")
+            self.files.append(path)
+
+    def tearDown(self):
+        plt.close("all")
+        self.tmp.cleanup()
+
+    def run_overview(self, normalise, cutoff_table=None):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            images = self.utils.tissue_finding_overview_all_files(
+                self.files, self.tmp.name, self.tmp.name, ["DAPI", "CD3"], downscale_factor=F, sigma=SIGMA,
+                histogram_bins=50, output_filename="find.png", normalise=normalise, cutoff_table=cutoff_table)
+        return images, plt.gcf(), out.getvalue()
+
+    def test_glass_plot(self):
+        cuts = pd.DataFrame({"idx": [1], "lower_cutoff": [0.05], "upper_cutoff": [0.3]})
+        images, fig, out = self.run_overview("glass", cuts)
+        self.assertIn("anchor (tissue median)", out)
+        self.assertIn("tissue pixels at 1:", out)
+        axes = [ax for ax in fig.axes if ax.get_label() != "<colorbar>"]
+        img0, hist0, img1, hist1 = axes[:4]
+        for ax in (img0, img1):
+            norm = ax.images[0].norm
+            self.assertEqual((type(norm).__name__, norm.gamma, norm.vmin, norm.vmax), ("PowerNorm", 0.5, 0, 1))
+        for ax in (hist0, hist1):
+            self.assertEqual(ax.get_yscale(), "log")
+            self.assertEqual(ax.get_xlim()[0], 0)
+            self.assertTrue(1 < ax.get_xlim()[1] < 1.1)          # the bar at 1 (clipped pixels) is visible
+            self.assertTrue(any("of the tissue at 1" in t.get_text() for t in ax.texts))
+        # all pixels above the glass are counted, no percentile cut
+        name0 = os.path.basename(self.files[0])
+        im0, rec0 = images[name0], images.recorded[name0]
+        self.assertEqual(sum(p.get_height() for p in hist0.patches), int((rec0 & (im0 > 0)).sum()))
+        # cut-off lines only on the slide that has cut-offs
+        self.assertEqual(len(hist0.lines), 0)
+        self.assertEqual(sorted(l.get_label() for l in hist1.lines), ["lower_cutoff 0.05", "upper_cutoff 0.3"])
+        self.assertEqual(sorted(l.get_xdata()[0] for l in hist1.lines), [0.05, 0.3])
+
+    def test_minmax_plot_unchanged(self):
+        cuts = pd.DataFrame({"idx": [0], "lower_cutoff": [0.05], "upper_cutoff": [0.3]})
+        images, fig, _ = self.run_overview("minmax", cuts)
+        hist0 = [ax for ax in fig.axes if ax.get_label() != "<colorbar>"][1]
+        self.assertEqual(hist0.get_yscale(), "linear")
+        self.assertEqual(len(hist0.lines), 0)
+        self.assertEqual(hist0.get_xlabel(), "Intensity (<= 60th pct)")
+        im0 = images[os.path.basename(self.files[0])]
+        clip = np.percentile(im0[im0 > 0], 60)
+        self.assertEqual(sum(p.get_height() for p in hist0.patches), int(((im0 > 0) & (im0 <= clip)).sum()))
