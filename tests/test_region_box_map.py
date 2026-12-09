@@ -103,7 +103,8 @@ class BoxMap(unittest.TestCase):
         s = ex.stretch(im)
         self.assertEqual(s.min(), 0.0)
         self.assertEqual(s.max(), 1.0)
-        mid = ex.stretch(np.array([0.0] * 10 + [0.25] + [1.0] * 10))
+        # every pixel recorded (zeros included in the percentiles; by default exact zeros are left out)
+        mid = ex.stretch(np.array([0.0] * 10 + [0.25] + [1.0] * 10), recorded=np.ones(21, bool))
         self.assertAlmostEqual(mid[10], 0.5)                  # gamma 0.5: 0.25 -> 0.5
 
 

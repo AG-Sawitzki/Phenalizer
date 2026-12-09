@@ -49,6 +49,8 @@ DEFAULTS = {
         "region_preview": False,         # after detection: <slide>_region_preview.png/.csv (boxes at padding)
         "merge_overlapping": False,      # merge regions whose crop boxes overlap (off: pieces stay apart)
         "metadata_csv": False,           # end of 01: create/extend <root_path>/metadata.csv from the region offsets
+        "normalise": "minmax",           # tissue-find image: minmax (old) or glass (relative to the glass; pixels
+                                         #   that are exactly 0 = not recorded are ignored)
     },
     # asinh transform of raw intensities: arcsinh(raw / cf). Used by SPACEc's ArcSin in 03.1
     # (adata.X before z-scoring), the DAPI plots in 03.1/04 and asinh_layer_from_features.
@@ -208,6 +210,8 @@ def _check_and_merge(raw, path):
         raise SettingsError(f"{path}: tissue_extraction 'region_preview: {te['region_preview']}' must be true or false.")
     if not isinstance(te["metadata_csv"], bool):
         raise SettingsError(f"{path}: tissue_extraction 'metadata_csv: {te['metadata_csv']}' must be true or false.")
+    if te["normalise"] not in ("minmax", "glass"):
+        raise SettingsError(f"{path}: tissue_extraction 'normalise: {te['normalise']}' must be minmax or glass.")
 
     seg = merged["segmentation"]
     versions = seg["versions"] or {}
