@@ -7,6 +7,7 @@
       region_map: true       # write <slide>_region_map.png and <slide>_region_offsets.csv
       region_preview: true   # after detection: <slide>_region_preview.png/.csv, crop boxes at `padding`
       merge_overlapping: false  # default: overlapping regions stay separate (shown red in the preview)
+      normalise: glass       # minmax (default): tissue-find image scaled min..max; glass: relative to the glass
 
 ``reader: tiles`` reads only the tiles that a region box touches, tile by tile. A tile that cannot be decoded
 (e.g. TMA5 page 91, tile 3247: ``IMCD_LZW_TABLE_TOO_SMALL``) is filled with 0 and logged; the rest of the
@@ -68,6 +69,168 @@ def write_manifest(folder, slide, rows):
     df.to_csv(path + ".part", index=False)
     os.replace(path + ".part", path)
     return path
+
+
+# ------------------------------------------------------------------ tissue finding (notebook 01)
+NORMALISE = ("minmax", "glass")
+GLASS_HIGH_PERCENTILE = 99.5
+
+
+def recorded_blocks(img, factor):
+    """Per block of ``factor`` x ``factor`` px (the grid of downscale_local_mean): the number of pixels that are
+    not exactly 0, and the block's real pixel count (edge blocks are smaller). Strip by strip, no copy of ``img``."""
+    H, W = img.shape
+    gh, gw = -(-H // factor), -(-W // factor)
+    starts = np.arange(0, W, factor)
+    widths = np.minimum(factor, W - starts)
+    nonzero = np.empty((gh, gw), np.int64)
+    size = np.empty((gh, gw), np.int64)
+    for by in range(gh):
+        strip = img[by * factor:(by + 1) * factor]
+        nonzero[by] = np.add.reduceat(np.count_nonzero(strip, axis=0), starts)
+        size[by] = strip.shape[0] * widths
+    return nonzero, size
+
+
+def glass_level(values):
+    """(glass, otsu): Otsu threshold of ``values`` (recorded pixels), glass = median of the values below it.
+
+    The lower Otsu class is the glass (plus faint background); its median does not depend on how much of the
+    recorded area is tissue, i.e. on whether the slide was scanned whole or punch by punch."""
+    from skimage.filters import threshold_otsu
+
+    v = np.asarray(values, dtype=float).ravel()
+    if v.size == 0:
+        raise ValueError("glass_level: no recorded pixels")
+    if v.min() == v.max():
+        return float(v[0]), float(v[0])
+    t = float(threshold_otsu(v))
+    return float(np.median(v[v <= t])), t
+
+
+def tissue_find_image(combined, downscale_factor, sigma, normalise="minmax"):
+    """The tissue-find image of one slide from its full-resolution composite (max over the channels).
+
+    Returns (image, recorded, info): image in [0, 1] on the downscaled grid; recorded = bool mask, False for
+    blocks whose pixels were mostly exactly 0 (tiles the scanner's tissue finder skipped); info = dict.
+
+    * ``minmax`` (default, the old behaviour): mean per block, Gaussian, scaled from min to max. recorded is
+      all True (it is not used for the scaling).
+    * ``glass``: pixels that are exactly 0 are ignored: a block's value is the mean of its non-zero pixels,
+      a block is recorded if more than half of its pixels are non-zero. Not-recorded blocks are filled with
+      the glass level before the Gaussian (no dark rim around skipped tiles) and set to 0 afterwards.
+      Scaled as (x - glass) / (high - glass), clipped to [0, 1]: glass = median of the recorded pixels below
+      their Otsu threshold, high = the 99.5th percentile of the recorded pixels above it (the tissue). The
+      cut-offs then mean the same on every slide: a fraction of the tissue's brightness above the glass.
+    """
+    from skimage.exposure import rescale_intensity
+    from skimage.filters import gaussian
+    from skimage.transform import downscale_local_mean
+
+    if normalise not in NORMALISE:
+        raise ValueError(f"normalise must be one of {NORMALISE}, not {normalise!r}")
+    small = downscale_local_mean(combined, (downscale_factor, downscale_factor))
+    if normalise == "minmax":
+        filtered = gaussian(small, sigma=sigma)
+        image = rescale_intensity(filtered, out_range=(0, 1))
+        return image, np.ones(image.shape, bool), {"normalise": "minmax"}
+
+    nonzero, size = recorded_blocks(combined, downscale_factor)
+    recorded = nonzero * 2 > size
+    if not recorded.any():
+        raise ValueError("tissue_find_image: every block is (mostly) 0, nothing recorded")
+    # downscale_local_mean pads with 0 and divides by factor^2: block sum / non-zero count = mean of the non-zero px
+    mean_nz = np.zeros(small.shape, float)
+    np.divide(small * float(downscale_factor * downscale_factor), nonzero, out=mean_nz, where=nonzero > 0)
+    glass0, _ = glass_level(mean_nz[recorded])
+    filtered = gaussian(np.where(recorded, mean_nz, glass0), sigma=sigma)
+    v = filtered[recorded]
+    glass, otsu = glass_level(v)
+    tissue = v[v > otsu]
+    high = float(np.percentile(tissue, GLASS_HIGH_PERCENTILE)) if tissue.size else float(v.max())
+    image = np.clip((filtered - glass) / (high - glass), 0, 1) if high > glass else np.zeros_like(filtered)
+    image[~recorded] = 0
+    info = {"normalise": "glass", "glass": glass, "high": high, "otsu": otsu,
+            "recorded_share": float(recorded.mean())}
+    return image, recorded, info
+
+
+class TissueImages(dict):
+    """{file name: tissue-find image} (what notebook 01 calls resized_im_by_file), plus ``recorded``
+    {file name: bool mask of recorded blocks} and ``scaling`` {file name: info of tissue_find_image}."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.recorded = {}
+        self.scaling = {}
+
+
+# ------------------------------------------------------------------ region selection (settings: regions)
+def parse_region_spec(spec, available_ids=None):
+    """
+    Parse region selection spec strings, e.g.:
+      "1-12,!9"            -> 1..12 excluding 9
+      "7,8,10,11"          -> explicit list
+      "1-5,10-12,!3,!11"   -> mixed include/exclude
+
+    Rules:
+    - tokens separated by commas
+    - range: A-B
+    - exclude: !X or !A-B
+    """
+    if not spec or not spec.strip():
+        raise ValueError("Region spec is empty.")
+
+    include = set()
+    exclude = set()
+
+    def expand_token(token):
+        token = token.strip()
+        if "-" in token:
+            parts = token.split("-", 1)
+            if len(parts) != 2:
+                raise ValueError(f"Invalid range token: {token}")
+            a, b = int(parts[0]), int(parts[1])
+            if a > b:
+                a, b = b, a
+            return set(range(a, b + 1))
+        return {int(token)}
+
+    for raw in spec.split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if token.startswith("!"):
+            vals = expand_token(token[1:].strip())
+            exclude.update(vals)
+        else:
+            vals = expand_token(token)
+            include.update(vals)
+
+    selected = include - exclude
+
+    if available_ids is not None:
+        available_ids = set(int(x) for x in available_ids)
+        selected = selected & available_ids
+
+    return sorted(selected)
+
+
+def region_spec_dict(region_specs):
+    """{idx: spec} from a dict or the region_spec_table of settings.slide_tables (columns idx, region_spec)."""
+    if region_specs is None:
+        return {}
+    if hasattr(region_specs, "itertuples"):
+        return {int(r.idx): str(r.region_spec) for r in region_specs.itertuples()}
+    return {int(k): v for k, v in dict(region_specs).items()}
+
+
+def selected_ids(region_specs, idx, ids):
+    """The regions of slide ``idx`` chosen in its ``regions`` spec; all ``ids`` if it has none (not chosen yet)."""
+    spec = region_spec_dict(region_specs).get(int(idx))
+    if spec is None or not str(spec).strip():
+        return set(int(i) for i in ids)
+    return set(parse_region_spec(str(spec), available_ids=ids))
 
 
 class TileReader:
@@ -148,7 +311,7 @@ def region_boxes(tissueframe, region_ids, region_col, downscale_factor, padding,
         rows.append(dict(region_id=int(rid), x=xmin, y=ymin, w=xmax - xmin, h=ymax - ymin, n_px=len(t),
                          n_parts=int((sizes >= 0.05 * sizes.sum()).sum()),
                          largest_part=round(float(sizes.max() / sizes.sum()), 3)))
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows, columns=["region_id", "x", "y", "w", "h", "n_px", "n_parts", "largest_part"])
 
 
 def flag_boxes(df, large=1.5):
@@ -173,12 +336,15 @@ def flag_boxes(df, large=1.5):
 
 
 def slide_overview(tif, factor=16):
-    """Page 0 (DAPI) of the pyramid level closest to ``factor``x, log-scaled to uint8, and its scale (fx, fy)."""
+    """Page 0 (DAPI) of the pyramid level closest to ``factor``x, log-scaled to uint8, and its scale (fx, fy).
+    The contrast comes from the recorded pixels only (not exactly 0), so the glass looks the same on every slide,
+    whether it was scanned whole or punch by punch."""
     s = tif.series[0]
     H, W = s.levels[0].shape[-2:]
     lv = min(s.levels, key=lambda l: abs(W / l.shape[-1] - factor))
     img = np.log1p(lv.pages[0].asarray().astype(np.float32))
-    lo, hi = np.percentile(img, [1, 99.8])
+    rec = img[img > 0]
+    lo, hi = np.percentile(rec if rec.size else img, [1, 99.8])
     g = (255 * np.clip((img - lo) / (hi - lo + 1e-9), 0, 1)).astype(np.uint8)
     return g, W / g.shape[1], H / g.shape[0]
 
@@ -192,18 +358,25 @@ def _fonts():
         return ImageFont.load_default(size=28), ImageFont.load_default(size=22)
 
 
-def _draw_regions(g, fx, fy, boxes, header, inner=None, outline=None):
+def _draw_regions(g, fx, fy, boxes, header, inner=None, outline=None, excluded=None, excluded_outline=None):
     """Slide overview ``g`` (uint8) with the region boxes: thick box (cyan, red if flagged) with number and
     flags; optional ``inner`` boxes (thin, grey: e.g. the tissue extent without padding) and ``outline``
-    (bool mask of the overview's size: e.g. the edges of the watershed mask, drawn yellow)."""
+    (bool mask of the overview's size: e.g. the edges of the watershed mask, drawn yellow). Regions not
+    selected: ``excluded_outline`` (their watershed edges) and the numbers of ``excluded`` (boxes: region_id,
+    x, y) in grey, no box."""
     from PIL import Image, ImageDraw
 
     F, Fs = _fonts()
     rgb = np.dstack([g, g, g])
+    if excluded_outline is not None:
+        rgb[excluded_outline] = (150, 150, 150)
     if outline is not None:
         rgb[outline] = (255, 210, 0)
     im = Image.fromarray(rgb)
     d = ImageDraw.Draw(im)
+    if excluded is not None:
+        for r in excluded.itertuples():
+            d.text((r.x / fx + 4, r.y / fy + 4), f"{int(r.region_id):03d}", fill=(150, 150, 150), font=Fs)
     if inner is not None:
         for r in inner.itertuples():
             x0, y0 = r.x / fx, r.y / fy
@@ -257,30 +430,44 @@ def mask_edges(tissueframe, region_col, downscale_factor, full_h, full_w, out_sh
     return e
 
 
-def write_region_preview(tif, tissueframe, region_col, downscale_factor, padding, file_tag, out_dir, title=None):
+def write_region_preview(tif, tissueframe, region_col, downscale_factor, padding, file_tag, out_dir, title=None,
+                         selected=None):
     """Before extraction: <file_tag>_region_preview.png and .csv with the crop boxes at ``padding``.
 
-    Thick box = what will be cropped (padding included; red if it overlaps another box, is unusually
-    large or holds more than one tissue piece), thin grey box = the tissue extent (padding 0), yellow =
-    edges of the watershed mask. Use it to choose ``padding``: too wide and boxes run into neighbours,
-    and tight enough to keep close tissue pieces in separate crops.
+    Thick box = what will be cropped (padding included; red if it overlaps another box or holds more than one
+    tissue piece), thin grey box = the tissue extent (padding 0), yellow = edges of the watershed mask.
+    ``selected``: the region ids chosen in the slide's ``regions`` spec (None = all). Regions not selected are
+    drawn as a thin grey outline with a grey number only: no crop box, never flagged, and they do not make a
+    selected region red. The .csv lists every region, with a column ``selected``.
+    Use it to choose ``padding``: too wide and boxes run into neighbours, and tight enough to keep close
+    tissue pieces in separate crops.
     """
     s = tif.series[0]
     H, W = s.levels[0].shape[-2:]
     ids = sorted(int(r) for r in tissueframe[region_col].unique())
+    sel = set(ids) if selected is None else set(int(i) for i in selected) & set(ids)
+    excl = [i for i in ids if i not in sel]
+    allb = region_boxes(tissueframe, ids, region_col, downscale_factor, padding, H, W)
     # no 'large' flag: all detected pieces are shown, specks included, so the median size means little
-    boxes = flag_boxes(region_boxes(tissueframe, ids, region_col, downscale_factor, padding, H, W), large=None)
-    tight = region_boxes(tissueframe, ids, region_col, downscale_factor, 0, H, W)
+    boxes = flag_boxes(allb[allb.region_id.isin(sel)].reset_index(drop=True), large=None)
+    tight = region_boxes(tissueframe, sorted(sel), region_col, downscale_factor, 0, H, W)
+    tight_ex = region_boxes(tissueframe, excl, region_col, downscale_factor, 0, H, W)
     g, fx, fy = slide_overview(tif)
-    edges = mask_edges(tissueframe, region_col, downscale_factor, H, W, g.shape)
+    in_sel = tissueframe[region_col].astype(int).isin(sel)
+    edges = mask_edges(tissueframe[in_sel], region_col, downscale_factor, H, W, g.shape)
+    edges_ex = mask_edges(tissueframe[~in_sel], region_col, downscale_factor, H, W, g.shape) if excl else None
     n_flag = int((boxes["flags"] != "").sum())
-    header = (f"{title or file_tag}: {len(boxes)} regions, padding {padding} px\n"
-              f"thick = crop box (red = overlap / more than one piece: {n_flag}), "
+    header = (f"{title or file_tag}: {len(sel)} selected regions, {len(excl)} excluded (grey), padding {padding} px\n"
+              f"thick = crop box (red = overlap / more than one piece among the selected: {n_flag}), "
               f"thin grey = tissue extent, yellow = watershed mask")
-    cv = _draw_regions(g, fx, fy, boxes, header, inner=tight, outline=edges)
-    out = boxes.copy()
+    cv = _draw_regions(g, fx, fy, boxes, header, inner=tight, outline=edges, excluded=tight_ex,
+                       excluded_outline=edges_ex)
+    flags = dict(zip(boxes["region_id"], boxes["flags"]))
+    out = allb.copy()
     out.insert(0, "region", [f"{file_tag}_reg{int(r):03d}" for r in out.region_id])
-    out.insert(len(out.columns) - 1, "padding", padding)
+    out["padding"] = padding
+    out["flags"] = [flags.get(int(r), "") for r in out.region_id]
+    out["selected"] = [int(r) in sel for r in out.region_id]
     csv_path = os.path.join(out_dir, f"{file_tag}_region_preview.csv")
     out.to_csv(csv_path, index=False)
     png_path = os.path.join(out_dir, f"{file_tag}_region_preview.png")
@@ -330,8 +517,11 @@ def merge_overlapping(file_path, tissueframes_sorted_by_idx, region_col, downsca
     return out, merges
 
 
-def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, downscale_factor, padding):
-    """write_region_preview for every detected slide; prints the flagged regions per slide."""
+def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, downscale_factor, padding,
+                    region_specs=None):
+    """write_region_preview for every detected slide; prints the flagged regions per slide.
+    ``region_specs``: {idx: spec} or the region_spec_table of settings.slide_tables; regions outside a slide's
+    spec are drawn grey (a slide without spec: all regions selected)."""
     import tifffile
 
     paths = []
@@ -339,9 +529,10 @@ def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, 
         fp = file_path[idx]
         file_tag = os.path.splitext(os.path.basename(fp))[0]
         with tifffile.TiffFile(fp) as tif:
-            csv_path, png_path = write_region_preview(tif, tissueframes_sorted_by_idx[idx], region_col,
-                                                      downscale_factor, padding, file_tag, out_dir,
-                                                      title=f"[{idx}] {os.path.basename(fp)}")
+            tf = tissueframes_sorted_by_idx[idx]
+            sel = selected_ids(region_specs, idx, tf[region_col].astype(int).unique())
+            csv_path, png_path = write_region_preview(tif, tf, region_col, downscale_factor, padding, file_tag,
+                                                      out_dir, title=f"[{idx}] {os.path.basename(fp)}", selected=sel)
         flagged = pd.read_csv(csv_path).fillna("")
         flagged = flagged[flagged["flags"] != ""]
         print(f"[{idx}] {png_path}")
@@ -353,6 +544,7 @@ def region_previews(file_path, tissueframes_sorted_by_idx, out_dir, region_col, 
 
 # ---------------------------------------------------------------- box map (detection, notebook 01)
 BOX_COLOR = "cyan"
+EXCLUDED_COLOR = "#9a9a9a"    # regions outside the slide's regions spec
 
 
 def slide_label(file_name):
@@ -389,16 +581,19 @@ def box_table(tissueframe, region_col="region1"):
     return g.sort_values("region").reset_index(drop=True)
 
 
-def stretch(im, low=1.0, high=99.5, gamma=0.5):
-    """Contrast stretch to the low/high percentile, then gamma (0.5 brightens dim punches)."""
+def stretch(im, low=1.0, high=99.5, gamma=0.5, recorded=None):
+    """Contrast stretch to the low/high percentile, then gamma (0.5 brightens dim punches). The percentiles come
+    from the recorded pixels only: ``recorded`` (bool mask) if given, else the pixels that are not 0, so areas
+    the scanner skipped do not set the contrast."""
     im = np.asarray(im, dtype=float)
-    lo, hi = np.percentile(im, [low, high])
+    v = im[recorded] if recorded is not None else im[im > 0]
+    lo, hi = np.percentile(v if v.size else im, [low, high])
     out = np.clip((im - lo) / (hi - lo), 0, 1) if hi > lo else np.zeros_like(im)
     return out ** gamma
 
 
 def plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_idx, cutoffs, out_dir, filename,
-                        map_slides=None, region_col="region1", show=True):
+                        map_slides=None, region_col="region1", show=True, region_specs=None):
     """Box map of the detected regions, to see missed or cut punches while tuning the per-slide cut-offs.
 
     Per slide: the downscaled tissue-finding image (``resized_im_by_file``; 1st-99.5th percentile stretch,
@@ -417,11 +612,15 @@ def plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_id
         file name), drawn larger; "all_TMA" in ``filename`` is replaced by the names (region_maps_TMA6.png).
     show : bool
         plt.show() the figure (notebook); False closes it (batch, tests).
+    region_specs : {idx: spec} | region_spec_table of settings.slide_tables | None
+        Regions outside a slide's ``regions`` spec get a thin grey box and a grey number; the title counts them.
+        None, or a slide without spec: every region is drawn cyan.
 
     Returns
     -------
     png_path : str
-    boxes : DataFrame, one row per drawn box: idx, slide, region, x0, x1, y0, y1 (downscaled px, inclusive).
+    boxes : DataFrame, one row per drawn box: idx, slide, region, x0, x1, y0, y1 (downscaled px, inclusive),
+        selected.
     """
     import matplotlib.pyplot as plt
     import matplotlib.patheffects as pe
@@ -451,20 +650,28 @@ def plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_id
     fontsize = max(6.0, min(14.0, 2.2 * scale))
     fig, axes = plt.subplots(1, len(idx_list), figsize=(panel_w * len(idx_list), panel_h + 0.6), dpi=dpi,
                              squeeze=False, constrained_layout=True)
+    recorded_by_file = getattr(resized_im_by_file, "recorded", {})
     rows = []
     for ax, idx in zip(axes[0], idx_list):
         fname = os.path.basename(str(file_path[idx]))
         boxes = box_table(tissueframes_sorted_by_idx[idx], region_col)
-        ax.imshow(stretch(images[idx]), cmap="gray", vmin=0, vmax=1, interpolation="nearest")
+        sel = selected_ids(region_specs, idx, boxes.region)
+        ax.imshow(stretch(images[idx], recorded=recorded_by_file.get(fname)), cmap="gray", vmin=0, vmax=1,
+                  interpolation="nearest")
         for b in boxes.itertuples():
+            on = int(b.region) in sel
+            col = BOX_COLOR if on else EXCLUDED_COLOR
             ax.add_patch(Rectangle((b.x0 - 0.5, b.y0 - 0.5), b.x1 - b.x0 + 1, b.y1 - b.y0 + 1,
-                                   fill=False, edgecolor=BOX_COLOR, linewidth=0.8))
-            t = ax.text(b.x0 - 0.5, b.y0 - 1.0, str(b.region), color=BOX_COLOR, fontsize=fontsize,
-                        fontweight="bold", ha="left", va="bottom")
+                                   fill=False, edgecolor=col, linewidth=0.8 if on else 0.4))
+            t = ax.text(b.x0 - 0.5, b.y0 - 1.0, str(b.region), color=col, fontsize=fontsize,
+                        fontweight="bold" if on else "normal", ha="left", va="bottom")
             t.set_path_effects([pe.Stroke(linewidth=2.0, foreground="black"), pe.Normal()])
-            rows.append(dict(idx=idx, slide=fname, region=b.region, x0=b.x0, x1=b.x1, y0=b.y0, y1=b.y1))
+            rows.append(dict(idx=idx, slide=fname, region=b.region, x0=b.x0, x1=b.x1, y0=b.y0, y1=b.y1,
+                             selected=on))
         lo, hi = cutoffs.get(idx, (float("nan"), float("nan")))
-        ax.set_title(f"{slide_label(fname)} | {len(boxes)} regions | cut-off {lo:g} / {hi:g}\n{fname}",
+        n_ex = len(boxes) - len(sel)
+        count = f"{len(sel)} selected, {n_ex} excluded (grey)" if n_ex else f"{len(boxes)} regions"
+        ax.set_title(f"{slide_label(fname)} | {count} | cut-off {lo:g} / {hi:g}\n{fname}",
                      fontsize=fontsize + 2)
         ax.set_axis_off()
     png_path = os.path.join(str(out_dir), filename)
@@ -474,4 +681,4 @@ def plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_id
         plt.show()
     else:
         plt.close(fig)
-    return png_path, pd.DataFrame(rows, columns=["idx", "slide", "region", "x0", "x1", "y0", "y1"])
+    return png_path, pd.DataFrame(rows, columns=["idx", "slide", "region", "x0", "x1", "y0", "y1", "selected"])

@@ -30,7 +30,7 @@ import numpy as np
 import scanpy as sc
 import matplotlib
 from matplotlib import rcParams
-from matplotlib.colors import BoundaryNorm
+from matplotlib.colors import BoundaryNorm, ListedColormap
 import pickle # needed in segmentation step
 import pandas as pd # needed for data normalization step
 warnings.filterwarnings('ignore')
@@ -169,13 +169,24 @@ def tissue_finding_overview_all_files(
     row_width_in=12,
     row_height_in=3.8,
     output_filename="TMA_tissue_find_all_files.png",
+    normalise="minmax",
 ):
     """Build tissue-finding overview plots for all qptiff files and return processed images.
 
     The pages of ``channels_to_use`` are looked up by name per slide, in that slide's
     ``<slide>_channelnames.txt`` (phenalizer.channels; the page order differs between slides).
+
+    ``normalise`` (settings: tissue_extraction.normalise), see phenalizer.extract.tissue_find_image:
+    ``minmax`` (default, the old image): scaled from the slide's min to its max. ``glass``: pixels that are
+    exactly 0 (tiles the scanner skipped) are ignored, the image is scaled from the glass level (0) to the
+    tissue's 99.5th percentile (1), and the histogram shows the recorded pixels only, so the cut-offs mean
+    the same on every slide.
+
+    Returns an extract.TissueImages dict {file name: image}, with ``.recorded`` (bool mask per slide) and
+    ``.scaling`` (glass level etc. per slide).
     """
     from . import channels as chn
+    from . import extract as ex
 
     # names per slide; the same marker set on every slide (order may differ)
     names_by_slide = {chn.slide_stem(f): chn.slide_channels(data_path, chn.slide_stem(f)) for f in file_path}
@@ -215,7 +226,7 @@ def tissue_finding_overview_all_files(
     if n_files == 1:
         axes = np.array([axes])
 
-    resized_im_by_file = {}
+    resized_im_by_file = ex.TissueImages()
 
     for active_file_idx in range(n_files):
         active_file_path = file_path[active_file_idx]
@@ -231,10 +242,14 @@ def tissue_finding_overview_all_files(
                 combined = page if combined is None else np.maximum(combined, page, out=combined)
                 del page
 
-        dna_small = downscale_local_mean(combined, (downscale_factor, downscale_factor))
-        dna_filtered = gaussian(dna_small, sigma=sigma)
-        resized_im = rescale_intensity(dna_filtered, out_range=(0, 1))
+        resized_im, recorded, info = ex.tissue_find_image(combined, downscale_factor, sigma, normalise)
+        del combined
         resized_im_by_file[active_file] = resized_im
+        resized_im_by_file.recorded[active_file] = recorded
+        resized_im_by_file.scaling[active_file] = info
+        if normalise == "glass":
+            print(f"  glass level {info['glass']:.1f}, tissue {ex.GLASS_HIGH_PERCENTILE}th pct {info['high']:.1f}, "
+                  f"recorded {100 * info['recorded_share']:.0f}% of the slide")
 
         image_ax = axes[active_file_idx, 0]
         hist_ax = axes[active_file_idx, 1]
@@ -244,13 +259,19 @@ def tissue_finding_overview_all_files(
         image_ax.set_axis_off()
         fig.colorbar(image_plot, ax=image_ax, fraction=0.046, pad=0.04)
 
-        histogram_values = resized_im[resized_im > 0].ravel()
+        if normalise == "glass":
+            histogram_values = resized_im[recorded].ravel()   # recorded pixels only (the glass is at 0)
+        else:
+            histogram_values = resized_im[resized_im > 0].ravel()
         clip_threshold = np.percentile(histogram_values, histogram_clip_percentile)
         histogram_values_clipped = histogram_values[histogram_values <= clip_threshold]
 
         hist_ax.hist(histogram_values_clipped, bins=histogram_bins, color="gray", edgecolor="black")
         hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
-        hist_ax.set_xlabel(f"Intensity (<= {histogram_clip_percentile}th pct)")
+        if normalise == "glass":
+            hist_ax.set_xlabel(f"Intensity above glass, recorded pixels (<= {histogram_clip_percentile}th pct)")
+        else:
+            hist_ax.set_xlabel(f"Intensity (<= {histogram_clip_percentile}th pct)")
         hist_ax.set_ylabel("Pixel count")
 
     fig.savefig(os.path.join(tissue_extract_dir_01, output_filename), dpi=300, bbox_inches="tight")
@@ -259,57 +280,11 @@ def tissue_finding_overview_all_files(
     return resized_im_by_file
 
 
-#helper function to parse region selection spec strings
-# this function does not much, just interpret the region_spec_table
-# and which regions to include exclude in each TMA:
-def parse_region_spec(spec, available_ids=None):
-    """
-    Parse region selection spec strings, e.g.:
-      "1-12,!9"            -> 1..12 excluding 9
-      "7,8,10,11"          -> explicit list
-      "1-5,10-12,!3,!11"   -> mixed include/exclude
+# region selection spec strings ("1-12,!9"): phenalizer.extract.parse_region_spec
+from .extract import parse_region_spec  # noqa: E402,F401
 
-    Rules:
-    - tokens separated by commas
-    - range: A-B
-    - exclude: !X or !A-B
-    """
-    if not spec or not spec.strip():
-        raise ValueError("Region spec is empty.")
 
-    include = set()
-    exclude = set()
-
-    def expand_token(token):
-        token = token.strip()
-        if "-" in token:
-            parts = token.split("-", 1)
-            if len(parts) != 2:
-                raise ValueError(f"Invalid range token: {token}")
-            a, b = int(parts[0]), int(parts[1])
-            if a > b:
-                a, b = b, a
-            return set(range(a, b + 1))
-        return {int(token)}
-
-    for raw in spec.split(","):
-        token = raw.strip()
-        if not token:
-            continue
-        if token.startswith("!"):
-            vals = expand_token(token[1:].strip())
-            exclude.update(vals)
-        else:
-            vals = expand_token(token)
-            include.update(vals)
-
-    selected = include - exclude
-
-    if available_ids is not None:
-        available_ids = set(int(x) for x in available_ids)
-        selected = selected & available_ids
-
-    return sorted(selected)
+EXCLUDED_GREY = "#9a9a9a"   # regions outside the slide's regions spec (region-number map)
 
 
 def detect_tissue_ROIs(
@@ -324,6 +299,7 @@ def detect_tissue_ROIs(
     box_map=True,
     box_map_filename="region_maps_all_TMA.png",
     map_slides=None,
+    region_spec_table=None,
 ):
     """
     Run tissue detection on one or more qptiff files, sort ROI labels, and save a
@@ -358,6 +334,9 @@ def detect_tissue_ROIs(
     map_slides : list[str] | None
         None: box map of every slide. ["TMA6"]: only these slides, large, in region_maps_TMA6.png
         ("all_TMA" in box_map_filename replaced by the names).
+    region_spec_table : pd.DataFrame | dict | None
+        The slides' ``regions`` specs (settings.slide_tables: columns idx, region_spec). Regions outside a
+        slide's spec are grey in both maps; None or a slide without spec: all regions in colour.
 
     Returns
     -------
@@ -470,6 +449,9 @@ def detect_tissue_ROIs(
     if n_panels == 1:
         axes = [axes]
 
+    from .extract import selected_ids
+    grey = ListedColormap([EXCLUDED_GREY])
+
     for ax, idx in zip(axes, idx_list):
         tissueframe = tissueframes_by_idx[idx].copy()
 
@@ -498,24 +480,29 @@ def detect_tissue_ROIs(
         x_max = int(tissueframe["x"].max()) + 1
         y_max = int(tissueframe["y"].max()) + 1
 
+        sel = selected_ids(region_spec_table, idx, tissueframe["region1"].unique())
         label_image_sorted = np.full((y_max, x_max), np.nan, dtype=float)
         label_image_sorted[
             tissueframe["y"].astype(int),
             tissueframe["x"].astype(int),
         ] = tissueframe["region1"].astype(float)
+        excluded_px = ~np.isnan(label_image_sorted) & ~np.isin(label_image_sorted, list(sel))
 
         im = ax.imshow(
-            label_image_sorted,
+            np.where(excluded_px, np.nan, label_image_sorted),
             cmap=cmap,
             norm=norm,
             interpolation="nearest",
         )
+        if excluded_px.any():   # regions outside the slide's regions spec
+            ax.imshow(np.where(excluded_px, 1.0, np.nan), cmap=grey, vmin=0, vmax=1, interpolation="nearest")
 
         centers_sorted = (
             tissueframe.groupby("region1")[["x", "y"]].mean().reset_index()
         )
 
         for _, row in centers_sorted.iterrows():
+            on = int(row["region1"]) in sel
             txt = ax.text(
                 row["x"],
                 row["y"],
@@ -523,8 +510,8 @@ def detect_tissue_ROIs(
                 ha="center",
                 va="center",
                 fontsize=8,
-                color="white",
-                fontweight="bold",
+                color="white" if on else "#d0d0d0",
+                fontweight="bold" if on else "normal",
             )
             txt.set_path_effects([
                 path_effects.Stroke(linewidth=2.0, foreground="black"),
@@ -550,7 +537,8 @@ def detect_tissue_ROIs(
     if box_map:
         from .extract import plot_region_box_map
         plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_idx, summary_df,
-                            tissue_extract_dir_01, box_map_filename, map_slides=map_slides)
+                            tissue_extract_dir_01, box_map_filename, map_slides=map_slides,
+                            region_specs=region_spec_table)
 
     return tissueframes_sorted_by_idx, summary_df
 
