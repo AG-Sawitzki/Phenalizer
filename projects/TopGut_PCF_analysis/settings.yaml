@@ -115,6 +115,7 @@ preprocessing:
   area_filter_percentile: 1    # drop the smallest 1% of cells
   dapi_filter_percentile: 1    # drop the lowest 1% DAPI
   noise_quantile: 0.995        # bright cells: per region, drop cells above this quantile of the summed z-score
+  bright_cells: flag           # keep the bright cells, obs["bright_flag"] 1/0; drop them in 04 with clustering.exclude
   subsample: 2000000           # cells kept for clustering if there are more
   non_functional_markers: []   # antibodies that did not work; left out of clustering
 
