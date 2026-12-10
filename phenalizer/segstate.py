@@ -16,6 +16,10 @@ the seg_model's segmentation version, the sha256 of the slide's channelnames fil
 The crop sha256 comes from the extractor's <slide>_handover.csv when there is one (source "manifest"), else it is
 computed once at segmentation time (source "computed"); a later check re-hashes only if size or mtime changed.
 
+Stale crops (2026-12-10): if a slide has a manifest (<slide>_handover.csv), only the region TIFFs listed in it are
+regions. Any other .tif of that slide is "stale" (reason: not in <manifest>), is never segmented and is listed by
+02.1 / 02.2 / tools/segment_regions.py (``split_stale``). Slides without a manifest: every .tif, as before.
+
 Writing (``commit_region``): the batch function writes into a staging folder (_runner/_staging/), the files are
 renamed to their final names only when the region is complete, then the record is written, then every other set
 of the region is deleted. A failure leaves the old set and record as they were (never used as a fallback: the
@@ -50,8 +54,8 @@ KINDS = REQUIRED + OPTIONAL + PICKLE_KINDS
 OVERLAY_SCALE = 2                                     # overlay npz: 1/2 size in x and y
 
 # states
-UP_TO_DATE, TODO, OUT_OF_DATE, FAILED, PARTIAL, DOUBLED, LEGACY = (
-    "up_to_date", "todo", "out_of_date", "failed", "partial", "doubled", "legacy")
+UP_TO_DATE, TODO, OUT_OF_DATE, FAILED, PARTIAL, DOUBLED, LEGACY, STALE = (
+    "up_to_date", "todo", "out_of_date", "failed", "partial", "doubled", "legacy", "stale")
 STOP_STATES = (DOUBLED,)                  # the segmenter stops here (ask); 03.1 stops on everything but up_to_date
 
 
@@ -326,6 +330,34 @@ class CropInfo:
         return self._offsets[slide]
 
 
+def stale_reason(crops, tif):
+    """"not in <slide>_handover.csv" if ``tif``'s slide has a manifest that does not list it, else None.
+    ``crops``: a CropInfo (or the crop folder). A name that is not <slide>_regNNN.tif: None (as before)."""
+    if not isinstance(crops, CropInfo):
+        crops = CropInfo(crops)
+    m = REGION_KEY.match(region_key(tif))
+    if not m:
+        return None
+    path, rows = crops.manifest(m.group("slide"))
+    if rows is None or os.path.basename(str(tif)) in rows:
+        return None
+    return f"not in {os.path.basename(path)}"
+
+
+def split_stale(crops, tifs):
+    """(live, stale): ``tifs`` without the stale crops, and a Status (state "stale", the reason) for each of those."""
+    if not isinstance(crops, CropInfo):
+        crops = CropInfo(crops)
+    live, stale = [], []
+    for t in tifs:
+        why = stale_reason(crops, t)
+        if why is None:
+            live.append(t)
+        else:
+            stale.append(Status(region_key(t), "", STALE, [why]))
+    return live, stale
+
+
 def _shape(path):
     try:
         import tifffile
@@ -507,8 +539,11 @@ def expected(ctx, tif, seg_model, previous_crop=None, compute=True):
 
 def region_status(ctx, tif, seg_model, rehash=True):
     """The state of one region against its seg_model: up_to_date | todo | out_of_date | failed | partial |
-    doubled | legacy, with the reasons. ``rehash``: re-hash a crop without manifest whose size/date changed."""
+    doubled | legacy | stale, with the reasons. ``rehash``: re-hash a crop without manifest whose size/date changed."""
     key = region_key(tif)
+    why_stale = stale_reason(ctx.crops, tif)
+    if why_stale:
+        return Status(key, seg_model, STALE, [why_stale])
     inv = ctx.inventory
     sets = inv.sets.get(key, {})
     rec = inv.records.get(key)
@@ -686,8 +721,9 @@ def run_region(ctx, tif, seg_model, segment_fn, runner, force=False, extra=None)
     """Segment one region if it is not up to date, with the temp -> rename -> delete-old protocol.
 
     ``segment_fn(tif, seg_dir, pickle_dir, name_suffix, recipe)`` writes the set into the given (staging) folders
-    (the batch function with name_suffix='__<seg_model>'). Returns (result, Status before): "skipped" (up to date)
-    or "done". Stops on doubled / legacy / mixed folders; a failure writes <key>.failed.json and re-raises.
+    (the batch function with name_suffix='__<seg_model>'). Returns (result, Status before): "skipped" (up to date),
+    "stale" (not in its slide's manifest: never segmented) or "done". Stops on doubled / legacy / mixed folders; a
+    failure writes <key>.failed.json and re-raises.
     """
     key = check_id(region_key(tif), "unique_region")
     check_id(seg_model)
@@ -696,6 +732,8 @@ def run_region(ctx, tif, seg_model, segment_fn, runner, force=False, extra=None)
         raise SegStateError(f"{ctx.seg_dir} holds old-style results (no seg_model in the file names): segment into "
                             "a new folder (root_path / scratch_path); old folders are only read (legacy mode).")
     before = region_status(ctx, tif, seg_model)
+    if before.state == STALE:
+        return "stale", before                             # never segmented, not even with force
     if before.state == UP_TO_DATE and not force:
         return "skipped", before
     if before.state in (DOUBLED, LEGACY):
@@ -859,6 +897,9 @@ def files_for_03(ctx, warn=print):
                           "seg_model_used": None}
         return out
     tifs, _ = select_crops(ctx.crop_dir, ctx.settings)
+    tifs, stale = split_stale(ctx.crops, tifs)
+    if stale:
+        warn(f"WARNING {len(stale)} stale crop(s), not read: " + "; ".join(s.line() for s in stale))
     if not tifs:
         raise SegStateError(f"no crops in {ctx.crop_dir}: the check needs them (crop identity)")
     sts = statuses(ctx, tifs, seg_models_for(ctx, [region_key(t) for t in tifs]))

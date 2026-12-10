@@ -56,6 +56,12 @@ Last updated 2026-11-26.
   still in the final folder). TopGut: staging on scratch (`/data/cephfs-1/scratch/...`, 10 TB, purged after
   13 days; work has only 1 TB), handover to `qptiff/01_tissue_extract` on cephfs-2: there, not on work.
   Region numbers in `slides: regions:` belong to the numbering in use.
+- Crop manifest `<slide>_handover.csv` (since 2026-12-10) = the slide's current crops and how they were made: file,
+  bytes, sha256 (whole file; the only columns segstate reads), then `extract.RECORD_COLUMNS` (region_id, box y0/x0/h/w,
+  per slide: normalise, cut-offs, sigma, downscale_factor, padding, channels, regions spec, glass level/anchor, qptiff,
+  settings sha256, code commit, written_at); the handover carries them over and adds handed_over_at. The crop cell
+  renames files of regions it no longer writes to `<name>.stale` (never deletes; a region written again drops its
+  .stale); a .tif not in its slide's manifest is `stale` in segstate (never segmented, listed). No manifest: as before.
 - OME-TIFFs for QuPath/Fiji: `phenalizer/ome.py`, `tools/region_to_ome.py` (SLURM: `tools/hpc/ome_convert.sbatch`).
   Crops are only read; output `<out-root>/<slide>/<unique_region>.ome.tif` + `.json` sidecar (slide offset,
   pixel size, channels, verified). Colours: `projects/<name>/channel_colors.csv` (DAPI always blue).

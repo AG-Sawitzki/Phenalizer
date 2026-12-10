@@ -3,14 +3,18 @@
 
 For one slide (``--slide <file stem>``): every staging file that starts with the stem (region TIFFs,
 region map, offsets, corrupt-tile log, preview) is copied to the final folder as ``<name>.part``, its
-sha256 is compared with the staging file, and only then renamed to ``<name>``. A manifest
-(``<stem>_handover.csv``: file, bytes, sha256) is written next to the files in the final folder.
+sha256 is compared with the staging file, and only then renamed to ``<name>``. Files ending in ``.stale`` (regions
+the crop cell no longer writes, renamed by it) are never copied. A manifest (``<stem>_handover.csv``: file, bytes,
+sha256) is written next to the files in the final folder; every further column of the staging manifest (the crop
+record: region box, settings values, code commit, written_at) is carried over unchanged for the files it lists, and
+``handed_over_at`` is added to every row.
 
 Staging manifest
 ----------------
 Notebook 01 writes ``<stem>_handover.csv`` next to the crops it writes (the staging folder too). When it is
 there, every copied file it lists is also checked against it (size, sha256). A difference means the staging
-file changed after the extraction: it is printed as a WARNING, and the copy goes on.
+file changed after the extraction: it is printed as a WARNING, and the copy goes on. So is a region TIFF in the
+staging folder that the staging manifest does not list (left over from an older run).
 
 Files already in the final folder
 ---------------------------------
@@ -18,7 +22,8 @@ Files already in the final folder
 * same name, other content (e.g. old crops with the old numbering): listed, then overwritten;
 * files of this slide that are not in the staging folder (e.g. a region the new ``regions`` spec leaves out, or
   numbers the old cut-offs found and the new ones do not): listed and left as they are (not in the new manifest);
-  with ``--remove-stale`` they are deleted, after every copied file was verified.
+  with ``--remove-stale`` they are deleted, after every copied file was verified. ``.stale`` files of the slide in
+  the final folder are part of this list (marked as such).
 The tool warns, it never blocks the copy; segstate (step 02) notices which crops changed.
 
 Stops only if the final file system has not enough free space for the copy. Deletes the staging copy (and the
@@ -31,6 +36,7 @@ Usage
 """
 import argparse
 import os
+from datetime import datetime
 import shutil
 import sys
 
@@ -53,7 +59,7 @@ def main(argv=None):
     manifest_name = os.path.basename(ex.manifest_path(a.staging, a.slide))
     files = sorted(f for f in os.listdir(a.staging)
                    if f.startswith(a.slide + "_") and os.path.isfile(os.path.join(a.staging, f))
-                   and not f.endswith(".part") and f != manifest_name)
+                   and not f.endswith(".part") and not f.endswith(ex.STALE_SUFFIX) and f != manifest_name)
     if not files:
         sys.exit(f"ERROR: no files of {a.slide} in {a.staging}")
     n_tif = sum(f.endswith(".tif") for f in files)
@@ -62,6 +68,9 @@ def main(argv=None):
 
     # the staging manifest of notebook 01, if there is one
     expected = ex.read_manifest(a.staging, a.slide)
+    table = ex.read_manifest_table(a.staging, a.slide)
+    extra_cols = [c for c in table.columns if c not in ex.MANIFEST_COLUMNS] if table is not None else []
+    record = {r["file"]: {c: r[c] for c in extra_cols} for _, r in table.iterrows()} if table is not None else {}
     warnings = []
     if expected is None:
         print(f"no {manifest_name} in the staging folder: the copy is checked against the staging files only")
@@ -72,6 +81,9 @@ def main(argv=None):
         for f in files:
             if f in expected and expected[f][0] != os.path.getsize(os.path.join(a.staging, f)):
                 warnings.append(f"{f}: size differs from the staging manifest (changed after the extraction?)")
+            if f.endswith(".tif") and f not in expected:
+                warnings.append(f"{f}: region TIFF in the staging folder, but not in the staging manifest "
+                                "(left over from an older run?)")
 
     os.makedirs(a.final, exist_ok=True)
     existing = [f for f in os.listdir(a.final)
@@ -99,7 +111,7 @@ def main(argv=None):
         what = "removed after the copy (--remove-stale)" if a.remove_stale else "left as they are"
         print(f"{len(others)} file(s) of this slide in {a.final} are not in the staging folder, {what}:")
         for f in others:
-            print("   ", f)
+            print("   ", f + (" (.stale)" if f.endswith(ex.STALE_SUFFIX) else ""))
         if not a.remove_stale:
             print("    (--remove-stale deletes them after the copy)")
 
@@ -124,6 +136,7 @@ def main(argv=None):
         return 0
 
     rows = []
+    handed_over_at = datetime.now().isoformat(timespec="seconds")
     for f in files:
         src, dst = os.path.join(a.staging, f), os.path.join(a.final, f)
         h = src_hash(f)
@@ -137,7 +150,8 @@ def main(argv=None):
             print(f"  copied + verified {f}", flush=True)
         if expected is not None and f in expected and expected[f][1] != h:
             warnings.append(f"{f}: sha256 differs from the staging manifest (changed after the extraction?)")
-        rows.append(dict(file=f, bytes=os.path.getsize(dst), sha256=h))
+        rows.append({"file": f, "bytes": os.path.getsize(dst), "sha256": h,
+                     **{c: record.get(f, {}).get(c, "") for c in extra_cols}, "handed_over_at": handed_over_at})
     manifest = ex.write_manifest(a.final, a.slide, rows)
     print(f"all {len(rows)} files verified in {a.final}; manifest {manifest}")
     if a.remove_stale:

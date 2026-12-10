@@ -106,14 +106,20 @@ def segment_regions(ctx, tifs, runner, previews=True, force=False, verbose=True,
     in this process. Writes segmentation_<version>.yaml + settings copy for every version used (not with
     ``write_records=False``: a SLURM task, where ``list`` wrote them once, not every task at once). Stops at the first
     failure (that region gets <unique_region>.failed.json; its old set, if any, is kept but not up to date).
-    Returns {unique_region: "done" | "skipped"}."""
+    Stale crops (a .tif not in its slide's manifest, segstate.split_stale) are listed and never segmented.
+    Returns {unique_region: "done" | "skipped" | "stale"}."""
+    tifs, stale = segstate.split_stale(ctx.crops, tifs)
+    if stale and verbose:
+        print(f"{len(stale)} stale crop(s), not segmented:")
+        for s in stale:
+            print("  " + s.line())
     by, recipes = plan(ctx, tifs)
     apply_thread_env()
     for p in (segstate.write_version_records(ctx, [r["version"] for r in recipes.values()]) if write_records else []):
         if verbose:
             print("record:", p)
     fn = _segment_fn(ctx, previews)
-    out = {}
+    out = {s.key: "stale" for s in stale}
     for i, tif in enumerate(tifs, 1):
         key = segstate.region_key(tif)
         result, before = segstate.run_region(ctx, tif, by[key], fn, runner=runner, force=force)
