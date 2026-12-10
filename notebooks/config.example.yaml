@@ -6,3 +6,6 @@
 root_path: /data/cephfs-1/work/projects/<project>/<name>
 data_path: /data/cephfs-2/unmirrored/projects/<project>/qptiff
 scratch_path: /data/cephfs-1/scratch/projects/<project>
+# mesmer_model_dir (optional): folder on this machine that holds Mesmer_model/MultiplexSegmentation (one per
+#                  machine, not one per project). Absent: models/ in the project folder. Checked before segmenting.
+# mesmer_model_dir: /data/cephfs-1/work/projects/<project>/models

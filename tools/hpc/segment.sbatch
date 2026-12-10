@@ -5,7 +5,8 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --output=seg_%A_%a.log
 # Segmentation, one array task per region (tools/segment_regions.py; notebook 02.2 prints/submits this). Submit from
-# the worktree root; PROJECT = the project folder (config.hpc.yaml + settings.yaml, models/Mesmer_model).
+# the worktree root; PROJECT = the project folder (config.hpc.yaml + settings.yaml; the Mesmer model in the config's
+# mesmer_model_dir, else models/Mesmer_model there).
 #
 #   P=$PWD/projects/TopGut_PCF_analysis; L=$PWD/lists/seg_<name>.txt; mkdir -p lists logs/seg
 #   (cd $P && python ../../tools/segment_regions.py list --out $L --todo [--slides TMA2 TMA5])
@@ -35,7 +36,8 @@ export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 T=${THREADS:-${SLURM_CPUS_PER_TASK:-8}}
 export OMP_NUM_THREADS=$T MKL_NUM_THREADS=$T TF_NUM_INTRAOP_THREADS=$T TF_NUM_INTEROP_THREADS=2
 echo "threads: OMP_NUM_THREADS=$OMP_NUM_THREADS TF_NUM_INTRAOP_THREADS=$TF_NUM_INTRAOP_THREADS TF_NUM_INTEROP_THREADS=$TF_NUM_INTEROP_THREADS (SLURM_CPUS_PER_TASK=${SLURM_CPUS_PER_TASK:-})"
-[ -d models/Mesmer_model ] || { echo "ERROR: $PWD/models/Mesmer_model missing (copy projects/test_run/models; compute nodes cannot download it)"; exit 1; }
+# Mesmer model: mesmer_model_dir of the config, else models/ in the project folder (compute nodes cannot download it)
+python -c "from phenalizer import directories as d, segmentation as s; print('Mesmer model folder', s.check_mesmer_model(d.mesmer_model_dir))" || exit 1
 echo "worktree $WT ($(git -C "$WT" rev-parse --abbrev-ref HEAD) $(git -C "$WT" rev-parse --short HEAD)); project $PWD; host $(hostname); $(lscpu | grep -m1 'Model name' | sed 's/  */ /g')"
 python -c "import phenalizer; print('phenalizer from', phenalizer.__file__)"
 python "$WT/tools/segment_regions.py" run --region-list "$list" --task-id "$SLURM_ARRAY_TASK_ID"

@@ -3,14 +3,17 @@
 Pipeline: PhenoCycler qptiff -> SPACEc (Python) -> AnnData -> Seurat (R, for the R-based group).
 Python runs on two machines (HPC and WSL Ubuntu); everything is developed in this repo.
 Formal statistics happen in R; Python ends at tables and descriptive plots.
-Last updated 2026-11-26.
+Last updated 2026-12-10.
 
 ## Environment
 - Conda/micromamba env: `spacec`. Run everything in it (`micromamba run -n spacec python ...` on WSL).
 - Package is installed editable: `pip install -e . --no-deps` (dependencies are in envs/, not pyproject.toml).
 - Do not install or upgrade packages without asking; SPACEc/deepcell/TF versions are pinned on purpose.
-- Mesmer runs on CPU. The HPC compute nodes cannot download the Mesmer model: every project folder
-  needs `models/Mesmer_model/` (copy from `projects/test_run/models`, not tracked by git).
+- Mesmer runs on CPU. The HPC compute nodes cannot download the Mesmer model. It is looked up in
+  `mesmer_model_dir` of the config file (one folder per machine, holding `Mesmer_model/MultiplexSegmentation`),
+  else in `models/` of the project folder (copy from `projects/test_run/models`, not tracked by git).
+  `segmentation.check_mesmer_model` stops before any region is segmented if it is missing (02.1/02.2 test cell,
+  `segmentation.segment_regions`, `tools/hpc/segment.sbatch`).
 
 ## Settings design (one settings.yaml per project)
 - `projects/<name>/settings.yaml` holds every project value (channels, cut-offs per slide,
@@ -85,7 +88,8 @@ Last updated 2026-11-26.
 - PDO finding: `phenalizer/pdo.py`, run from `projects/<name>/project_notebooks/PDO_finding.ipynb`.
 - Segmentation per region (since 2026-12-02, `phenalizer/segstate.py` + `phenalizer/segmentation.py`): one function
   for 02.1's batch cell, 02.2 and `tools/segment_regions.py` (list / run / run-local / submit / status;
-  `tools/hpc/segment.sbatch`, one array task per region, run from the project folder for models/Mesmer_model).
+  `tools/hpc/segment.sbatch`, one array task per region, run from the project folder: config, settings and, without
+  `mesmer_model_dir`, models/Mesmer_model).
   Each region's segmenter = its seg_model (metadata.csv via `metadata.seg_models` when settings.yaml has a metadata
   section, else `segmentation.active`); `settings.seg_model_source(id)`: a version -> that version's recipe, a
   trained model stops ("not supported yet"). Files carry the ID: `<unique_region>__<seg_model>_features.csv`,
@@ -176,10 +180,12 @@ Last updated 2026-11-26.
   the method is `legacy`.
 - Cell names are unique: `<unique_region>_<Mesmer label>` (label = mask label in the segmentation).
 - `obs`: `DAPI` (asinh), `x`, `y` (TIFF pixel coordinates; not in obsm), `area`, `unique_region`,
-  `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns.
+  `qptiff_file`, `region`, the metadata columns from `metadata.csv`, cluster columns;
+  `bright_flag` (1 = above the noise_quantile cut-off, 0 = not) only with `preprocessing.bright_cells: flag`.
   Metadata columns can be re-mapped later (03.2); the clustering may then be older than the metadata.
 - `uns`: `channel_order` (03.1: the project's channel names in column order, as in the channel files),
-  `metadata_columns`, `cluster_subset`, `normalisation`, `metadata_remap` (only after a re-mapping:
+  `metadata_columns`, `subsample` (03.1: max_cells, seed = `preprocessing.subsample_seed`, n_before, n_after),
+  `cluster_subset`, `normalisation`, `metadata_remap` (only after a re-mapping:
   `{"001": {date, path, md5 of the csv, changed_regions {column: [unique_region]}, added_columns,
   removed_columns}, "002": ...}`; in a PDO file `PDO_table`'s metadata columns are re-mapped too).
 - Marker names use dots in the AnnData (`Tn.antigen`), spaces in CSVs and channelnames.txt.
@@ -232,9 +238,12 @@ Last updated 2026-11-26.
 - Decisions so far:
   - no spillover compensation;
   - DAPI percentile trim for Mesmer input: planned, diagnosis first;
-  - bright cells: removed in 03.1 (`noise_quantile`, per region); a `flag` option is planned for TopGut,
-    after which flagged cells are clustered separately and noise is dropped with `clustering.exclude`
-    only afterwards, so that a usable cluster (e.g. eosinophils) is not deleted;
+  - bright cells: `preprocessing.bright_cells` (per region, `noise_quantile`): `remove` (default) drops
+    them in 03.1; `flag` keeps them with `obs["bright_flag"]` (1/0). For TopGut: cluster the flagged cells
+    separately first, then drop noise with `clustering.exclude: {bright_flag: [1]}`, so that a usable cluster
+    (e.g. eosinophils) is not deleted;
+  - 03.1 options, off by default: `preprocessing.qc2_markers` (QC2 plots only these; `[]` skips QC2),
+    `preprocessing.subsample_seed` (42; separate from `clustering.seed`, recorded in `uns["subsample"]`);
   - normalise again after every removal of cells (the normalisation step in 04);
   - empty metadata values only warn (listed at the end of 03.1 and in 03.2); they stop 03.1/03.2 only
     when the column is used by `clustering.subset`, because 04 would leave those cells out silently;

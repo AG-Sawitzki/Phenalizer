@@ -421,8 +421,9 @@ def channelnames_identity(data_path, key):
 class Context:
     """Folders + settings of one segmentation folder (the notebook's directories and settings)."""
 
-    def __init__(self, settings, seg_dir, pickle_dir, crop_dir, data_path, root_path=None):
+    def __init__(self, settings, seg_dir, pickle_dir, crop_dir, data_path, root_path=None, mesmer_model_dir=None):
         self.settings = settings
+        self.mesmer_model_dir = mesmer_model_dir       # config mesmer_model_dir; None = models/ in the working directory
         self.root_path = str(root_path) if root_path is not None else None
         self.seg_dir, self.pickle_dir = str(seg_dir), str(pickle_dir)
         self.crop_dir, self.data_path = str(crop_dir), str(data_path)
@@ -431,7 +432,8 @@ class Context:
 
     @classmethod
     def from_directories(cls, d, settings):
-        return cls(settings, d.segmentation_dir_02, d.pickle_dir, d.tissue_extract_dir_01, d.data_path, d.root_path)
+        return cls(settings, d.segmentation_dir_02, d.pickle_dir, d.tissue_extract_dir_01, d.data_path, d.root_path,
+                   getattr(d, "mesmer_model_dir", None))
 
     @property
     def inventory(self):

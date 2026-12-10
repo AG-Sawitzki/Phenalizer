@@ -49,6 +49,24 @@ def check_channels(ctx, tif, recipe):
                                 f"{channels.region_channels_file(ctx.data_path, tif)}")
 
 
+def check_mesmer_model(model_dir=None):
+    """The folder to give SPACEc as ``model_path``; stops unless it holds Mesmer_model/MultiplexSegmentation.
+
+    ``model_dir``: the config's ``mesmer_model_dir`` (directories.mesmer_model_dir, one folder per machine); None =
+    ``./models``, i.e. models/ in the working directory (the project folder), SPACEc's own default, as before.
+    Checked before any region is segmented, instead of SPACEc's download attempt (fails on the HPC compute nodes)."""
+    path = "./models" if model_dir is None else str(model_dir)
+    full = os.path.join(os.path.expanduser(path), "Mesmer_model", "MultiplexSegmentation")
+    if not os.path.isdir(full):
+        where = ("mesmer_model_dir of the config file" if model_dir is not None
+                 else f"models/ in the working directory {os.getcwd()} (no mesmer_model_dir in the config file)")
+        raise SegmentationError(
+            f"Mesmer model not found: {os.path.abspath(full)} ({where}). SPACEc would try to download it, which fails "
+            "on the HPC compute nodes. Copy Mesmer_model/ (not in git) from projects/test_run/models/ there, or set "
+            "mesmer_model_dir in the config file to a folder that holds Mesmer_model/MultiplexSegmentation.")
+    return path
+
+
 def apply_thread_env():
     """TF_NUM_INTRAOP_THREADS / TF_NUM_INTEROP_THREADS (set by tools/hpc/segment.sbatch) given to TensorFlow
     explicitly, before Mesmer runs. Nothing set = TensorFlow's default (all CPUs), as before."""
@@ -67,7 +85,7 @@ def apply_thread_env():
             tf.config.threading.get_inter_op_parallelism_threads())
 
 
-def _segment_fn(ctx, previews):
+def _segment_fn(ctx, previews, model_path="./models"):
     """segment_fn for segstate.run_region: previews into the real folder, the set into the staging folders."""
     def run(tif, sdir, pdir, suffix, recipe):
         import matplotlib.pyplot as plt
@@ -86,7 +104,8 @@ def _segment_fn(ctx, previews):
         utils.batch_segment_pickle_plot_then_store(
             tif_files=[tif], tissue_extract_dir_01=ctx.crop_dir, data_path=ctx.data_path,
             segmentation_dir_02=sdir, pickle_dir=pdir, recipe=recipe,
-            nuclei_channel=seg["nuclei_channel"], diameter=seg["diameter"], name_suffix=suffix, **BATCH_ARGS)
+            nuclei_channel=seg["nuclei_channel"], diameter=seg["diameter"], name_suffix=suffix,
+            model_path=model_path, **BATCH_ARGS)
         plt.close("all")
     return run
 
@@ -114,11 +133,12 @@ def segment_regions(ctx, tifs, runner, previews=True, force=False, verbose=True,
         for s in stale:
             print("  " + s.line())
     by, recipes = plan(ctx, tifs)
+    model_path = check_mesmer_model(ctx.mesmer_model_dir) if tifs else "./models"   # before any region
     apply_thread_env()
     for p in (segstate.write_version_records(ctx, [r["version"] for r in recipes.values()]) if write_records else []):
         if verbose:
             print("record:", p)
-    fn = _segment_fn(ctx, previews)
+    fn = _segment_fn(ctx, previews, model_path)
     out = {s.key: "stale" for s in stale}
     for i, tif in enumerate(tifs, 1):
         key = segstate.region_key(tif)
