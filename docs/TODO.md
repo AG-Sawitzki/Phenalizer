@@ -1,5 +1,23 @@
 # To-do
 
+## Pipeline (02 / 03.1)
+
+Ported from `feature/pre-topgut-fixes` onto main on 2026-12-10 (`feature/pre-topgut-port`); all off by default,
+test_run 03.1 and 04 IDENTICAL without the new keys:
+- `preprocessing.qc2_markers`: QC2 in 03.1 plots only these markers; `[]` (default) skips QC2.
+- `preprocessing.subsample_seed` (42): seeded subsample in 03.1, recorded in `uns["subsample"]`.
+- `preprocessing.bright_cells: remove | flag`: `flag` keeps all cells with `obs["bright_flag"]` (1/0); drop them
+  in 04 with `clustering.exclude: {bright_flag: [1]}`. TopGut_PCF_analysis: `flag` (project/TopGut_mainrun).
+- `mesmer_model_dir` in config.*.yaml (one model folder per machine); checked before any region is segmented.
+
+Open:
+- Set `mesmer_model_dir` in each project's `config.hpc.yaml` on the HPC (one shared copy of `Mesmer_model/` in
+  work), then the project folders no longer need their own `models/`.
+- TopGut tissue: decide the bright-cell workflow: cluster the flagged cells alone first, then exclude the noise.
+- 04, marker dendrogram of the dotplot (`Z_markers`, correlation linkage on cluster means): would fail like the
+  heatmap did if a marker is constant across clusters; same euclidean fallback if it happens.
+- `tools/compare_runs.py` compares the 03 CSV and cluster labels, not `layers`, `X` or obs flags.
+
 ## PDO finding (phenalizer/pdo.py)
 
 - **Membrane-style signal for the watershed.** The watershed signal is now the highest marker
