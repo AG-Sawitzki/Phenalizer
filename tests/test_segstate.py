@@ -402,11 +402,13 @@ class TestMetadataModels(unittest.TestCase):
             p = Project(tmp, metadata=True)
             p.write_metadata({R1: "mesmer_v1", R2: "mesmer_v2"})
             ctx = p.ctx()
+            ctx.mesmer_model_dir = os.path.join(tmp, "models")          # checked before any region is segmented
+            os.makedirs(os.path.join(ctx.mesmer_model_dir, "Mesmer_model", "MultiplexSegmentation"))
             self.assertEqual(ss.seg_models_for(ctx, [R1, R2]), {R1: "mesmer_v1", R2: "mesmer_v2"})
             from phenalizer import segmentation
             fn = fake_segment()
             orig = segmentation._segment_fn
-            segmentation._segment_fn = lambda ctx, previews: fn
+            segmentation._segment_fn = lambda ctx, previews, model_path="./models": fn
             try:
                 res = quiet(segmentation.segment_regions, ctx, [T1, T2], runner="test")
                 self.assertEqual(res, {R1: "done", R2: "done"})
