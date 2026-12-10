@@ -2,7 +2,8 @@
 """Segmentation one region at a time: SLURM arrays (tools/hpc/segment.sbatch), and notebook 02.2's back end.
 
 Run from the project folder (config + settings.yaml there, or PHENALIZER_CONFIG / PHENALIZER_SETTINGS), like the
-notebooks, so that models/Mesmer_model is found. Every region is segmented by phenalizer.segmentation, the function
+notebooks, so that the Mesmer model is found: mesmer_model_dir of the config, else models/Mesmer_model there (checked
+before any region is segmented, phenalizer.segmentation.check_mesmer_model). Every region is segmented by phenalizer.segmentation, the function
 behind notebook 02.1's batch cell: its seg_model (metadata.csv when settings.yaml has a metadata section, else
 segmentation.active) -> that segmentation version's membrane recipe; only regions that are missing or out of date
 (phenalizer/segstate.py: seg_model, crop identity, recipe fingerprint, channel file, nuclei channel/diameter).
