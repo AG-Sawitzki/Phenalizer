@@ -71,8 +71,11 @@ DEFAULTS = {
         "area_filter_percentile": 1,     # drop cells below this percentile of area
         "dapi_filter_percentile": 1,     # drop cells below this percentile of DAPI; 0 keeps anucleated profiles
         "noise_quantile": 0.995,         # per region: drop cells above this quantile of the summed z-score
+        "bright_cells": "remove",        # remove: drop those cells; flag: keep all, obs["bright_flag"] 1 = above, 0 = not
         "subsample": 2000000,            # cells kept for clustering if there are more
+        "subsample_seed": 42,            # seed for that subsample; separate from clustering.seed on purpose
         "non_functional_markers": [],    # antibodies that did not work; left out of clustering
+        "qc2_markers": [],               # markers for the QC2 plots in 03.1 (spaces or dots); [] = QC2 skipped
     },
     "clustering": {
         "algorithm": "flowSOM",          # flowSOM, leiden or louvain (sp.tl.clustering)
@@ -136,6 +139,7 @@ _METADATA_KEYS = {"description", "read_by", "required_before", "allowed", "free_
 SEG_MODEL = "seg_model"
 _PDO_METHODS = ("watershed", "graph")
 _NORMALISATION_METHODS = ("legacy", "zscore", "none")
+_BRIGHT_CELLS = ("remove", "flag")
 _SLIDE_KEYS = {"lower_cutoff", "upper_cutoff", "regions", "note"}
 _VERSION_KEYS = {"note", "global_threshold", "membrane"}
 _SLURM_KEYS = {"partition", "constraint", "threads", "mem", "time"}
@@ -293,6 +297,20 @@ def _check_and_merge(raw, path):
     cl["run_label"] = label
 
     merged["metadata"] = _check_metadata(merged, path)
+
+    pp = merged["preprocessing"]
+    qc2 = [] if pp["qc2_markers"] is None else pp["qc2_markers"]
+    if not isinstance(qc2, (list, tuple)) or not all(isinstance(m, str) for m in qc2):
+        raise SettingsError(f"{path}: preprocessing 'qc2_markers' must be a list of marker names, "
+                            "e.g. [CD45, Pan-Cytokeratin].")
+    pp["qc2_markers"] = list(qc2)
+    if pp["bright_cells"] not in _BRIGHT_CELLS:
+        raise SettingsError(
+            f"{path}: preprocessing 'bright_cells: {pp['bright_cells']}' must be one of {list(_BRIGHT_CELLS)}."
+        )
+    seed = pp["subsample_seed"]
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise SettingsError(f"{path}: preprocessing 'subsample_seed: {seed}' must be a whole number >= 0.")
 
     cf = merged["asinh"]["cf"]
     if isinstance(cf, bool) or not isinstance(cf, (int, float)) or not cf > 0:
