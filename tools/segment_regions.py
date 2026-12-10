@@ -52,7 +52,7 @@ def _read_list(path):
 def _check_offsets(ctx, picked):
     """Crops vs the extractor's <slide>_region_offsets.csv (v2): every crop needs its row, and the other way round."""
     from phenalizer import segstate
-    crops = [f for f in os.listdir(ctx.crop_dir) if f.lower().endswith(".tif")]
+    crops = segstate.split_stale(ctx.crops, [f for f in os.listdir(ctx.crop_dir) if f.lower().endswith(".tif")])[0]
     for slide in sorted({segstate.region_key(f).rsplit("_reg", 1)[0] for f in picked}):
         path, rows = ctx.crops.offsets(slide)
         if rows is None:
@@ -71,25 +71,31 @@ def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=Tr
     import pandas as pd
     from phenalizer import segmentation, segstate
     picked, ignored = segstate.select_crops(ctx.crop_dir, ctx.settings, slides, regions)
-    if not picked:
+    picked, stale = segstate.split_stale(ctx.crops, picked)      # not in the slide's manifest: never segmented
+    if not picked and not stale:
         raise RunnerError(f"no crops selected in {ctx.crop_dir}")
     _check_offsets(ctx, picked)
     by, recipes = segmentation.plan(ctx, picked)                 # stops: metadata, '__', trained model, channels
     sts = segstate.statuses(ctx, picked, by, rehash=rehash, progress=100 if verbose and len(picked) > 100 else None)
+    sts_all = sts + stale
     stop = [s for s in sts if s.state in segstate.STOP_STATES]
     df = pd.DataFrame([dict(tif=t, region=s.key, seg_model=s.seg_model, used=s.used, state=s.state,
                             todo=s.state != segstate.UP_TO_DATE, reasons="; ".join(s.reasons))
-                       for t, s in zip(picked, sts)])
-    chosen = df[df.todo] if todo else df
-    for path, table in ((out, chosen), (out_all, df)):
+                       for t, s in zip(picked, sts)]
+                      + [dict(tif=s.key + ".tif", region=s.key, seg_model="", used="", state=s.state, todo=False,
+                              reasons="; ".join(s.reasons)) for s in stale],
+                      columns=["tif", "region", "seg_model", "used", "state", "todo", "reasons"])
+    live = df[df.state != segstate.STALE]
+    chosen = live[live.todo] if todo else live
+    for path, table in ((out, chosen), (out_all, df)):         # out_all keeps the stale ones: status lists them
         if path:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
             with open(path, "w") as fh:
                 fh.write("".join(t + "\n" for t in table.tif))
     if verbose:
-        print(f"{len(chosen)} regions{' -> ' + str(out) if out else ''} ({segstate.summary(sts)})"
+        print(f"{len(chosen)} regions{' -> ' + str(out) if out else ''} ({segstate.summary(sts_all)})"
               f"{' [--todo: up-to-date ones left out]' if todo else ''}")
-        print("seg_model per region: " + ", ".join(f"{m} {int((df.seg_model == m).sum())} "
+        print("seg_model per region: " + ", ".join(f"{m} {int((live.seg_model == m).sum())} "
                                                    f"(recipe {recipes[m]['fingerprint']})" for m in sorted(recipes)))
         for slide, k in sorted(chosen.region.str.rsplit("_reg", n=1).str[0].value_counts().items()):
             print(f"  {k:4d}  {slide}")
@@ -97,6 +103,8 @@ def list_regions(ctx, out=None, slides=None, regions=None, todo=False, rehash=Tr
         if len(not_ok):
             print("to segment:")
             print(not_ok[["region", "seg_model", "used", "state", "reasons"]].to_string(index=False))
+        if stale:
+            print(f"stale, never segmented ({len(stale)}): " + "; ".join(s.line() for s in stale))
         if ignored:
             print(f"ignored {len(ignored)} .tif not of a slide in settings.yaml: {ignored[:6]}"
                   f"{' ...' if len(ignored) > 6 else ''}")
@@ -128,7 +136,9 @@ def run_one(tif, runner="segment_regions"):
     res = segmentation.segment_regions(ctx, [tif], runner=runner, verbose=False, write_records=False)  # list wrote them
     key = segstate.region_key(tif)
     rec = segstate.read_record(ctx.seg_dir, key)
-    if res[key] == "skipped":
+    if res[key] == "stale":
+        print(f"STALE {key}: {segstate.stale_reason(ctx.crops, tif)}; not segmented")
+    elif res[key] == "skipped":
         print(f"SKIP {key}: up to date with {rec.get('seg_model')}")
     else:
         info = {k: rec.get(k) for k in ("unique_region", "seg_model", "membrane_recipe", "cells", "seconds",
@@ -237,8 +247,11 @@ def status(ctx, list_path, logs=None, csv=None, rehash=True, verbose=True):
     import pandas as pd
     from phenalizer import segstate
     tifs = _read_list(list_path)
-    by = segstate.seg_models_for(ctx, [segstate.region_key(t) for t in tifs])
-    sts = segstate.statuses(ctx, tifs, by, rehash=rehash, progress=100 if verbose and len(tifs) > 100 else None)
+    live, stale = segstate.split_stale(ctx.crops, tifs)         # not in the slide's manifest: state "stale"
+    by = segstate.seg_models_for(ctx, [segstate.region_key(t) for t in live])
+    found = iter(segstate.statuses(ctx, live, by, rehash=rehash, progress=100 if verbose and len(live) > 100 else None))
+    stale_by = {s.key: s for s in stale}
+    sts = [stale_by.get(segstate.region_key(t)) or next(found) for t in tifs]
     results = _log_results(logs)
     rows = []
     for i, (tif, s) in enumerate(zip(tifs, sts), 1):
@@ -251,7 +264,8 @@ def status(ctx, list_path, logs=None, csv=None, rehash=True, verbose=True):
                          log_result=res, log=log, last_error=err))
     df = pd.DataFrame(rows)
     good = df[df.state == segstate.UP_TO_DATE]
-    bad = df[df.state != segstate.UP_TO_DATE]
+    bad = df[~df.state.isin([segstate.UP_TO_DATE, segstate.STALE])]
+    stale_df = df[df.state == segstate.STALE]
     ok_machine, mlines = machine_check({s.key: s.record for s in sts if s.state == segstate.UP_TO_DATE})
     if verbose:
         print(f"== {len(df)} regions: {segstate.summary(sts)}")
@@ -265,6 +279,9 @@ def status(ctx, list_path, logs=None, csv=None, rehash=True, verbose=True):
         empty = [s.key for s in sts if s.state == segstate.UP_TO_DATE and segstate.zero_cell(s.record)]
         if empty:
             print(f"0 cells (Mesmer found none; 03.1 leaves them out with a warning): {empty}")
+        if len(stale_df):
+            print(f"stale, never segmented ({len(stale_df)}):")
+            print(stale_df[["task", "region", "state", "reasons"]].to_string(index=False))
         if len(bad):
             print("not up to date (segment only these: list --todo):")
             print(bad[["task", "region", "seg_model", "used", "state", "reasons", "log_result", "last_error"]]

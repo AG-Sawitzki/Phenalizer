@@ -27,10 +27,20 @@ READERS = ("page", "tiles")
 
 
 # ------------------------------------------------------------------ crop manifest
-# <slide>_handover.csv next to the crops: one row per region TIFF (file, bytes, sha256). Written by the crop cell
-# of notebook 01 (utils.extract_regions_from_spec_table) in the folder it writes to, and again by
-# tools/handover_crops.py in the final folder; the handover checks its copy against the staging manifest.
+# <slide>_handover.csv next to the crops = the current crops of the slide and how they were made. One row per region
+# TIFF (file, bytes, sha256). Written by the crop cell of notebook 01 (utils.extract_regions_from_spec_table) in the
+# folder it writes to, and again by tools/handover_crops.py in the final folder; the handover checks its copy against
+# the staging manifest. Whoever writes crops into a folder keeps its manifest right; a .tif of a slide with a manifest
+# that is not listed in it is stale (segstate: never segmented). The crop cell renames the files of regions it no
+# longer writes to <name>.stale (never deletes).
+# MANIFEST_COLUMNS are the first three columns, the only ones segstate and read_manifest use. The crop cell adds the
+# record of how each crop was made (RECORD_COLUMNS: per region, then per slide = the same value on every row); the
+# handover carries every extra column over unchanged and adds handed_over_at. Old 3-column manifests stay readable.
 MANIFEST_COLUMNS = ["file", "bytes", "sha256"]
+RECORD_COLUMNS = ["region_id", "y0", "x0", "h", "w",
+                  "normalise", "lower_cutoff", "upper_cutoff", "sigma", "downscale_factor", "padding", "channels",
+                  "regions", "glass_level", "glass_anchor", "qptiff", "settings_sha256", "code_commit", "written_at"]
+STALE_SUFFIX = ".stale"
 
 
 def manifest_path(folder, slide):
@@ -62,13 +72,113 @@ def read_manifest(folder, slide):
     return {r.file: (int(r.bytes), r.sha256) for r in df.itertuples(index=False)}
 
 
-def write_manifest(folder, slide, rows):
-    """Write ``<slide>_handover.csv`` (sorted by file; replaces an older one). Returns its path."""
+def read_manifest_table(folder, slide):
+    """``<slide>_handover.csv`` of ``folder`` as a DataFrame with every column (as text, nothing converted), or None."""
     path = manifest_path(folder, slide)
-    df = pd.DataFrame(list(rows), columns=MANIFEST_COLUMNS).sort_values("file")
+    if not os.path.exists(path):
+        return None
+    return pd.read_csv(path, dtype=str, keep_default_na=False)
+
+
+def write_manifest(folder, slide, rows):
+    """Write ``<slide>_handover.csv`` (sorted by file; replaces an older one). Returns its path.
+
+    ``rows``: dicts with at least MANIFEST_COLUMNS; further keys become further columns, in the order they first
+    appear (MANIFEST_COLUMNS always first)."""
+    rows = list(rows)
+    extra = []
+    for r in rows:
+        extra += [k for k in r if k not in MANIFEST_COLUMNS and k not in extra]
+    path = manifest_path(folder, slide)
+    df = pd.DataFrame(rows, columns=MANIFEST_COLUMNS + extra).sort_values("file")
     df.to_csv(path + ".part", index=False)
     os.replace(path + ".part", path)
     return path
+
+
+def code_commit():
+    """``git rev-parse --short HEAD`` of the checkout this package is imported from, else "unknown"."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=20,
+                             cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else "unknown"
+
+
+def crop_record(settings, file_path, cutoff_table, scaling=None):
+    """{qptiff file name: the settings values of the crop record} for notebook 01's crop cell
+    (utils.extract_regions_from_spec_table(record=...)): normalise, lower/upper_cutoff, sigma, channels (joined
+    with ","), regions (the spec as written in settings.yaml), glass_level and glass_anchor (glass mode: from
+    ``scaling`` = the tissue-find images' .scaling; else empty), settings_sha256 (whole settings file).
+    Region box, padding, downscale_factor, qptiff, code_commit and written_at are added by the crop function."""
+    te = settings["tissue_extraction"]
+    slides = te["slides"] or {}
+    cut = {int(r.idx): (r.lower_cutoff, r.upper_cutoff) for r in cutoff_table.itertuples(index=False)}
+    settings_sha = sha256_file(settings.path)
+    out = {}
+    for idx, fp in enumerate(file_path):
+        name = os.path.basename(fp)
+        regions = (slides.get(name) or {}).get("regions")
+        if isinstance(regions, (list, tuple)):
+            regions = ",".join(str(r) for r in regions)
+        info = (scaling or {}).get(name) or {}
+        glass = info.get("normalise") == "glass"
+        lo, hi = cut.get(idx, ("", ""))
+        out[name] = {"normalise": te["normalise"], "lower_cutoff": lo, "upper_cutoff": hi, "sigma": te["sigma"],
+                     "channels": ",".join(str(c) for c in te["channels"]),
+                     "regions": "" if regions is None else str(regions),
+                     "glass_level": info.get("glass", "") if glass else "",
+                     "glass_anchor": info.get("anchor", "") if glass else "",
+                     "settings_sha256": settings_sha}
+    return out
+
+
+_REGION_FILE = r"^{tag}_reg(?P<num>\d+)(?:[._].*)?$"
+
+
+def region_files(folder, tag):
+    """{region prefix '<tag>_regNNN': [file names]} of the files of one slide's regions in ``folder`` (the region
+    TIFF and its per-region files, e.g. <tag>_reg043.tif, <tag>_reg043.display.json; .stale files included).
+    Not the slide's own files (<tag>_region_map.png, _region_offsets.csv, _handover.csv ...)."""
+    import re
+    rx = re.compile(_REGION_FILE.format(tag=re.escape(tag)))
+    out = {}
+    for f in sorted(os.listdir(str(folder))):
+        m = rx.match(f)
+        if m and os.path.isfile(os.path.join(str(folder), f)):
+            out.setdefault(f"{tag}_reg{m.group('num')}", []).append(f)
+    return out
+
+
+def mark_stale(folder, tag, keep):
+    """Rename every file of slide ``tag``'s regions whose region TIFF is not in ``keep`` (file names of the new
+    manifest) to ``<name>.stale``, in place, replacing an older .stale of the same name. Returns the new names."""
+    keep = set(keep)
+    done = []
+    for prefix, files in region_files(folder, tag).items():
+        if prefix + ".tif" in keep:
+            continue
+        for f in files:
+            if f.endswith(STALE_SUFFIX):
+                continue
+            src = os.path.join(str(folder), f)
+            os.replace(src, src + STALE_SUFFIX)
+            done.append(f + STALE_SUFFIX)
+    return sorted(done)
+
+
+def remove_own_stale(folder, tif_name):
+    """A region written again: remove the .stale files of that region (``tif_name`` = <tag>_regNNN.tif)."""
+    prefix = tif_name[:-4] if tif_name.endswith(".tif") else tif_name
+    tag, _, num = prefix.rpartition("_reg")
+    removed = []
+    for f in region_files(folder, tag).get(prefix, []):
+        if f.endswith(STALE_SUFFIX):
+            os.remove(os.path.join(str(folder), f))
+            removed.append(f)
+    return removed
 
 
 # ------------------------------------------------------------------ tissue finding (notebook 01)

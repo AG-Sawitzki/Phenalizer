@@ -604,6 +604,7 @@ def extract_regions_from_spec_table(
     default_region_spec=None,
     reader="page",
     region_map=False,
+    record=None,
 ):
     """
     Extract selected region crops from one or more qptiff files.
@@ -633,9 +634,19 @@ def extract_regions_from_spec_table(
     region_map : bool
         Also write <slide>_region_offsets.csv and <slide>_region_map.png (positions on the slide, flags).
 
-    Every region TIFF written is listed with its size and sha256 in <slide>_handover.csv in the same folder
-    (phenalizer.extract.write_manifest; the format of tools/handover_crops.py). Region TIFFs of a slide that are
-    already there are overwritten, with one note per slide.
+    record : dict | None
+        {qptiff file name: {column: value}}: the settings values of the crop record (phenalizer.extract.crop_record:
+        normalise, cut-offs, sigma, channels, regions spec, glass level/anchor, settings file sha256). None: these
+        columns stay empty.
+
+    Every region TIFF written is listed in <slide>_handover.csv in the same folder (phenalizer.extract.write_manifest;
+    the format of tools/handover_crops.py): file, bytes, sha256 (whole file), then the record of how it was made
+    (extract.RECORD_COLUMNS: region_id, box on the slide y0/x0/h/w, and per slide the settings values, padding,
+    downscale_factor, qptiff, code_commit, written_at). Region TIFFs of a slide that are already there are
+    overwritten, with one note per slide. After the slide's manifest is written, every file of that slide's regions
+    that is not in it (region TIFF and its per-region files) is renamed in place to <name>.stale (an older .stale of
+    the same name is replaced), with one note per slide; a region written again removes its own .stale files.
+    Nothing is moved or deleted otherwise, and other slides are never touched.
 
     Returns
     -------
@@ -645,6 +656,7 @@ def extract_regions_from_spec_table(
     from tqdm.notebook import tqdm
     from . import extract as ex
 
+    commit = ex.code_commit()
     if reader not in ex.READERS:
         raise ValueError(f"reader must be one of {ex.READERS}, not {reader!r}")
     n_files = len(file_path)
@@ -721,7 +733,11 @@ def extract_regions_from_spec_table(
         all_corrupted_pages = set()  # Track all corrupted pages for this file
         failed_regions = []
         bad_tiles = []               # reader="tiles": one row per tile that could not be decoded
-        manifest_rows = []           # <slide>_handover.csv: file, bytes, sha256 of every region TIFF written
+        manifest_rows = []           # <slide>_handover.csv: file, bytes, sha256 + record of every region TIFF written
+        slide_record = {k: "" for k in ex.RECORD_COLUMNS[5:]}
+        slide_record.update((record or {}).get(active_file) or {})
+        slide_record.update(downscale_factor=downscale_factor, padding=padding, qptiff=active_file,
+                            code_commit=commit)
 
         # crops of this slide from an earlier run: a note, then they are overwritten (never a stop)
         earlier = glob.glob(os.path.join(glob.escape(str(tissue_extract_dir_01)), glob.escape(file_tag) + "_reg*.tif"))
@@ -833,7 +849,10 @@ def extract_regions_from_spec_table(
                         pass
                 continue
 
-            manifest_rows.append(ex.manifest_row(tissue_extract_dir_01, os.path.basename(out_path)))
+            manifest_rows.append({**ex.manifest_row(tissue_extract_dir_01, os.path.basename(out_path)),
+                                  "region_id": int(region_id), "y0": ymin, "x0": xmin,
+                                  "h": ymax - ymin, "w": xmax - xmin})
+            ex.remove_own_stale(tissue_extract_dir_01, os.path.basename(out_path))
 
             if corrupted_pages:
                 print(
@@ -852,8 +871,14 @@ def extract_regions_from_spec_table(
         dropped = sorted(set(old_manifest) - {r["file"] for r in manifest_rows})
         if dropped:
             print(f"  manifest: {len(dropped)} row(s) of an earlier run removed (not written now), e.g. {dropped[:3]}")
-        manifest = ex.write_manifest(tissue_extract_dir_01, file_tag, manifest_rows)
+        written_at = datetime.now().isoformat(timespec="seconds")
+        manifest = ex.write_manifest(tissue_extract_dir_01, file_tag,
+                                     [{**r, **slide_record, "written_at": written_at} for r in manifest_rows])
         print(f"  manifest: {manifest} ({len(manifest_rows)} region TIFFs)")
+        stale = ex.mark_stale(tissue_extract_dir_01, file_tag, [r["file"] for r in manifest_rows])
+        if stale:
+            print(f"  {file_tag}: {len(stale)} file(s) of regions not in the new manifest renamed to .stale: "
+                  + ", ".join(stale))
 
         tiles_note = {}
         if reader == "tiles":
