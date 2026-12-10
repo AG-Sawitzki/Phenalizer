@@ -1126,8 +1126,9 @@ def check_segmentation_output(seg_output, tif):
     if seg_output is None:
         raise RuntimeError(
             f"SPACEc segmentation of {tif} failed (its message is printed above). Common cause: the Mesmer weights "
-            f"are looked up in models/Mesmer_model/ relative to the working directory ({os.getcwd()}): start from "
-            "the project folder that holds models/Mesmer_model.")
+            f"are looked up in mesmer_model_dir of the config file, else in models/Mesmer_model/ relative to the "
+            f"working directory ({os.getcwd()}): set mesmer_model_dir, or start from the project folder that holds "
+            "models/Mesmer_model.")
     return seg_output
 
 
@@ -1274,6 +1275,7 @@ def batch_segment_pickle_plot_then_store(
     subsamples_dpi=300,
     name_suffix="",
     slim=False,
+    model_path="./models",
     **legacy,
 ):
     """
@@ -1314,6 +1316,9 @@ def batch_segment_pickle_plot_then_store(
         True (phenalizer.segmentation): masks_<key>.npz (label image only) and overlay_<key>.npz (uint8, half size)
         instead of seg_output_<key>.pickle (crop twice + masks) and overlay_<key>.pickle (float32): see
         segstate.save_masks / save_overlay. False = the old pickles (old callers).
+    model_path : str
+        Folder that holds Mesmer_model/MultiplexSegmentation, given to sp.tl.cell_segmentation
+        (phenalizer.segmentation.check_mesmer_model: config mesmer_model_dir). Default "./models", SPACEc's own.
     Returns
     -------
     dict[str, object]
@@ -1359,6 +1364,7 @@ def batch_segment_pickle_plot_then_store(
             input_format=input_format,
             resize_factor=resize_factor,
             size_cutoff=size_cutoff,
+            model_path=model_path,   # folder with Mesmer_model/ (segmentation.check_mesmer_model); SPACEc's default
         )
 
         check_segmentation_output(seg_output, tif)
