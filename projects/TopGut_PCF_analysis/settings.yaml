@@ -16,7 +16,7 @@ tissue_extraction:
   sigma: 5
   histogram_bins: 150
   histogram_clip_percentile: 60
-  padding: 20 #px
+  padding: 64 #px. the old spacec crop box formula is bugged. you could loose up to 63px because the outermost block could be "hidden on the bottom right tile.
   # extractor v2
   reader: tiles        # only the tiles inside each region; a corrupt tile is zeroed and logged, not the page
   numbering: rows      # left to right, top to bottom (TMA2: within-row jumps <= 0.18, between rows >= 0.86)
@@ -35,45 +35,45 @@ tissue_extraction:
   # TMA10: the old run planned 1-35, but only 6 region TIFFs exist on the HPC (kernel died 2026-09-08).
   slides:
     20260719_101XFinalruns_TMA1_2ndRun_ABC_HMB_bleached45minx2_Scan1.er.qptiff:  
-      lower_cutoff: 0.0008
-      upper_cutoff: 0.03
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
       regions: "1-42" # all good new extractor and new handover to cephf2 test. 
     20260724_101X_ABC_HMB_bleach45minx2_TMA2_Scan1.er.qptiff:                   
-      lower_cutoff: 0.0008
-      upper_cutoff: 0.02
+      lower_cutoff: 0.05 #0.0008
+      upper_cutoff: 0.2 #0.02
       regions: "1-46"  # all good  
     20260728_101X_ABC_HMB_bleach45minx2_TMA3_Scan1.er.qptiff: 
-      lower_cutoff: 0.0001
-      upper_cutoff: 0.025 # 0.03 splits region 4 into 4&5 on top
-      regions: "1-45,!5"  #5 possible overlap. 5 is small anyway
+      lower_cutoff: 0.05 #0.0001
+      upper_cutoff: 0.1 # 0.02 splits region 4 into 4&5 on top
+      regions: "1-45"  # watch out, if you rise upper a tad, the tissue piece in reg004 fragments off
     20260731_101X_ABC_HMB_bleach45minx2_TMA4_Scan1.er.qptiff:
-      lower_cutoff: 0.0001 #003
-      upper_cutoff: 0.048 # reg4 and 5 stay separated, any attempt to merge them yields in reg7 and 12 to merge
+      lower_cutoff: 0.05 # 0.05 
+      upper_cutoff: 0.35 # reg4 and 5 stay separated, any attempt to merge them yields in reg7 and 12 to merge (<0.35)
       regions: "1-44,!39"    # 39 speckle. watch out region 4&5 same punch. cannot be merged without regions 7 and 12 to merge first
     20260803_101X_ABC_HMB_bleach45minx2_TMA5_Scan1.er.qptiff:            
-      lower_cutoff: 0.0001 #0.0003
-      upper_cutoff: 0.038 # with 0.003 lowest row two merge, but like this a fragment on the first punch splits. remove:
-      regions: "1-45,!2"   
+      lower_cutoff: 0.05 # 
+      upper_cutoff: 0.25 # with 0.003 lowest row two merge, but like this a fragment on the first punch splits. remove:
+      regions: "1-45"   
     20260808_101X_ABC_HMB_bleach45minx2_TMA6_Scan1.er.qptiff:                
-      lower_cutoff: 0.001 #0.0017, 002  is too high and misses a couple of weak bad punches
-      upper_cutoff: 0.013 #015
+      lower_cutoff: 0.02 # TMA6 has some bad punches that I want to catch but not use later on.
+      upper_cutoff: 0.23 
       regions: "1-45,!21"  # 21 speckle
     20260812_101X_ABC_HMB_bleach45minx2_TMA7_Scan1.er.qptiff:              
-      lower_cutoff: 0.0005
-      upper_cutoff: 0.02
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
       regions: "1-48,!21"    # 21 speckle, 45 split anchor, we might need that one. 
     20260817_101X_ABC_HMB_bleach45minx2_TMA8_Scan1.er.qptiff:                
-      lower_cutoff: 0.00001  
-      upper_cutoff: 0.015  
-      regions: "1-48,!35"    # 35 probably weakly stained tissue. the punch between reg040 and reg041 is even dimmer and dropped
+      lower_cutoff: 0.02
+      upper_cutoff: 0.2 
+      regions: "1-48,!27"    # 27 duplicated tissue. 34&35 split the same punch horizonally. Punch between reg040 and reg041 is even dimmer and dropped
     20260821_101X_ABC_HMB_bleach45minx2_TMA9_Scan1.er.qptiff:           
-      lower_cutoff: 0.005 # 0.0004
-      upper_cutoff: 0.0108 #we cannot go below that
+      lower_cutoff: 0.05 # 0.0004
+      upper_cutoff: 0.2 #we cannot go below that
       regions: "1-48,!30"    # 30 tissue overlap. Kept 45 because never trash anchor tissue. never
     20260825_101X_ABC_HMB_bleach45minx2_TMA10_Scan1.er.qptiff:         
-      lower_cutoff: 0.001 #0008 
-      upper_cutoff: 0.0108
-      regions: "1-35,!21,!31"  # 21&31 speckles, 32 probably anchor
+      lower_cutoff: 0.05 
+      upper_cutoff: 0.2
+      regions: "1-35,!21,!29"  # 21&29 speckles
 
 # ---------------------------------------------------------------- 02 segmentation
 # A new attempt = a new version below + change 'active'. Never edit an old version:
