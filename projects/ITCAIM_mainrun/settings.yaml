@@ -36,21 +36,27 @@ tissue_extraction:
     20261209_ITCAIM_final_only_PCF_slide1_Scan1.er.qptiff:
       lower_cutoff: 0.05
       upper_cutoff: 0.2
+      regions: "1-18"
     20261209_ITCAIM_final_only_PCF_slide2_Scan1.er.qptiff:
       lower_cutoff: 0.05
-      upper_cutoff: 0.2
+      upper_cutoff: 0.15 # lowered because reg012 got split (0.2: 12 + 13 overlapping boxes)
+      regions: "1-18"
     20261210_ITCAIM_final_only_PCF_slide3_Scan1.er.qptiff:
       lower_cutoff: 0.05
       upper_cutoff: 0.2
+      regions: "1-18"
     20261210_ITCAIM_final_only_PCF_slide4_Scan1.er.qptiff:
       lower_cutoff: 0.05
       upper_cutoff: 0.2
+      regions: "1-18"
     20261211_ITCAIM_final_only_PCF_slide5_Scan1.er.qptiff:
       lower_cutoff: 0.05
       upper_cutoff: 0.2
+      regions: "1-17"    # row 2, left position: no punch found (17 instead of 18)
     20261211_ITCAIM_final_only_PCF_slide6_Scan1.er.qptiff:
       lower_cutoff: 0.05
       upper_cutoff: 0.2
+      regions: "1-19"    # reg006 = broken-off piece right of reg005, could not be merged: kept, sort out in metadata
     # slide7-10: measured the week of 2026-12-14 (rename spaces first, runbook step 2)
 
 # ---------------------------------------------------------------- 02 segmentation
