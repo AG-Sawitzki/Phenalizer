@@ -1,0 +1,5 @@
+root_path: /data/cephfs-1/work/projects/sawitzki-collaborations-pcf/ITCAIM_mainrun
+data_path: /data/cephfs-2/unmirrored/projects/sawitzki-collaborations-pcf/qptiff_ITCAIM_mainrun
+# own subfolder: scratch_path/02_segmentation, 01_tissue_extract_staging etc. must not mix with other
+# sawitzki-collaborations-pcf projects (Pim_mainrun, TopGut_Secondments_Pim)
+scratch_path: /data/cephfs-1/scratch/projects/sawitzki-collaborations-pcf/ITCAIM_mainrun

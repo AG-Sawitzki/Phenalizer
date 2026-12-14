@@ -1,0 +1,112 @@
+# Settings of the ITCAIM main run (mouse TMAs, 10 slides: 6 scanned by 2026-12-14, 4 more that week).
+# The one file that describes the project; the notebooks 00-04 here are copies of the masters (tools/sync_notebooks.py)
+# and contain no project values. Machine paths: config.hpc.yaml. How to run it: docs/RUN_A_PROJECT_HPC.md.
+#
+# Set up 2026-12-14 from TopGut_PCF_analysis (2026-12-11). Values marked TODO must be set after notebook 00 has
+# written the channel files and the detection job has drawn the region previews.
+
+project:
+  sample_type: tissue (mouse TMA cores)
+  run_tag: "20261214"
+
+# ---------------------------------------------------------------- 01 tissue extractor
+tissue_extraction:
+  # TODO after 00: channels summed to find the tissue, names exactly as in <slide>_channelnames.txt.
+  # DAPI alone finds most tissue; add bright structural markers of the mouse panel (e.g. CD45, E-cadherin, CD31).
+  channels: [DAPI]
+  normalise: glass     # glass = 0, tissue median = 1 (one bright control punch does not set the scale); TopGut cut-offs ~0.05 / 0.2
+  sigma: 5
+  histogram_bins: 150
+  histogram_clip_percentile: 60
+  padding: 64          # px around each crop box (SPACEc box formula can lose up to 63 px at the bottom/right otherwise)
+  reader: tiles        # only the tiles inside each region; a corrupt tile is zeroed and logged
+  numbering: rows      # left to right, top to bottom
+  row_gap: 0.5
+  region_map: true     # <slide>_region_map.png / _region_offsets.csv next to the crops (needed by metadata + OME)
+  region_preview: true # detection job: <slide>_region_preview.png/.csv, boxes at `padding`
+  merge_overlapping: false
+  metadata_csv: false  # the master metadata.csv is made with tools/metadata_sheet.py master after the hand-over
+                       # (true makes the SLURM extraction job end as FAILED on its throwaway run folder)
+  # One entry per slide, by file name. A slide without an entry is skipped by the detection job.
+  # Start with the TopGut values; leave `regions` out until you have looked at the region preview.
+  # regions: "1-45" or "1-45,!21" (! = leave out: specks, duplicates).
+  slides:
+    # <full qptiff file name>:
+    #   lower_cutoff: 0.05
+    #   upper_cutoff: 0.2
+    #   regions: "1-40"
+
+# ---------------------------------------------------------------- 02 segmentation
+# A new attempt = a new version below + change 'active'. Never edit an old version.
+# TODO: tune mesmer_v1 in 02.1 on one representative region (lung) before the SLURM run; channel names as in the
+# channel files. One CPU type for the whole project (settings below = TopGut's checked choice).
+segmentation:
+  nuclei_channel: DAPI
+  diameter: null
+  preview_region: null       # region for the membrane preview in 02.1; null = the first region TIFF
+  active: mesmer_v1
+  slurm:
+    partition: standard
+    constraint: cascadelake
+    threads: 8
+    mem: 96G
+    time: "04:00:00"
+  versions:
+    mesmer_v1:
+      note: "round 1, ITCAIM mouse panel: starting recipe, TODO tune in 02.1"
+      global_threshold: [0.5, 0.990]
+      membrane:                 # channel: [low percentile, high percentile, weight]
+        CD45: [80, 99.998, 1.0]   # TODO check name and add the panel's membrane markers
+
+# ---------------------------------------------------------------- 03 preprocessing
+preprocessing:
+  area_filter_percentile: 1
+  dapi_filter_percentile: 1
+  noise_quantile: 0.995
+  bright_cells: flag           # keep bright cells, obs["bright_flag"]; drop in 04 with clustering.exclude if wanted
+  subsample: 2000000
+  subsample_seed: 42
+  non_functional_markers: []   # ITCAIM restain: CD3e, CD19, Ly6g, F4/80 were suspect (result_marker_separation)
+
+# ---------------------------------------------------------------- 04 clustering (defaults)
+clustering:
+  algorithm: flowSOM
+  resolution: 1.5
+  som_grid: [15, 15]
+  n_neighbors: 10
+  seed: 1234
+  exclude_markers: [DAPI]
+  n_meta: 10
+  consensus_n_boot: 200
+  consensus_sample_frac: 0.9
+  consensus_seed: 42
+  consensus_distance: correlation
+  consensus_linkage: average
+  umap_color: [region]
+  subset: {}
+  exclude: {}
+  normalisation: {method: legacy}
+  run_label: ""
+
+# ---------------------------------------------------------------- metadata.csv columns
+metadata:
+  tissue_type:
+    description: tissue of the punch (free text until the values are fixed, then an allowed list)
+    read_by: [04 clustering.subset / exclude, plots and tables by tissue]
+    required_before: clustering
+    free_text: true
+    example: lung
+  seg_model:
+    description: >-
+      segmenter ID for this region: a segmentation version of settings.yaml (round 1: mesmer_v1) or later a
+      trained model folder in projects/ITCAIM_mainrun/models/
+    read_by: [segmenter (model per region), 03.1 / 03.2 (seg_model vs seg_model_used)]
+    required_before: segmentation_round2
+    new_rows: mesmer_v1
+    example: mesmer_v1
+  region_type:
+    description: "data = a punch for the analysis, control = a control punch, excluded = left out (damaged, fragment, no tissue)"
+    read_by: [04 clustering.exclude, statistics (controls apart)]
+    required_before: clustering
+    allowed: [data, control, excluded]
+    example: data

@@ -31,9 +31,9 @@ CONVERTED = [
 ]
 
 # Notebooks copied only into these projects (Matthias, 2026-12-02: 02.2 = the runner's front end, only for the
-# converted projects; TopGut_Secondments_Pim, KFO_project7, ITCAIM keep their own 02.2).
+# converted projects; TopGut_Secondments_Pim, KFO_project7, ITCAIM keep their own 02.2; ITCAIM_mainrun added 2026-12-14).
 ONLY_FOR = {
-    "02.2_cell_segmentation_Mesmer.ipynb": ("test_run", "TopGut_PCF_analysis"),
+    "02.2_cell_segmentation_Mesmer.ipynb": ("test_run", "TopGut_PCF_analysis", "ITCAIM_mainrun"),
 }
 
 
