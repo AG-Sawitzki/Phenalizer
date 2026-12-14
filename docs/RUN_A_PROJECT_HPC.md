@@ -63,6 +63,17 @@ ls -lh $Q/*.qptiff
 Wait until every copy is finished (the size stops changing; compare with the scanner PC or a sha256). A
 half-copied qptiff breaks step 3. A file that must not be read: rename it (e.g. `*.qptiff.damaged`).
 
+**No spaces in file names.** The slide name goes into every crop, region name, metadata row and QuPath file,
+and the jobs find a slide by a tag that must occur as `_<tag>_` in exactly one name. Replace spaces with `_`
+before step 3 (also in `_channelnames.txt` files that already exist; `-n` never overwrites):
+
+```bash
+cd "$Q" && for f in *\ *; do mv -n -- "$f" "${f// /_}"; done && ls -1 && cd $WT
+```
+
+ITCAIM 2026-12-14: `20261209_ITCAIM_final_only PCF_slide1_Scan1.er.qptiff` became
+`20261209_ITCAIM_final_only_PCF_slide1_Scan1.er.qptiff`; tags `slide1` ... `slide10`.
+
 ## 3. Channel names, one file per slide
 
 ```bash
@@ -83,7 +94,7 @@ head -50 $Q/*_channelnames.txt | less
 Print the entries and paste them under `tissue_extraction: slides:` in `projects/$P/settings.yaml`:
 
 ```bash
-for f in $Q/*.qptiff; do printf '    %s:\n      lower_cutoff: 0.05\n      upper_cutoff: 0.2\n' "$(basename $f)"; done
+for f in "$Q"/*.qptiff; do printf '    "%s":\n      lower_cutoff: 0.05\n      upper_cutoff: 0.2\n' "$(basename "$f")"; done
 ```
 
 Also set `tissue_extraction: channels:` (names exactly as in the channel files; DAPI plus a few bright
@@ -112,7 +123,7 @@ WinSCP / OnDemand Files.
 
 ## 6. Extraction, one job per slide
 
-`<tag>` = a word that appears as `_<tag>_` in exactly one file name (e.g. `TMA3`), or the full file name
+`<tag>` = a word that appears as `_<tag>_` in exactly one file name (ITCAIM: `slide1`, TopGut: `TMA3`), or the full file name
 without `.qptiff`.
 
 ```bash
@@ -122,7 +133,7 @@ sbatch --job-name=ex_<tag> --output=logs/%x_%j.log tools/hpc/extract_regions.sba
 All slides at once (replace the tags):
 
 ```bash
-for t in TMA1 TMA2 TMA3 TMA4 TMA5 TMA6; do sbatch --job-name=ex_$t --output=logs/%x_%j.log tools/hpc/extract_regions.sbatch $P $t; done
+for t in slide1 slide2 slide3 slide4 slide5 slide6; do sbatch --job-name=ex_$t --output=logs/%x_%j.log tools/hpc/extract_regions.sbatch $P $t; done
 ```
 
 ~1.5 h per slide. Crops go to the pickup folder `$S/01_tissue_extract_staging/` with
