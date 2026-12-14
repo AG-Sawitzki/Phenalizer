@@ -66,7 +66,7 @@ tissue_extraction:
 segmentation:
   nuclei_channel: DAPI
   diameter: null
-  preview_region: null       # region for the membrane preview in 02.1; null = the first region TIFF
+  preview_region: 20261209_ITCAIM_final_only_PCF_slide1_Scan1.er_reg007.tif   # lung punch; region for the membrane preview in 02.1
   active: mesmer_v1
   slurm:
     partition: standard
@@ -76,11 +76,11 @@ segmentation:
     time: "04:00:00"
   versions:
     mesmer_v1:
-      note: "round 1, ITCAIM mouse panel: starting recipe (2026-12-14, not yet checked on images), TODO tune in 02.1"
+      note: "round 1, ITCAIM mouse panel: tuned in 02.1 on slide1 reg007 (lung), 2026-12-14"
       global_threshold: [0.5, 0.990]
       membrane:                 # channel: [low percentile, high percentile, weight]
-        CD45: [80, 99.998, 1.2]     # immune cells
-        Epcam: [80, 99.998, 1.2]    # airway / alveolar type II epithelium
+        CD45: [80, 99.9991, 1.0]    # immune cells (start: 99.998, 1.2)
+        Epcam: [80, 99.9991, 1.0]   # airway / alveolar type II epithelium (start: 99.998, 1.2; airway epithelium saturated)
         Caveolin: [80, 99.998, 0.8] # alveolar type I, endothelium
         CD31: [50, 99.9995, 0.6]    # endothelium
         CD44: [60, 99.99, 0.6]      # broad membrane
