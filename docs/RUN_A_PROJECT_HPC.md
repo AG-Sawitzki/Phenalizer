@@ -91,17 +91,20 @@ head -50 $Q/*_channelnames.txt | less
 
 ## 4. Slides into settings.yaml
 
-Print the entries and paste them under `tissue_extraction: slides:` in `projects/$P/settings.yaml`:
+Print the entries (the loop only prints; nothing is written) and paste them under `tissue_extraction: slides:` in
+`projects/$P/settings.yaml`. **Edit settings on the workstation (WSL worktree), commit and push there, then
+`git pull` in `$WT` on the HPC** before the next job (the HPC only pulls):
 
 ```bash
 for f in "$Q"/*.qptiff; do printf '    "%s":\n      lower_cutoff: 0.05\n      upper_cutoff: 0.2\n' "$(basename "$f")"; done
 ```
 
 Also set `tissue_extraction: channels:` (names exactly as in the channel files; DAPI plus a few bright
-structural markers). No `regions:` yet. Commit:
+structural markers). No `regions:` yet. Commit and push on WSL, pull on the HPC:
 
 ```bash
-git add projects/$P/settings.yaml && git commit -m "$P: slides, tissue channels" && git push
+git add projects/$P/settings.yaml && git commit -m "$P: slides, tissue channels" && git push   # WSL
+git pull                                                                                       # HPC, in $WT
 ```
 
 ## 5. Detection job (all slides, no crops)

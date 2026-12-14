@@ -11,9 +11,11 @@ project:
 
 # ---------------------------------------------------------------- 01 tissue extractor
 tissue_extraction:
-  # TODO after 00: channels summed to find the tissue, names exactly as in <slide>_channelnames.txt.
-  # DAPI alone finds most tissue; add bright structural markers of the mouse panel (e.g. CD45, E-cadherin, CD31).
-  channels: [DAPI]
+  # channels summed to find the tissue, names exactly as in <slide>_channelnames.txt (37-plex mouse panel, one page
+  # order on slide1-6). DAPI: nucleated tissue; CD45: spleen/marrow/BALT; Vimentin, Col1A1, CD31: thin alveolar walls
+  # and stroma; Epcam: airway epithelium; ITGB1: nearly every cell. Left out: sparse markers and the channels that were
+  # suspect in the restain data (CD3e, CD19, Ly6g, F4/80).
+  channels: [DAPI, CD45, Vimentin, Col1A1, CD31, Epcam, ITGB1]
   normalise: glass     # glass = 0, tissue median = 1 (one bright control punch does not set the scale); TopGut cut-offs ~0.05 / 0.2
   sigma: 5
   histogram_bins: 150
@@ -31,10 +33,25 @@ tissue_extraction:
   # Start with the TopGut values; leave `regions` out until you have looked at the region preview.
   # regions: "1-45" or "1-45,!21" (! = leave out: specks, duplicates).
   slides:
-    # <full qptiff file name>:
-    #   lower_cutoff: 0.05
-    #   upper_cutoff: 0.2
-    #   regions: "1-40"
+    20261209_ITCAIM_final_only_PCF_slide1_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+    20261209_ITCAIM_final_only_PCF_slide2_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+    20261210_ITCAIM_final_only_PCF_slide3_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+    20261210_ITCAIM_final_only_PCF_slide4_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+    20261211_ITCAIM_final_only_PCF_slide5_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+    20261211_ITCAIM_final_only_PCF_slide6_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+    # slide7-10: measured the week of 2026-12-14 (rename spaces first, runbook step 2)
 
 # ---------------------------------------------------------------- 02 segmentation
 # A new attempt = a new version below + change 'active'. Never edit an old version.
@@ -53,10 +70,17 @@ segmentation:
     time: "04:00:00"
   versions:
     mesmer_v1:
-      note: "round 1, ITCAIM mouse panel: starting recipe, TODO tune in 02.1"
+      note: "round 1, ITCAIM mouse panel: starting recipe (2026-12-14, not yet checked on images), TODO tune in 02.1"
       global_threshold: [0.5, 0.990]
       membrane:                 # channel: [low percentile, high percentile, weight]
-        CD45: [80, 99.998, 1.0]   # TODO check name and add the panel's membrane markers
+        CD45: [80, 99.998, 1.2]     # immune cells
+        Epcam: [80, 99.998, 1.2]    # airway / alveolar type II epithelium
+        Caveolin: [80, 99.998, 0.8] # alveolar type I, endothelium
+        CD31: [50, 99.9995, 0.6]    # endothelium
+        CD44: [60, 99.99, 0.6]      # broad membrane
+        ITGB1: [60, 99.99, 0.6]     # broad membrane
+        CD11b: [40, 99.9995, 0.8]   # myeloid
+        Vimentin: [50, 99.996, 0.6] # stroma, fibroblasts
 
 # ---------------------------------------------------------------- 03 preprocessing
 preprocessing:
