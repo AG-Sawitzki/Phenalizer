@@ -477,28 +477,38 @@ MORPHOLOGY_COLUMNS = ("label", "y", "x", "area", "eccentricity", "perimeter", "c
 
 
 def export_masks(pickle_dir, out_dir, overwrite=False, verbose=True):
-    """Write the Mesmer cell masks of every ``seg_output_<region>.pickle`` to ``<region>_masks.npz``.
+    """Write the Mesmer cell masks of every region in ``pickle_dir`` (``phenalizer.directories.pickle_dir``) to
+    ``<region>_masks.npz``: from ``masks_<region>__<seg_model>.npz`` (since 2026-12-02), or from the old
+    ``seg_output_<region>[__<seg_model>].pickle`` (full image + masks, ~1.6 GB per region).
 
-    The pickles (``pickle_dir``, i.e. ``phenalizer.directories.pickle_dir``) hold the full image
-    and are ~1.6 GB per region; the masks alone are ~1 MB. Mask label n = row with label n in
-    ``<region>_features.csv``. Existing files are kept unless ``overwrite``. Returns the regions written.
+    Mask label n = row with label n in the region's feature table. Existing files are kept unless ``overwrite``.
+    Returns the regions written.
     """
     import glob
     import os
-    import pickle
+
+    from phenalizer import segstate
 
     os.makedirs(out_dir, exist_ok=True)
-    files = sorted(glob.glob(os.path.join(str(pickle_dir), "seg_output_*.pickle")))
+    files = sorted(glob.glob(os.path.join(glob.escape(str(pickle_dir)), "masks_*.npz"))
+                   + glob.glob(os.path.join(glob.escape(str(pickle_dir)), "seg_output_*.pickle")))
     if not files:
-        raise FileNotFoundError(f"no seg_output_*.pickle in {pickle_dir}")
-    written = []
+        raise FileNotFoundError(f"no masks_*.npz or seg_output_*.pickle in {pickle_dir}")
+    # one masks file per region (new or old name / format)
+    by_region = {}
     for path in files:
-        region = os.path.basename(path)[len("seg_output_"):-len(".pickle")]
+        parsed = segstate.parse_name(os.path.basename(path))
+        if parsed:
+            by_region.setdefault(parsed[1], []).append(path)
+    twice = {r: [os.path.basename(p) for p in ps] for r, ps in by_region.items() if len(ps) > 1}
+    if twice:
+        raise ValueError(f"several masks files for one region in {pickle_dir}: {twice}")
+    written = []
+    for region, (path,) in sorted(by_region.items()):
         out = os.path.join(str(out_dir), f"{region}_masks.npz")
         if os.path.exists(out) and not overwrite:
             continue
-        with open(path, "rb") as f:
-            masks = np.squeeze(np.asarray(pickle.load(f)["masks"]))
+        masks = segstate.load_masks(path)["masks"]
         np.savez_compressed(out, masks=masks.astype(np.uint32))
         written.append(region)
         if verbose:
@@ -526,6 +536,9 @@ def _lumen_region(job):
     region, groups, paths, markers, opts = job
     masks = np.load(paths["masks"])["masks"]
     feature_columns = pd.read_csv(paths["features"], nrows=0).columns
+    if opts.get("channels_dir"):
+        from phenalizer import channels as chn
+        chn.check_feature_table(feature_columns, chn.region_channels(opts["channels_dir"], region), where=f"{region}: ")
     pages, n_channels = _image_pages(feature_columns, markers + opts["overlay_markers"])
     with tifffile.TiffFile(paths["image"]) as tif:
         if len(tif.pages) != n_channels:
@@ -608,7 +621,7 @@ def _plot_lumen_overlay(region, masks, groups, lumen_all, img, show, overlay_dir
 
 def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, pdo_col="PDO_id",
                   region_col="unique_region", x_col="x", y_col="y", overlay_dir=None, overlay_markers=None,
-                  n_jobs=1, verbose=True):
+                  n_jobs=1, verbose=True, channels_dir=None):
     """Mean intensity of ``pdo_settings["lumen_markers"]`` in the lumen of every organoid.
 
     Secreted markers sit in the lumen, where there are no cells, so per-cell values miss them.
@@ -618,7 +631,9 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
 
     Inputs: ``<segmentation_dir>/<region>_features.csv`` (links cells to mask labels by position),
     ``<masks_dir>/<region>_masks.npz`` (see ``export_masks``), ``<image_dir>/<region>.tif`` (page k =
-    k-th channel column of the feature table). Cells are matched by region and x/y.
+    k-th channel column of the feature table: 02 writes them in the region's own page order). Cells are
+    matched by region and x/y. ``channels_dir`` (data_path with the ``<slide>_channelnames.txt`` files): if
+    given, the feature table's channels must equal the region's slide file before a page is read.
 
     Returns one row per organoid: PDO_id, lumen_px, lumen_pieces, lumen_min_px (the region's cut-off
     in pixels), and per marker lumen_mean_, cells_mean_ (over the organoid's cell masks),
@@ -641,7 +656,8 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
     opts = {k: pdo_settings.get(k, d) for k, d in
             (("lumen_min_cells", 1.0), ("lumen_close_px", 6), ("lumen_cell_margin_px", 2))}
     opts.update({"overlay_dir": str(overlay_dir) if overlay_dir else None,
-                 "overlay_markers": [m for m in (overlay_markers or []) if m not in markers], "pdo_col": pdo_col})
+                 "overlay_markers": [m for m in (overlay_markers or []) if m not in markers], "pdo_col": pdo_col,
+                 "channels_dir": str(channels_dir) if channels_dir else None})
     opts["overlay_markers"] = markers[:1] + opts["overlay_markers"] if overlay_dir else []
 
     regions = adata.obs[region_col].astype(str).to_numpy()
@@ -651,7 +667,8 @@ def lumen_readout(adata, pdo_settings, segmentation_dir, masks_dir, image_dir, p
                                          np.round(pd.to_numeric(y).to_numpy(float), 3))))
     jobs = []
     for region in pd.unique(regions[assigned]):
-        paths = {"features": seg / f"{region}_features.csv", "masks": mdir / f"{region}_masks.npz",
+        from phenalizer import segstate     # <region>__<seg_model>_features.csv, or the old name
+        paths = {"features": Path(segstate.features_path(seg, region)), "masks": mdir / f"{region}_masks.npz",
                  "image": idir / f"{region}.tif"}
         for kind, p in paths.items():
             if not p.exists():

@@ -1,0 +1,16 @@
+# QuPath annotation classes of the project (tools/qupath/create_projects.groovy CLASSES_FILE; phenalizer/annotations.py
+# read_class_scheme). Row order within a layer = overlap rule (first wins). integrity:tear is the only line class.
+# cut_graph: yes = the hop graph (phenalizer/hops.py) does not cross these areas. Same as the built-in scheme.
+layer,label,color_rgb_hex,draw,cut_graph,description
+integrity,tear,FFFFFF,line,no,tear through the tissue: polyline drawn past the tissue edge on both ends
+architecture,lumen,00C8FF,area,yes,lumen (wand tool)
+architecture,lymphoid,FFB0AC,area,no,lymphoid follicles / aggregates
+architecture,mucosa,FF7800,area,no,mucosa
+architecture,submucosa,A050FF,area,no,submucosa
+architecture,muscularis,8C564B,area,no,muscularis (mucosae or propria)
+pathology,carcinoma,AF1821,area,no,carcinoma
+pathology,dysplasia,EA5451,area,no,dysplasia
+pathology,intestinal_metaplasia,9D7220,area,no,intestinal metaplasia
+pathology,adjacent_healthy,009AA9,area,no,adjacent healthy tissue
+niche,perivascular,7876B6,area,no,perivascular niche (around vessels)
+exclude,artifact,808080,area,no,"debris, antibody aggregates, out of focus: dropped from the analysis"

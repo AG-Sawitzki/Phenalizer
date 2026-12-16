@@ -34,3 +34,6 @@ dist/
 Thumbs.db
 .DS_Store
 .vscode/
+
+# --- run lists (tools/hpc/ome_convert.sbatch) ---
+lists/

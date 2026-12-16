@@ -24,12 +24,13 @@ if not SEGMENTATION_USE_GPU:
 
 # import spacec after environment configuration
 import spacec as sp
+from phenalizer import membrane
 
 import numpy as np
 import scanpy as sc
 import matplotlib
 from matplotlib import rcParams
-from matplotlib.colors import BoundaryNorm
+from matplotlib.colors import BoundaryNorm, ListedColormap
 import pickle # needed in segmentation step
 import pandas as pd # needed for data normalization step
 warnings.filterwarnings('ignore')
@@ -131,9 +132,13 @@ def extract_channel_names_from_qptiff(path: Path):
 
     raise ValueError("Could not find channel names in QPTIFF page metadata.")
 
-# export the channelnames.txt file to the qptiff data folder (its called data_path in the notebook)
 def write_channelnames_txt(channel_names, output_dir):
-    """Write channelnames.txt into output_dir and return output path."""
+    """Write the single channelnames.txt into output_dir and return its path.
+
+    Only for the old notebooks of projects/KFO_project7 (not converted; its notebook 00 imports this). The
+    pipeline does not use it: every slide has its own <slide>_channelnames.txt (phenalizer.channels).
+    Remove it when KFO_project7 runs the master notebooks.
+    """
     formatted = "\n".join(channel_names)
     output_path = Path(output_dir) / "channelnames.txt"
     output_path.write_text(formatted + "\n", encoding="utf-8")
@@ -164,30 +169,52 @@ def tissue_finding_overview_all_files(
     row_width_in=12,
     row_height_in=3.8,
     output_filename="TMA_tissue_find_all_files.png",
+    normalise="minmax",
+    cutoff_table=None,
 ):
-    """Build tissue-finding overview plots for all qptiff files and return processed images."""
-    channelnames_path = os.path.join(data_path, "channelnames.txt")
+    """Build tissue-finding overview plots for all qptiff files and return processed images.
 
-    with open(channelnames_path) as f:
-        channel_names = [line.strip() for line in f.readlines()]
+    The pages of ``channels_to_use`` are looked up by name per slide, in that slide's
+    ``<slide>_channelnames.txt`` (phenalizer.channels; the page order differs between slides).
 
-    valid_channels = [name for name in channels_to_use if name in channel_names]
-    missing_channels = [name for name in channels_to_use if name not in channel_names]
+    ``normalise`` (settings: tissue_extraction.normalise), see phenalizer.extract.tissue_find_image:
+    ``minmax`` (default, the old image): scaled from the slide's min to its max. ``glass``: pixels that are
+    exactly 0 (tiles the scanner skipped) are ignored, the image is scaled from the glass level (0) to the
+    median of the tissue (1), so the cut-offs mean the same on every slide. The plot then shows the image with
+    gamma 0.5 on the same 0..1 colour range for every slide, and a histogram of the recorded pixels above the
+    glass (no histogram_clip_percentile cut, log y-axis) with the slide's cut-offs as vertical lines.
+
+    ``cutoff_table`` (optional, glass mode): DataFrame idx, lower_cutoff, upper_cutoff (settings.slide_tables),
+    idx = position in ``file_path``; drawn into the histogram.
+
+    Returns an extract.TissueImages dict {file name: image}, with ``.recorded`` (bool mask per slide) and
+    ``.scaling`` (glass level etc. per slide).
+    """
+    from . import channels as chn
+    from . import extract as ex
+
+    # names per slide; the same marker set on every slide (order may differ)
+    names_by_slide = {chn.slide_stem(f): chn.slide_channels(data_path, chn.slide_stem(f)) for f in file_path}
+    if names_by_slide:
+        chn.check_marker_sets(names_by_slide)
+    any_names = next(iter(names_by_slide.values()), [])
+    valid_channels = [name for name in channels_to_use if name in any_names]
+    missing_channels = [name for name in channels_to_use if name not in any_names]
 
     if missing_channels:
-        print(f"Skipping channels not found in channelnames.txt: {missing_channels}")
+        print(f"Skipping channels not found in the slides' channel files: {missing_channels}")
 
     if not valid_channels:
         raise ValueError(
-            "None of the requested channels were found in channelnames.txt. "
-            f"Requested: {channels_to_use}. Available: {channel_names}"
+            "None of the requested channels were found in the slides' channel files. "
+            f"Requested: {channels_to_use}. Available: {any_names}"
         )
 
-    slice_indices = []
-    for name in valid_channels:
-        idx = channel_names.index(name)
-        slice_indices.append(idx)
-        print(f"{name} -> page {idx}")
+    slice_indices_by_file = {}
+    for f in file_path:
+        idx = chn.pages_of(names_by_slide[chn.slide_stem(f)], valid_channels, where=f"{os.path.basename(f)}: ")
+        slice_indices_by_file[f] = idx
+        print(f"{os.path.basename(f)}: " + ", ".join(f"{n} -> page {i}" for n, i in zip(valid_channels, idx)))
 
     n_files = len(file_path)
     if n_files == 0:
@@ -204,7 +231,11 @@ def tissue_finding_overview_all_files(
     if n_files == 1:
         axes = np.array([axes])
 
-    resized_im_by_file = {}
+    resized_im_by_file = ex.TissueImages()
+    cutoff_lookup = {}
+    if cutoff_table is not None:
+        cutoff_lookup = {int(r.idx): (float(r.lower_cutoff), float(r.upper_cutoff))
+                         for r in cutoff_table.itertuples(index=False)}
 
     for active_file_idx in range(n_files):
         active_file_path = file_path[active_file_idx]
@@ -212,32 +243,62 @@ def tissue_finding_overview_all_files(
 
         print(f"Processing: {os.path.basename(active_file_path)}")
 
+        # running maximum: the same image as np.max(np.stack(pages)), with one page in memory instead of all
+        combined = None
         with tifffile.TiffFile(active_file_path) as tif:
-            pages = [tif.pages[i].asarray() for i in slice_indices]
+            for i in slice_indices_by_file[active_file_path]:
+                page = tif.pages[i].asarray()
+                combined = page if combined is None else np.maximum(combined, page, out=combined)
+                del page
 
-        combined = np.max(np.stack(pages, axis=0), axis=0)
-
-        dna_small = downscale_local_mean(combined, (downscale_factor, downscale_factor))
-        dna_filtered = gaussian(dna_small, sigma=sigma)
-        resized_im = rescale_intensity(dna_filtered, out_range=(0, 1))
+        resized_im, recorded, info = ex.tissue_find_image(combined, downscale_factor, sigma, normalise)
+        del combined
         resized_im_by_file[active_file] = resized_im
+        resized_im_by_file.recorded[active_file] = recorded
+        resized_im_by_file.scaling[active_file] = info
+        if normalise == "glass":
+            print(f"  glass level {info['glass']:.1f}, anchor (tissue median) {info['anchor']:.1f}, "
+                  f"tissue pixels at 1: {100 * info['tissue_at_1']:.0f}%, "
+                  f"recorded {100 * info['recorded_share']:.0f}% of the slide")
 
         image_ax = axes[active_file_idx, 0]
         hist_ax = axes[active_file_idx, 1]
 
-        image_plot = image_ax.imshow(resized_im, cmap="viridis")
+        if normalise == "glass":   # gamma 0.5 as in the box map, the same colour range on every slide
+            from matplotlib.colors import PowerNorm
+            image_plot = image_ax.imshow(resized_im, cmap="viridis", norm=PowerNorm(gamma=0.5, vmin=0, vmax=1))
+        else:
+            image_plot = image_ax.imshow(resized_im, cmap="viridis")
         image_ax.set_title(f"Tissue find | [{active_file_idx}] {active_file}", fontsize=10)
         image_ax.set_axis_off()
         fig.colorbar(image_plot, ax=image_ax, fraction=0.046, pad=0.04)
 
-        histogram_values = resized_im[resized_im > 0].ravel()
-        clip_threshold = np.percentile(histogram_values, histogram_clip_percentile)
-        histogram_values_clipped = histogram_values[histogram_values <= clip_threshold]
+        if normalise == "glass":
+            # recorded pixels above the glass, all of them (no percentile cut), log counts, cut-offs drawn
+            histogram_values = resized_im[recorded & (resized_im > 0)].ravel()
+            hist_ax.hist(histogram_values, bins=histogram_bins, range=(0, 1), color="gray", edgecolor="black",
+                         log=True)
+            hist_ax.set_xlim(0, 1 + 3.0 / histogram_bins)   # the last bar (pixels clipped to 1) clear of the axis
+            hist_ax.annotate(f"{100 * info['tissue_at_1']:.0f}% of the tissue at 1", xy=(1, 1),
+                             xycoords=("data", "axes fraction"), xytext=(-4, -4), textcoords="offset points",
+                             ha="right", va="top", fontsize=8)
+            cuts = cutoff_lookup.get(active_file_idx)
+            if cuts is not None:
+                for value, name, colour in zip(cuts, ("lower_cutoff", "upper_cutoff"), ("tab:blue", "tab:red")):
+                    hist_ax.axvline(value, color=colour, linewidth=1.2, label=f"{name} {value:g}")
+                hist_ax.legend(fontsize=8, loc="upper center")
+            hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
+            hist_ax.set_xlabel("Intensity above glass (0 = glass, 1 = tissue median), recorded pixels")
+            hist_ax.set_ylabel("Pixel count (log)")
+        else:
+            histogram_values = resized_im[resized_im > 0].ravel()
+            clip_threshold = np.percentile(histogram_values, histogram_clip_percentile)
+            histogram_values_clipped = histogram_values[histogram_values <= clip_threshold]
 
-        hist_ax.hist(histogram_values_clipped, bins=histogram_bins, color="gray", edgecolor="black")
-        hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
-        hist_ax.set_xlabel(f"Intensity (<= {histogram_clip_percentile}th pct)")
-        hist_ax.set_ylabel("Pixel count")
+            hist_ax.hist(histogram_values_clipped, bins=histogram_bins, color="gray", edgecolor="black")
+            hist_ax.set_title(f"Histogram | [{active_file_idx}] {active_file}", fontsize=10)
+            hist_ax.set_xlabel(f"Intensity (<= {histogram_clip_percentile}th pct)")
+            hist_ax.set_ylabel("Pixel count")
 
     fig.savefig(os.path.join(tissue_extract_dir_01, output_filename), dpi=300, bbox_inches="tight")
     plt.show()
@@ -245,57 +306,11 @@ def tissue_finding_overview_all_files(
     return resized_im_by_file
 
 
-#helper function to parse region selection spec strings
-# this function does not much, just interpret the region_spec_table
-# and which regions to include exclude in each TMA:
-def parse_region_spec(spec, available_ids=None):
-    """
-    Parse region selection spec strings, e.g.:
-      "1-12,!9"            -> 1..12 excluding 9
-      "7,8,10,11"          -> explicit list
-      "1-5,10-12,!3,!11"   -> mixed include/exclude
+# region selection spec strings ("1-12,!9"): phenalizer.extract.parse_region_spec
+from .extract import parse_region_spec  # noqa: E402,F401
 
-    Rules:
-    - tokens separated by commas
-    - range: A-B
-    - exclude: !X or !A-B
-    """
-    if not spec or not spec.strip():
-        raise ValueError("Region spec is empty.")
 
-    include = set()
-    exclude = set()
-
-    def expand_token(token):
-        token = token.strip()
-        if "-" in token:
-            parts = token.split("-", 1)
-            if len(parts) != 2:
-                raise ValueError(f"Invalid range token: {token}")
-            a, b = int(parts[0]), int(parts[1])
-            if a > b:
-                a, b = b, a
-            return set(range(a, b + 1))
-        return {int(token)}
-
-    for raw in spec.split(","):
-        token = raw.strip()
-        if not token:
-            continue
-        if token.startswith("!"):
-            vals = expand_token(token[1:].strip())
-            exclude.update(vals)
-        else:
-            vals = expand_token(token)
-            include.update(vals)
-
-    selected = include - exclude
-
-    if available_ids is not None:
-        available_ids = set(int(x) for x in available_ids)
-        selected = selected & available_ids
-
-    return sorted(selected)
+EXCLUDED_GREY = "#9a9a9a"   # regions outside the slide's regions spec (region-number map)
 
 
 def detect_tissue_ROIs(
@@ -305,6 +320,12 @@ def detect_tissue_ROIs(
     cutoff_table,
     default_cutoffs=None,
     output_filename="TMA_layout_all_qptiff_side_by_side_v2.png",
+    numbering="y_then_x",
+    row_gap=0.5,
+    box_map=True,
+    box_map_filename="region_maps_all_TMA.png",
+    map_slides=None,
+    region_spec_table=None,
 ):
     """
     Run tissue detection on one or more qptiff files, sort ROI labels, and save a
@@ -324,6 +345,24 @@ def detect_tissue_ROIs(
         Fallback cutoffs for indices not explicitly listed in cutoff_table.
     output_filename : str
         Name of the combined ROIs layout image saved in tissue_extract_dir_01.
+    numbering : str
+        "y_then_x" (default): regions sorted by centroid y, then x (the old order, rows can mix).
+        "rows": left to right within rows, rows top to bottom (phenalizer.extract.number_by_rows).
+    row_gap : float
+        "rows" only: a new row starts where the centroid y jumps by more than row_gap x the median
+        region height.
+    box_map : bool
+        Also write the box map (phenalizer.extract.plot_region_box_map): the brightened slide image with
+        one cyan box per region, labelled with the region (= crop) number, title with the cut-offs.
+        False skips it (tests, batch jobs). The coloured map above is written either way.
+    box_map_filename : str
+        Name of the box map in tissue_extract_dir_01 (all slides side by side).
+    map_slides : list[str] | None
+        None: box map of every slide. ["TMA6"]: only these slides, large, in region_maps_TMA6.png
+        ("all_TMA" in box_map_filename replaced by the names).
+    region_spec_table : pd.DataFrame | dict | None
+        The slides' ``regions`` specs (settings.slide_tables: columns idx, region_spec). Regions outside a
+        slide's spec are grey in both maps; None or a slide without spec: all regions in colour.
 
     Returns
     -------
@@ -436,44 +475,60 @@ def detect_tissue_ROIs(
     if n_panels == 1:
         axes = [axes]
 
+    from .extract import selected_ids
+    grey = ListedColormap([EXCLUDED_GREY])
+
     for ax, idx in zip(axes, idx_list):
         tissueframe = tissueframes_by_idx[idx].copy()
 
-        centroids = (
-            tissueframe.groupby("region1")[["x", "y"]].mean().reset_index()
-        )
-        centroids_sorted = (
-            centroids.sort_values(["y", "x"], ascending=[True, True]).reset_index(drop=True)
-        )
-        centroids_sorted["region1_new"] = np.arange(1, len(centroids_sorted) + 1)
+        if numbering == "rows":
+            from .extract import number_by_rows
+            region_map, rows_df = number_by_rows(tissueframe, "region1", row_gap)
+            print(f"[{idx}] numbering by rows: {rows_df['row'].nunique()} rows, "
+                  f"cores per row {rows_df.groupby('row').size().tolist()}")
+        elif numbering == "y_then_x":
+            centroids = (
+                tissueframe.groupby("region1")[["x", "y"]].mean().reset_index()
+            )
+            centroids_sorted = (
+                centroids.sort_values(["y", "x"], ascending=[True, True]).reset_index(drop=True)
+            )
+            centroids_sorted["region1_new"] = np.arange(1, len(centroids_sorted) + 1)
 
-        region_map = dict(
-            zip(centroids_sorted["region1"], centroids_sorted["region1_new"])
-        )
+            region_map = dict(
+                zip(centroids_sorted["region1"], centroids_sorted["region1_new"])
+            )
+        else:
+            raise ValueError(f"numbering must be 'y_then_x' or 'rows', not {numbering!r}")
         tissueframe["region1"] = tissueframe["region1"].map(region_map).astype(int)
         tissueframes_sorted_by_idx[idx] = tissueframe
 
         x_max = int(tissueframe["x"].max()) + 1
         y_max = int(tissueframe["y"].max()) + 1
 
+        sel = selected_ids(region_spec_table, idx, tissueframe["region1"].unique())
         label_image_sorted = np.full((y_max, x_max), np.nan, dtype=float)
         label_image_sorted[
             tissueframe["y"].astype(int),
             tissueframe["x"].astype(int),
         ] = tissueframe["region1"].astype(float)
+        excluded_px = ~np.isnan(label_image_sorted) & ~np.isin(label_image_sorted, list(sel))
 
         im = ax.imshow(
-            label_image_sorted,
+            np.where(excluded_px, np.nan, label_image_sorted),
             cmap=cmap,
             norm=norm,
             interpolation="nearest",
         )
+        if excluded_px.any():   # regions outside the slide's regions spec
+            ax.imshow(np.where(excluded_px, 1.0, np.nan), cmap=grey, vmin=0, vmax=1, interpolation="nearest")
 
         centers_sorted = (
             tissueframe.groupby("region1")[["x", "y"]].mean().reset_index()
         )
 
         for _, row in centers_sorted.iterrows():
+            on = int(row["region1"]) in sel
             txt = ax.text(
                 row["x"],
                 row["y"],
@@ -481,8 +536,8 @@ def detect_tissue_ROIs(
                 ha="center",
                 va="center",
                 fontsize=8,
-                color="white",
-                fontweight="bold",
+                color="white" if on else "#d0d0d0",
+                fontweight="bold" if on else "normal",
             )
             txt.set_path_effects([
                 path_effects.Stroke(linewidth=2.0, foreground="black"),
@@ -504,6 +559,12 @@ def detect_tissue_ROIs(
         bbox_inches="tight",
     )
     plt.show()
+
+    if box_map:
+        from .extract import plot_region_box_map
+        plot_region_box_map(file_path, resized_im_by_file, tissueframes_sorted_by_idx, summary_df,
+                            tissue_extract_dir_01, box_map_filename, map_slides=map_slides,
+                            region_specs=region_spec_table)
 
     return tissueframes_sorted_by_idx, summary_df
 
@@ -541,6 +602,9 @@ def extract_regions_from_spec_table(
     padding=50,
     downscale_factor=64,
     default_region_spec=None,
+    reader="page",
+    region_map=False,
+    record=None,
 ):
     """
     Extract selected region crops from one or more qptiff files.
@@ -563,6 +627,26 @@ def extract_regions_from_spec_table(
         Downscale factor used to create tissueframe coordinates.
     default_region_spec : str | None
         Optional fallback spec for indices missing from region_spec_table.
+    reader : str
+        "page" (default): decode each full page; a page that fails is written as zeros.
+        "tiles": decode only the tiles inside the region box; a tile that fails is written as zeros
+        and logged in <slide>_corrupt_tiles.csv (phenalizer.extract.TileReader). Same pixels otherwise.
+    region_map : bool
+        Also write <slide>_region_offsets.csv and <slide>_region_map.png (positions on the slide, flags).
+
+    record : dict | None
+        {qptiff file name: {column: value}}: the settings values of the crop record (phenalizer.extract.crop_record:
+        normalise, cut-offs, sigma, channels, regions spec, glass level/anchor, settings file sha256). None: these
+        columns stay empty.
+
+    Every region TIFF written is listed in <slide>_handover.csv in the same folder (phenalizer.extract.write_manifest;
+    the format of tools/handover_crops.py): file, bytes, sha256 (whole file), then the record of how it was made
+    (extract.RECORD_COLUMNS: region_id, box on the slide y0/x0/h/w, and per slide the settings values, padding,
+    downscale_factor, qptiff, code_commit, written_at). Region TIFFs of a slide that are already there are
+    overwritten, with one note per slide. After the slide's manifest is written, every file of that slide's regions
+    that is not in it (region TIFF and its per-region files) is renamed in place to <name>.stale (an older .stale of
+    the same name is replaced), with one note per slide; a region written again removes its own .stale files.
+    Nothing is moved or deleted otherwise, and other slides are never touched.
 
     Returns
     -------
@@ -570,7 +654,11 @@ def extract_regions_from_spec_table(
         Extraction summary with one row per processed file index.
     """
     from tqdm.notebook import tqdm
+    from . import extract as ex
 
+    commit = ex.code_commit()
+    if reader not in ex.READERS:
+        raise ValueError(f"reader must be one of {ex.READERS}, not {reader!r}")
     n_files = len(file_path)
     bad_idx = region_spec_table.loc[
         ~region_spec_table["idx"].between(0, n_files - 1), "idx"
@@ -644,6 +732,28 @@ def extract_regions_from_spec_table(
 
         all_corrupted_pages = set()  # Track all corrupted pages for this file
         failed_regions = []
+        bad_tiles = []               # reader="tiles": one row per tile that could not be decoded
+        manifest_rows = []           # <slide>_handover.csv: file, bytes, sha256 + record of every region TIFF written
+        slide_record = {k: "" for k in ex.RECORD_COLUMNS[5:]}
+        slide_record.update((record or {}).get(active_file) or {})
+        slide_record.update(downscale_factor=downscale_factor, padding=padding, qptiff=active_file,
+                            code_commit=commit)
+
+        # crops of this slide from an earlier run: a note, then they are overwritten (never a stop)
+        earlier = glob.glob(os.path.join(glob.escape(str(tissue_extract_dir_01)), glob.escape(file_tag) + "_reg*.tif"))
+        if earlier:
+            print(f"{file_tag}: {len(earlier)} files already there, overwriting")
+
+        if region_map:
+            boxes = ex.flag_boxes(ex.region_boxes(tissueframe, selected_region_ids, region_col,
+                                                  downscale_factor, padding, full_h, full_w))
+            with tifffile.TiffFile(active_file_path) as tif:
+                csv_path, png_path = ex.write_region_map(tif, boxes, file_tag, tissue_extract_dir_01,
+                                                         title=active_file)
+            print(f"  region map: {png_path}")
+            flagged = boxes[boxes["flags"] != ""]
+            if len(flagged):
+                print("  flagged regions:\n" + flagged[["region_id", "w", "h", "n_parts", "flags"]].to_string(index=False))
 
         for region_num, (region_id, row) in enumerate(tissueframe2_sel.iterrows(), start=1):
             ymin = int(max(0, int(row["y"]["min"]) * downscale_factor - padding))
@@ -668,6 +778,7 @@ def extract_regions_from_spec_table(
 
             try:
                 with tifffile.TiffFile(active_file_path) as tif:
+                    tile_reader = ex.TileReader(tif) if reader == "tiles" else None
                     with tifffile.TiffWriter(out_path, bigtiff=needs_bigtiff) as writer:
                         for page_idx in tqdm(
                             full_res_page_indices,
@@ -675,18 +786,27 @@ def extract_regions_from_spec_table(
                             unit="ch",
                             leave=False,
                         ):
-                            try:
-                                page = _read_tiff_page_safe(tif, page_idx)
-                                crop = page[ymin:ymax, xmin:xmax]
-                            except Exception as e:
-                                # Handle corrupted/wrongly compressed pages by filling with zeros
-                                # Keep the page in output to maintain consistent page count
-                                crop_h_local = ymax - ymin
-                                crop_w_local = xmax - xmin
-                                crop = np.zeros((crop_h_local, crop_w_local), dtype=sample_dtype)
-                                corrupted_pages.append(page_idx)
-                                all_corrupted_pages.add(page_idx)
-                                print(f"  WARNING: Page {page_idx} corrupted (filled with zeros): {type(e).__name__}: {str(e)[:100]}")
+                            if tile_reader is not None:
+                                crop, failed = tile_reader.crop(page_idx, ymin, ymax, xmin, xmax)
+                                for f in failed:
+                                    f.update(region_id=int(region_id), region_y0=f["slide_y0"] - ymin,
+                                             region_x0=f["slide_x0"] - xmin)
+                                    print(f"  WARNING: page {page_idx}, tile {f['tile']} unreadable "
+                                          f"(filled with zeros): {f['error'][:100]}")
+                                bad_tiles += failed
+                            else:
+                                try:
+                                    page = _read_tiff_page_safe(tif, page_idx)
+                                    crop = page[ymin:ymax, xmin:xmax]
+                                except Exception as e:
+                                    # Handle corrupted/wrongly compressed pages by filling with zeros
+                                    # Keep the page in output to maintain consistent page count
+                                    crop_h_local = ymax - ymin
+                                    crop_w_local = xmax - xmin
+                                    crop = np.zeros((crop_h_local, crop_w_local), dtype=sample_dtype)
+                                    corrupted_pages.append(page_idx)
+                                    all_corrupted_pages.add(page_idx)
+                                    print(f"  WARNING: Page {page_idx} corrupted (filled with zeros): {type(e).__name__}: {str(e)[:100]}")
 
                             try:
                                 writer.write(
@@ -729,6 +849,11 @@ def extract_regions_from_spec_table(
                         pass
                 continue
 
+            manifest_rows.append({**ex.manifest_row(tissue_extract_dir_01, os.path.basename(out_path)),
+                                  "region_id": int(region_id), "y0": ymin, "x0": xmin,
+                                  "h": ymax - ymin, "w": xmax - xmin})
+            ex.remove_own_stale(tissue_extract_dir_01, os.path.basename(out_path))
+
             if corrupted_pages:
                 print(
                     f"idx={idx} saved region {region_num}/{n_regions} "
@@ -741,8 +866,33 @@ def extract_regions_from_spec_table(
                     f"id={region_id} [{ymin}:{ymax}, {xmin}:{xmax}]"
                 )
 
+        # manifest of exactly the region TIFFs written now (rows of files not written this time are dropped)
+        old_manifest = ex.read_manifest(tissue_extract_dir_01, file_tag) or {}
+        dropped = sorted(set(old_manifest) - {r["file"] for r in manifest_rows})
+        if dropped:
+            print(f"  manifest: {len(dropped)} row(s) of an earlier run removed (not written now), e.g. {dropped[:3]}")
+        written_at = datetime.now().isoformat(timespec="seconds")
+        manifest = ex.write_manifest(tissue_extract_dir_01, file_tag,
+                                     [{**r, **slide_record, "written_at": written_at} for r in manifest_rows])
+        print(f"  manifest: {manifest} ({len(manifest_rows)} region TIFFs)")
+        stale = ex.mark_stale(tissue_extract_dir_01, file_tag, [r["file"] for r in manifest_rows])
+        if stale:
+            print(f"  {file_tag}: {len(stale)} file(s) of regions not in the new manifest renamed to .stale: "
+                  + ", ".join(stale))
+
+        tiles_note = {}
+        if reader == "tiles":
+            log_path = os.path.join(tissue_extract_dir_01, f"{file_tag}_corrupt_tiles.csv")
+            if bad_tiles:
+                pd.DataFrame(bad_tiles).to_csv(log_path, index=False)
+                print(f"  {len(bad_tiles)} unreadable tile(s) filled with zeros, listed in {log_path}")
+            elif os.path.exists(log_path):
+                os.remove(log_path)   # from an earlier run
+            tiles_note = {"corrupt_tiles": len(bad_tiles)}
+
         extraction_summary.append(
             {
+                **tiles_note,
                 "idx": idx,
                 "file": active_file,
                 "region_spec": region_spec,
@@ -755,7 +905,8 @@ def extract_regions_from_spec_table(
             }
         )
 
-    return pd.DataFrame(extraction_summary).sort_values("idx")
+    summary = pd.DataFrame(extraction_summary)
+    return summary.sort_values("idx") if len(summary) else summary   # empty: no slide had regions
 
 
 
@@ -918,101 +1069,116 @@ def save_labelled_tissue_v2(
             }
         )
 
-    return pd.DataFrame(extraction_summary).sort_values("idx")
+    summary = pd.DataFrame(extraction_summary)
+    return summary.sort_values("idx") if len(summary) else summary   # empty: no slide had regions
 
 
 
-def _normalize_threshold_percentile_bounds(thresholds):
-    """Return (low, high) as normalized 0..1 floats.
+def _refuse_legacy(func, legacy):
+    if legacy:
+        raise TypeError(
+            f"{func}: {sorted(legacy)} no longer exist (2026-12-02). Pass recipe=settings.membrane_recipe() "
+            "(or phenalizer.membrane.make_recipe(membrane_config, global_threshold)): one recipe for the preview, "
+            "the test segmentation and the batch run.")
 
-    Accepts either a 2-item list/tuple of percentile bounds in 0..1 format,
-    a scalar upper percentile in 0..1 or 0..100 format.
+
+# What install_membrane_recipe put into SPACEc, and the membrane image SPACEc built last.
+_INSTALLED = {"recipe": None, "last": None}
+
+
+def install_membrane_recipe(recipe, verbose=True):
+    """Make SPACEc build the membrane image with ``membrane.combine_membrane(recipe)`` (instead of its max projection).
+
+    SPACEc calls combine_channels in three places (segmentation input, both mask plots); all three are replaced.
+    Called by the test segmentation cell and by batch_segment_pickle_plot_then_store before every region, so
+    Mesmer and the mask plots always get the recipe's image. SPACEc must ask for exactly the recipe's channels
+    (membrane_channel_list = list(recipe["membrane"])), otherwise it stops. installed_membrane_image() tells
+    what was handed over last (md5 of the image, recipe fingerprint).
     """
-    if thresholds is None:
-        thresholds = (0.0, 0.995)
+    import spacec.plotting._segmentation as plot_seg_module
+    import spacec.tools._segmentation as tools_seg_module
 
-    if np.isscalar(thresholds):
-        thresholds = (0.0, float(thresholds))
+    channels = list(recipe["membrane"])
 
-    bounds = np.asarray(thresholds, dtype=float).ravel()
-    if bounds.size != 2:
-        raise ValueError(
-            "threshold_combined_membrane_precentile must be a 2-item sequence "
-            "(lower, upper) in normalized 0..1 format."
-        )
+    def combine_channels(image_dict, channel_list, new_channel_name):
+        if list(channel_list) != channels:
+            raise membrane.MembraneRecipeError(
+                f"SPACEc asked for membrane channels {list(channel_list)}, recipe {recipe['fingerprint']} has "
+                f"{channels}: pass membrane_channel_list=list(recipe['membrane']).")
+        image = membrane.combine_membrane(image_dict, recipe)
+        image_dict[new_channel_name] = image
+        _INSTALLED["last"] = {"fingerprint": recipe["fingerprint"], "md5": membrane.image_md5(image),
+                              "shape": image.shape}
+        return image_dict
 
-    low, high = map(float, bounds)
+    combine_channels.recipe = recipe
+    sp._shared.segmentation.combine_channels = combine_channels
+    tools_seg_module.combine_channels = combine_channels
+    plot_seg_module.combine_channels = combine_channels
+    _INSTALLED["recipe"] = recipe
+    if verbose:
+        print(f"SPACEc membrane image: recipe {recipe['fingerprint']} installed (version {recipe.get('version')})")
+    return combine_channels
 
-    if low > high:
-        low, high = high, low
 
-    if any(val > 1.0 for val in (low, high)):
-        low /= 100.0
-        high /= 100.0
+def check_segmentation_output(seg_output, tif):
+    """Stop when SPACEc's cell_segmentation failed: it prints the error and returns None instead of raising."""
+    if seg_output is None:
+        raise RuntimeError(
+            f"SPACEc segmentation of {tif} failed (its message is printed above). Common cause: the Mesmer weights "
+            f"are looked up in mesmer_model_dir of the config file, else in models/Mesmer_model/ relative to the "
+            f"working directory ({os.getcwd()}): set mesmer_model_dir, or start from the project folder that holds "
+            "models/Mesmer_model.")
+    return seg_output
 
-    if not (0.0 <= low <= 1.0 and 0.0 <= high <= 1.0):
-        raise ValueError(
-            "threshold bounds must be in the normalized range 0..1; "
-            f"got {(low, high)}."
-        )
 
-    return low, high
+def installed_membrane_image():
+    """{fingerprint, md5, shape} of the membrane image SPACEc built last (None before the first one)."""
+    return _INSTALLED["last"]
 
 
 def membrane_channel_setup(
     tif,
-    membrane_config,
+    recipe,
     tissue_extract_dir_01,
     data_path,
     segmentation_dir_02,
     colormap="magma",
     plot_subdir="01_segmentation_channels_setup",
     input_format="Multichannel",
-    eps=1e-6,
-    threshold_combined_membrane_precentile=(0.0, 0.995),
-    use_combined_membrane_threshold=True,
+    show=True,
+    **legacy,
 ):
     """
-    Build and visualize a weighted membrane-combination channel for one tif file.
+    Build and plot the membrane image of one tif with the recipe (``membrane.combine_membrane``), the same image
+    Mesmer gets in the test segmentation and the batch run.
 
     Parameters
     ----------
     tif : str
         TIFF filename located in tissue_extract_dir_01.
-    membrane_config : dict[str, tuple[float, float, float]]
-        Mapping channel -> (clip_percentile_low, clip_percentile_high, weight).
-    tissue_extract_dir_01 : str
-        Directory containing tif ROIs.
-    data_path : str
-        Directory containing channelnames.txt.
-    segmentation_dir_02 : str
-        Segmentation output root used for preview plot folder.
-    colormap : str
-        Colormap used for visualization.
-    plot_subdir : str
-        Subfolder inside segmentation_dir_02 where the preview PNG is stored.
+    recipe : dict
+        settings.membrane_recipe(): membrane {channel: (low, high, weight)}, global_threshold, fingerprint.
+    tissue_extract_dir_01, data_path, segmentation_dir_02 : str
+        Crops, the per-slide channel files <slide>_channelnames.txt, segmentation output root.
+    colormap, plot_subdir : str
+        Colormap; subfolder of segmentation_dir_02 for the PNG.
     input_format : str
-        Forwarded to SPACEc format_CODEX helper.
-    eps : float
-        Small denominator stabilizer for normalization.
-    threshold_combined_membrane_precentile : tuple[float, float] | list[float] | float
-        Lower and upper percentile bounds for the combined membrane signal, in
-        normalized 0..1 format (for example, (0.0, 0.995)). Single-value inputs
-        are treated as legacy upper-percentile values and converted to 0..1.
-    use_combined_membrane_threshold : bool
-        If True, clip the combined signal to the selected percentile bounds and
-        normalize within that range. If False, fall back to max-based
-        normalization.
+        Forwarded to SPACEc format_CODEX.
+    show : bool
+        plt.show() the figure (False: only save it).
 
     Returns
     -------
     tuple[list[str], np.ndarray, str]
-        membrane_channel_list, segmentation_data, saved_figure_path
+        membrane_channel_list, segmentation_data (the membrane image), saved_figure_path.
+        The image's md5 is printed (compare: installed_membrane_image() after the test segmentation).
     """
+    _refuse_legacy("membrane_channel_setup", legacy)
     import skimage.io
 
-    membrane_channel_list = list(membrane_config.keys())
-    print(f"Membrane channels to be used: {membrane_channel_list}")
+    membrane_channel_list = list(recipe["membrane"])
+    print("\n".join(membrane.recipe_lines(recipe)))
 
     plot_dir = os.path.join(segmentation_dir_02, plot_subdir)
     os.makedirs(plot_dir, exist_ok=True)
@@ -1020,62 +1186,22 @@ def membrane_channel_setup(
     stem = os.path.splitext(tif)[0]
 
     img = skimage.io.imread(os.path.join(tissue_extract_dir_01, tif))
-    with open(os.path.join(data_path, "channelnames.txt"), "r") as f:
-        channel_names = f.read().splitlines()
+    from . import channels as chn
+    channel_names = chn.region_channels(data_path, tif)   # this region's slide (page order differs between slides)
 
     image_dict, _ = sp._shared.segmentation.format_CODEX(
         image=img,
         channel_names=channel_names,
         input_format=input_format,
     )
-
-    combined_data = np.zeros(image_dict[membrane_channel_list[0]].shape, dtype=np.float32)
-
-    for ch in membrane_channel_list:
-        if ch not in image_dict:
-            continue
-
-        x = image_dict[ch].astype(np.float32)
-        p_low, p_high, weight = membrane_config[ch]
-
-        lo, hi = np.percentile(x, [p_low, p_high])
-        x_clipped = np.clip(x, lo, hi)
-        x_normalized = (x_clipped - lo) / (hi - lo + eps)
-        combined_data += weight * x_normalized
-
-    if use_combined_membrane_threshold:
-        lower_percentile, upper_percentile = _normalize_threshold_percentile_bounds(
-            threshold_combined_membrane_precentile
-        )
-        lower_clip, upper_clip = np.percentile(
-            combined_data,
-            [lower_percentile * 100.0, upper_percentile * 100.0],
-        )
-        combined_data = np.clip(combined_data, lower_clip, upper_clip)
-        if upper_clip > lower_clip:
-            combined_data = (combined_data - lower_clip) / (upper_clip - lower_clip + eps)
-        combined_threshold = upper_clip
-    else:
-        combined_threshold = combined_data.max()
-        if combined_threshold > 0:
-            combined_data = combined_data / combined_threshold
-
-    combined_data = np.clip(combined_data, 0, 1)
-
-    segmentation_data = combined_data
-    print(
-        "Combined membrane normalization bounds:",
-        (lower_percentile, upper_percentile),
-        "| clip range:",
-        (lower_clip, upper_clip),
-    )
+    segmentation_data = membrane.combine_membrane(image_dict, recipe)
 
     fig = plt.figure(figsize=(14, 10))
     gs = fig.add_gridspec(1, 2, width_ratios=[3, 1], wspace=0.3)
 
     ax_img = fig.add_subplot(gs[0])
     im = ax_img.imshow(segmentation_data, cmap=colormap, vmin=0, vmax=1)
-    ax_img.set_title("Membrane Segmentation Channels (with MEMBRANE_CONFIG)")
+    ax_img.set_title(f"Membrane image for Mesmer (recipe {recipe['fingerprint']})")
     ax_img.axis("off")
     cbar = plt.colorbar(im, ax=ax_img, fraction=0.046, pad=0.04)
     cbar.set_label("Norm. membrane")
@@ -1083,19 +1209,17 @@ def membrane_channel_setup(
     ax_legend = fig.add_subplot(gs[1])
     ax_legend.axis("off")
 
-    config_text = "MEMBRANE_CONFIG\n" + "=" * 35 + "\n\n"
-    for ch, (p_low, p_high, weight) in membrane_config.items():
+    config_text = "MEMBRANE RECIPE " + recipe["fingerprint"] + "\n"
+    if recipe.get("version"):
+        config_text += f"version {recipe['version']}\n"
+    config_text += "=" * 35 + "\n\n"
+    for ch, (p_low, p_high, weight) in recipe["membrane"].items():
         config_text += f"{ch}:\n"
         config_text += f"  Clip: [{p_low}, {p_high}]%\n"
-        config_text += f"  Weight: {weight:.1f}\n\n"
-
-    lower_percentile, upper_percentile = _normalize_threshold_percentile_bounds(
-        threshold_combined_membrane_precentile
-    )
+        config_text += f"  Weight: {weight}\n\n"
+    g_low, g_high = recipe["global_threshold"]
     config_text += "Global threshold:\n"
-    config_text += (
-        f"  Upper and lower percentiles: [{lower_percentile:.3f}, {upper_percentile:.3f}]\n"
-    )
+    config_text += f"  Lower and upper percentiles: [{g_low}, {g_high}]\n"
     config_text += "  Mode: clip + normalize\n\n"
 
     ax_legend.text(
@@ -1114,12 +1238,13 @@ def membrane_channel_setup(
     file_name = os.path.join(plot_dir, stem + "_segmentation_channels.png")
     plt.savefig(file_name, format="png", dpi=300, bbox_inches="tight")
     print(f"Saved: {file_name}")
-    plt.show()
+    if show:
+        plt.show()
+    else:
+        plt.close(fig)
 
-    vmin = segmentation_data.min()
-    vmax = segmentation_data.max()
-    print("Min value:", vmin)
-    print("Max value:", vmax)
+    print(f"Min/Max: {segmentation_data.min():.4f} / {segmentation_data.max():.4f} | "
+          f"membrane image md5 {membrane.image_md5(segmentation_data)}")
 
     return membrane_channel_list, segmentation_data, file_name
 
@@ -1132,8 +1257,7 @@ def batch_segment_pickle_plot_then_store(
     data_path,
     segmentation_dir_02,
     pickle_dir,
-    membrane_channel_list,
-    membrane_config=None,
+    recipe,
     n_subsamples=9,
     n_panel_columns=3,
     tile_size=200,
@@ -1149,8 +1273,10 @@ def batch_segment_pickle_plot_then_store(
     plot_subdir="03_Mesmer_segmentation_masks",
     overlay_dpi=600,
     subsamples_dpi=300,
-    threshold_combined_membrane_precentile=99.0,
-    use_combined_membrane_threshold=True,
+    name_suffix="",
+    slim=False,
+    model_path="./models",
+    **legacy,
 ):
     """
     Batch-segment tif ROIs and process each ROI in this strict order:
@@ -1163,15 +1289,14 @@ def batch_segment_pickle_plot_then_store(
     tissue_extract_dir_01 : str
         Directory containing tif ROIs.
     data_path : str
-        Directory containing channelnames.txt.
+        Directory containing the per-slide channel files <slide>_channelnames.txt.
     segmentation_dir_02 : str
         Output directory for segmentation artifacts from SPACEc.
     pickle_dir : str
         Directory where per-ROI seg_output pickles are written.
-    membrane_channel_list : list[str]
-        Channels passed to SPACEc membrane_channel_list.
-    membrane_config : dict[str, tuple[float, float, float]] | None
-        Mapping of membrane channel names to (low percentile, high percentile, weight).
+    recipe : dict
+        settings.membrane_recipe(): the membrane image of every region is built with it
+        (``membrane.combine_membrane``, installed into SPACEc before each region, the first one included).
     n_subsamples, n_panel_columns, tile_size, random_seed : int
         Parameters forwarded to sp.pl.show_masks.
     seg_method, nuclei_channel, diameter, use_gpu, input_format, resize_factor, size_cutoff
@@ -1184,14 +1309,16 @@ def batch_segment_pickle_plot_then_store(
         DPI used for full overlay figure export.
     subsamples_dpi : int
         DPI used for random tile subsample export.
-    threshold_combined_membrane_precentile : tuple[float, float] | list[float] | float
-        Lower and upper percentile bounds for the combined membrane signal in
-        normalized 0..1 units (for example, (0.0, 0.995)). Legacy single-value
-        inputs are accepted as an upper percentile and converted automatically.
-    use_combined_membrane_threshold : bool
-        If True, clip the combined membrane signal to the chosen percentile range
-        and normalize within it. If False, fall back to max-based normalization.
-
+    name_suffix : str
+        Added to every output name after the region (features, pickles, mask PNGs): "__<seg_model>" from
+        phenalizer.segmentation (file names with the seg_model ID, phenalizer/segstate.py). "" = the old names.
+    slim : bool
+        True (phenalizer.segmentation): masks_<key>.npz (label image only) and overlay_<key>.npz (uint8, half size)
+        instead of seg_output_<key>.pickle (crop twice + masks) and overlay_<key>.pickle (float32): see
+        segstate.save_masks / save_overlay. False = the old pickles (old callers).
+    model_path : str
+        Folder that holds Mesmer_model/MultiplexSegmentation, given to sp.tl.cell_segmentation
+        (phenalizer.segmentation.check_mesmer_model: config mesmer_model_dir). Default "./models", SPACEc's own.
     Returns
     -------
     dict[str, object]
@@ -1205,70 +1332,9 @@ def batch_segment_pickle_plot_then_store(
     plot_dir = os.path.join(segmentation_dir_02, plot_subdir)
     os.makedirs(plot_dir, exist_ok=True)
 
-    if membrane_config is None:
-        membrane_config = {}
-
-    def combine_channels_with_clipping(image_dict, channel_list, new_channel_name, eps=1e-6):
-        """Combine channels using the same clipped-and-thresholded membrane logic."""
-        if not channel_list:
-            print("Warning: No channels provided to combine.")
-            return image_dict
-
-        valid_channels = [ch for ch in channel_list if ch in image_dict]
-        if not valid_channels:
-            print(f"Warning: None of specified channels {channel_list} found in image_dict.")
-            return image_dict
-
-        print(
-            f"Combining channels {valid_channels} into '{new_channel_name}' "
-            "with per-channel clipping/normalization."
-        )
-
-        ref_image = image_dict[valid_channels[0]]
-        out = np.zeros(ref_image.shape, dtype=np.float32)
-
-        for ch in valid_channels:
-            x = image_dict[ch].astype(np.float32)
-
-            if ch in membrane_config:
-                p_low, p_high, weight = membrane_config[ch]
-            else:
-                p_low, p_high, weight = 50, 99.95, 1.0
-
-            lo, hi = np.percentile(x, [p_low, p_high])
-            x_clipped = np.clip(x, lo, hi)
-            x_normalized = (x_clipped - lo) / (hi - lo + eps)
-            out += weight * x_normalized
-            print(f"  '{ch}': clipped [{lo:.1f}, {hi:.1f}], weight={weight:.2f}")
-
-        if use_combined_membrane_threshold:
-            lower_percentile, upper_percentile = _normalize_threshold_percentile_bounds(
-                threshold_combined_membrane_precentile
-            )
-            lower_clip, upper_clip = np.percentile(
-                out,
-                [lower_percentile * 100.0, upper_percentile * 100.0],
-            )
-            out = np.clip(out, lower_clip, upper_clip)
-            if upper_clip > lower_clip:
-                out = (out - lower_clip) / (upper_clip - lower_clip + eps)
-            threshold_value = upper_clip
-            threshold_mode = (
-                f"percentile_range=({lower_percentile:.4f}, {upper_percentile:.4f})"
-            )
-        else:
-            threshold_value = out.max()
-            threshold_mode = "max"
-
-        if threshold_value > 0 and not use_combined_membrane_threshold:
-            out = out / threshold_value
-        out = np.clip(out, 0, 1)
-
-        image_dict[new_channel_name] = out
-        print(
-            f"  combined threshold mode: {threshold_mode} | threshold value={threshold_value:.4f}"
-        )
-        return image_dict
+    _refuse_legacy("batch_segment_pickle_plot_then_store", legacy)
+    membrane_channel_list = list(recipe["membrane"])
+    print("\n".join(membrane.recipe_lines(recipe)))
 
     #seg_outputs = {}
     total_rois = len(tif_files)
@@ -1279,12 +1345,15 @@ def batch_segment_pickle_plot_then_store(
         progress_bar.set_description(f"Segmenting {index} of {total_rois} ROIs")
 
         stem = os.path.splitext(tif)[0]
-        output_key = stem.split("_X")[0]
+        output_key = stem.split("_X")[0] + name_suffix
+        from . import channels as chn
+        region_channel_file = chn.region_channels_file(data_path, tif)
 
-        # 1) Segment current ROI.
+        # 1) Segment current ROI, with the recipe's membrane image (installed before every region, the first too).
+        install_membrane_recipe(recipe, verbose=(index == 1))
         seg_output = sp.tl.cell_segmentation(
             file_name=os.path.join(tissue_extract_dir_01, tif),
-            channel_file=os.path.join(data_path, "channelnames.txt"),
+            channel_file=region_channel_file,   # this region's slide: <slide>_channelnames.txt
             output_dir=segmentation_dir_02,
             seg_method=seg_method,
             nuclei_channel=nuclei_channel,
@@ -1295,22 +1364,20 @@ def batch_segment_pickle_plot_then_store(
             input_format=input_format,
             resize_factor=resize_factor,
             size_cutoff=size_cutoff,
+            model_path=model_path,   # folder with Mesmer_model/ (segmentation.check_mesmer_model); SPACEc's default
         )
 
-        # 2) Persist current ROI result immediately as a safety checkpoint.
-        out_path = os.path.join(pickle_dir, f"seg_output_{output_key}.pickle")
-        with open(out_path, "wb") as f:
-            pickle.dump(seg_output, f)
+        check_segmentation_output(seg_output, tif)
 
-        # 3) Plot/export masks for the current ROI.
-        # Keep plotting aligned with whichever combine_channels implementation is active.
-        import spacec.plotting._segmentation as plot_seg_module
+        # 2) Persist current ROI result immediately as a safety checkpoint (slim: the masks only).
+        from . import segstate
+        if slim:
+            segstate.save_masks(os.path.join(pickle_dir, f"masks_{output_key}.npz"), seg_output)
+        else:
+            with open(os.path.join(pickle_dir, f"seg_output_{output_key}.pickle"), "wb") as f:
+                pickle.dump(seg_output, f)
 
-        sp._shared.segmentation.combine_channels = combine_channels_with_clipping
-        seg_module = __import__("spacec.tools._segmentation", fromlist=["combine_channels"])
-        seg_module.combine_channels = combine_channels_with_clipping
-        plot_seg_module.combine_channels = combine_channels_with_clipping
-
+        # 3) Plot/export masks for the current ROI (show_masks builds the membrane image with the same recipe).
         overlay_data, rgb_images = sp.pl.show_masks(
             seg_output=seg_output,
             nucleus_channel=nuclei_channel,
@@ -1321,10 +1388,12 @@ def batch_segment_pickle_plot_then_store(
             rand_seed=random_seed,
         )
 
-        # Persist the overlay for the QC section of 03.1 (read there as overlay_<region>.pickle).
-        overlay_path = os.path.join(pickle_dir, f"overlay_{output_key}.pickle")
-        with open(overlay_path, "wb") as f:
-            pickle.dump(overlay_data, f)
+        # Persist the overlay for the QC section of 03.1 (read there with segstate.load_overlay).
+        if slim:
+            segstate.save_overlay(os.path.join(pickle_dir, f"overlay_{output_key}.npz"), overlay_data)
+        else:
+            with open(os.path.join(pickle_dir, f"overlay_{output_key}.pickle"), "wb") as f:
+                pickle.dump(overlay_data, f)
 
         # Save full overlay figure.
         rgb_view = rgb_images[0, ...] if getattr(rgb_images, "ndim", 0) == 4 else rgb_images

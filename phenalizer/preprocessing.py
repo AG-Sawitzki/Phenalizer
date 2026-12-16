@@ -56,7 +56,8 @@ def _feature_column(var_name, columns):
 
 def asinh_layer_from_features(adata, segmentation_dir, cf, layer="asinh", region_col="unique_region",
                               x_col="x", y_col="y", decimals=3):
-    """Add ``adata.layers[layer]`` = arcsinh(raw / cf) from ``<segmentation_dir>/<region>_features.csv``.
+    """Add ``adata.layers[layer]`` = arcsinh(raw / cf) from the regions' feature tables in ``segmentation_dir``
+    (``<region>__<seg_model>_features.csv``, or ``<region>_features.csv`` in old folders).
 
     For anything that needs intensity levels (organoid table, boxplots): ``adata.X`` may be
     z-scored per region. ``cf`` is the cofactor, ``settings["asinh"]["cf"]``.
@@ -80,9 +81,8 @@ def asinh_layer_from_features(adata, segmentation_dir, cf, layer="asinh", region
         return pd.Index(list(zip(x, y)))
 
     for region in pd.unique(regions):
-        path = seg / f"{region}_features.csv"
-        if not path.exists():
-            raise FileNotFoundError(f"no feature table for region {region!r}: {path}")
+        from phenalizer import segstate     # <region>__<seg_model>_features.csv, or the old <region>_features.csv
+        path = Path(segstate.features_path(seg, region))
         feat = pd.read_csv(path)
         cols = [_feature_column(v, feat.columns) for v in adata.var_names]
         fkey = _key(feat[x_col], feat[y_col])
