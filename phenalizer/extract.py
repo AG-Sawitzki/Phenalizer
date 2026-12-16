@@ -477,11 +477,11 @@ def _fonts():
 
 
 def _draw_regions(g, fx, fy, boxes, header, inner=None, outline=None, excluded=None, excluded_outline=None):
-    """Slide overview ``g`` (uint8) with the region boxes: thick box (cyan, red if flagged) with number and
-    flags; optional ``inner`` boxes (thin, grey: e.g. the tissue extent without padding) and ``outline``
-    (bool mask of the overview's size: e.g. the edges of the watershed mask, drawn yellow). Regions not
-    selected: ``excluded_outline`` (their watershed edges) and the numbers of ``excluded`` (boxes: region_id,
-    x, y) in grey, no box."""
+    """Slide overview ``g`` (uint8) with the region boxes: thick box (cyan; amber if the only flag is
+    "large", red for any other flag) with number and flags; optional ``inner`` boxes (thin, grey: e.g. the
+    tissue extent without padding) and ``outline`` (bool mask of the overview's size: e.g. the edges of the
+    watershed mask, drawn yellow). Regions not selected: ``excluded_outline`` (their watershed edges) and the
+    numbers of ``excluded`` (boxes: region_id, x, y) in grey, no box."""
     from PIL import Image, ImageDraw
 
     F, Fs = _fonts()
@@ -500,7 +500,7 @@ def _draw_regions(g, fx, fy, boxes, header, inner=None, outline=None, excluded=N
             x0, y0 = r.x / fx, r.y / fy
             d.rectangle([x0, y0, x0 + r.w / fx, y0 + r.h / fy], outline=(170, 170, 170), width=1)
     for r in boxes.itertuples():
-        col = (255, 60, 60) if r.flags else (0, 220, 255)
+        col = (0, 220, 255) if not r.flags else (255, 180, 0) if r.flags == "large" else (255, 60, 60)
         x0, y0 = r.x / fx, r.y / fy
         d.rectangle([x0, y0, x0 + r.w / fx, y0 + r.h / fy], outline=col, width=3)
         d.text((x0 + 8, y0 + 6), f"{int(r.region_id):03d}", fill=col, font=F)
@@ -524,7 +524,13 @@ def write_region_map(tif, boxes, file_tag, out_dir, title=None):
     boxes.to_csv(csv_path, index=False)
     g, fx, fy = slide_overview(tif)
     n_flag = int((boxes["flags"] != "").sum())
-    cv = _draw_regions(g, fx, fy, boxes, f"{title or file_tag}: {len(boxes)} regions; red = flagged ({n_flag})")
+    n = {k: sum(k in f for f in boxes["flags"]) for k in ("overlap", "multi_part", "large")}
+    # the legend: the flags as flag_boxes defines them
+    header = (f"{title or file_tag}: {len(boxes)} regions, {n_flag} flagged\n"
+              f"overlap ({n['overlap']}, red) = crop box overlaps another selected box\n"
+              f"multi_part ({n['multi_part']}, red) = more than one tissue piece (>= 5%) in the region\n"
+              f"large ({n['large']}, amber; red with another flag) = w, h or area > 1.5 x the slide's median box")
+    cv = _draw_regions(g, fx, fy, boxes, header)
     png_path = os.path.join(out_dir, f"{file_tag}_region_map.png")
     cv.save(png_path)
     return csv_path, png_path
