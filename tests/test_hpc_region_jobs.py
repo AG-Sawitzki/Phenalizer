@@ -146,6 +146,68 @@ class RegionJobs(unittest.TestCase):
         r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
         self.assertIn("ERROR: no scratch_path", r.stdout)
 
+    # config key results_path (old name scratch_path)
+    OLD_KEY = "[phenalizer] config key scratch_path is now results_path (old name still read)\n"
+    BOTH = "[phenalizer] config has results_path and scratch_path (old name): results_path is used\n"
+    STOP = "set extract_stage_path (the pickup folder on scratch); results_path is not used for crops"
+
+    def test_old_key_note(self):
+        stage = os.path.join(self.scratch, "01_tissue_extract_staging")
+        self.stage_files(stage)
+        for args in (("extract_regions.sbatch", "fake", "TMA6"), ("detect_regions.sbatch", "fake"),
+                     ("handover_regions.sbatch", "fake", "TMA6", "--dry-run")):
+            r = self.run_script(*args)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.count(self.OLD_KEY), 1, args)
+
+    def test_results_path_with_stage_path(self):
+        results, stage = os.path.join(self.tmp, "work", "results"), os.path.join(self.tmp, "pickup")
+        self.write_config(scratch_path=None, results_path=results, extract_stage_path=stage)
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        run = os.path.join(results, "01_extract_runs", "TMA6")
+        self.assertIn(f"pickup folder: {stage}\n", r.stdout)
+        self.assertIn(f"run files: {run}\n", r.stdout)
+        self.assertNotIn("[phenalizer]", r.stdout)
+        self.assertEqual(yaml.safe_load(open(os.path.join(run, "config.yaml"))),
+                         {"root_path": run, "data_path": os.path.join(run, "qptiff"), "extract_stage_path": stage})
+        self.stage_files(stage)
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"pickup folder: {stage}\n", r.stdout)
+        self.assertIn(f"final folder: {os.path.join(self.data, '01_tissue_extract')}\n", r.stdout)
+        self.assertEqual(os.listdir(self.scratch), [])
+
+    def test_results_path_without_stage_path(self):
+        results = os.path.join(self.tmp, "work", "results")
+        self.write_config(scratch_path=None, results_path=results)
+        for args in (("extract_regions.sbatch", "fake", "TMA6"), ("handover_regions.sbatch", "fake", "TMA6")):
+            r = self.run_script(*args)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(self.STOP, r.stdout)
+        self.assertFalse(os.path.exists(results))          # stopped before doing anything
+        self.assertFalse(os.path.exists(self.stub_log))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "01_tissue_extract")))
+        # detection writes no crops: it needs no pickup folder
+        r = self.run_script("detect_regions.sbatch", "fake")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"run files: {os.path.join(results, '01_extract_runs', 'detect')}\n", r.stdout)
+        # --staging names the folder
+        stage = os.path.join(self.tmp, "pickup")
+        self.stage_files(stage)
+        r = self.run_script("handover_regions.sbatch", "fake", "TMA6", "--dry-run", "--staging", stage)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_both_keys(self):
+        results = os.path.join(self.tmp, "work", "results")
+        self.write_config(results_path=results)
+        r = self.run_script("extract_regions.sbatch", "fake", "TMA6")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count(self.BOTH), 1)
+        self.assertNotIn(self.OLD_KEY, r.stdout)
+        self.assertIn(f"run files: {os.path.join(results, '01_extract_runs', 'TMA6')}\n", r.stdout)
+        self.assertIn(f"pickup folder: {os.path.join(self.scratch, '01_tissue_extract_staging')}\n", r.stdout)
+
     # handover_regions.sbatch (real tools/handover_crops.py)
     def stage_files(self, stage):
         os.makedirs(stage, exist_ok=True)

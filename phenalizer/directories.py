@@ -8,17 +8,20 @@ Which config file is used (first match wins):
    (detected by the existence of /data/cephfs-1), otherwise ``config.wsl.yaml``
 
 Required keys: ``root_path``, ``data_path``.
-Optional keys: ``scratch_path``, ``extract_stage_path``, ``mesmer_model_dir`` (the folder on this machine that
-holds ``Mesmer_model/MultiplexSegmentation``: one model folder per machine instead of a copy per project; absent:
+Optional keys: ``results_path`` (old name: ``scratch_path``, still read; ``results_path`` wins if both are there),
+``extract_stage_path``, ``mesmer_model_dir`` (the folder on this machine that holds
+``Mesmer_model/MultiplexSegmentation``: one model folder per machine instead of a copy per project; absent:
 ``models/`` in the project folder = the working directory, as before. The HPC compute nodes cannot download it).
 
 Folder layout
 -------------
-* With ``scratch_path`` (HPC layout): cropped regions go next to the raw data
-  (``data_path/01_tissue_extract``); everything else goes to scratch.
-* Without ``scratch_path`` (local layout): everything goes under ``root_path``.
+* With ``results_path`` (HPC layout): cropped regions go next to the raw data
+  (``data_path/01_tissue_extract``); segmentation, preprocessing, clustering and output go to ``results_path``.
+* Without ``results_path`` (local layout): everything goes under ``root_path``.
 
-Both layouts are exactly what the per-project ``directories.py`` files did before.
+The Mesmer masks (``pickle_dir``) are in ``02_segmentation/04_Mesmer_segmentation_results`` in both layouts. Until
+2026-12-16 the HPC layout had that folder next to ``02_segmentation``: move it into ``02_segmentation/`` in existing
+projects. Otherwise the layouts are what the per-project ``directories.py`` files did before.
 
 Staging (optional ``extract_stage_path``)
 -----------------------------------------
@@ -62,25 +65,33 @@ print(f"[phenalizer] using config: {CONFIG_PATH}")
 # Base paths
 root_path = Path(conf["root_path"])
 data_path = Path(conf["data_path"])
-scratch_path = Path(conf["scratch_path"]) if conf.get("scratch_path") else None
+if conf.get("results_path"):
+    results_path = Path(conf["results_path"])
+    if conf.get("scratch_path"):
+        print("[phenalizer] config has results_path and scratch_path (old name): results_path is used")
+elif conf.get("scratch_path"):
+    results_path = Path(conf["scratch_path"])
+    print("[phenalizer] config key scratch_path is now results_path (old name still read)")
+else:
+    results_path = None
+scratch_path = results_path   # old Python name, same value
 # Mesmer model folder of this machine; None = models/ in the working directory (the project folder), as before
 mesmer_model_dir = Path(conf["mesmer_model_dir"]).expanduser() if conf.get("mesmer_model_dir") else None
 
 # Output directories
-if scratch_path is not None:
+if results_path is not None:
     tissue_extract_dir_01 = data_path / "01_tissue_extract"
-    segmentation_dir_02 = scratch_path / "02_segmentation"
-    preprocessing_dir_03 = scratch_path / "03_preprocessing"
-    clustering_dir_04 = scratch_path / "04_clustering"
-    output_dir = scratch_path / "output"
-    pickle_dir = scratch_path / "04_Mesmer_segmentation_results"
+    segmentation_dir_02 = results_path / "02_segmentation"
+    preprocessing_dir_03 = results_path / "03_preprocessing"
+    clustering_dir_04 = results_path / "04_clustering"
+    output_dir = results_path / "output"
 else:
     tissue_extract_dir_01 = root_path / "01_tissue_extract"
     segmentation_dir_02 = root_path / "02_segmentation"
     preprocessing_dir_03 = root_path / "03_preprocessing"
     clustering_dir_04 = root_path / "04_clustering"
     output_dir = root_path / "output"
-    pickle_dir = segmentation_dir_02 / "04_Mesmer_segmentation_results"
+pickle_dir = segmentation_dir_02 / "04_Mesmer_segmentation_results"   # masks: inside 02_segmentation in both layouts
 
 # Notebook 01 writes here (staging folder if extract_stage_path is set); later notebooks read tissue_extract_dir_01
 extract_stage_path = Path(conf["extract_stage_path"]) if conf.get("extract_stage_path") else None
