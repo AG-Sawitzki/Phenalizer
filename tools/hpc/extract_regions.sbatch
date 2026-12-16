@@ -8,14 +8,16 @@
 #   sbatch --job-name=ex_TMA6 tools/hpc/extract_regions.sbatch <project> TMA6
 # <project> = folder name under projects/. The slide: <tag>.qptiff in data_path when <tag> is the full file stem,
 # else the one qptiff *_<tag>_*.qptiff. Paths come from projects/<project>/config.hpc.yaml (data_path,
-# scratch_path, extract_stage_path); regions and cutoffs from projects/<project>/settings.yaml (this slide only).
+# results_path (old name scratch_path, still read), extract_stage_path); regions and cutoffs from
+# projects/<project>/settings.yaml (this slide only).
 #
-# Crops go to the pickup folder: extract_stage_path from the config if set, else
-# <scratch_path>/01_tissue_extract_staging/ (flat; every file starts with the slide's file stem):
+# Crops go to the pickup folder: extract_stage_path from the config if set, else (only a config with the old key)
+# <scratch_path>/01_tissue_extract_staging/; results_path without extract_stage_path stops.
+# The pickup folder is flat; every file starts with the slide's file stem:
 #   <slide>_regNNN.tif, <slide>_handover.csv (manifest: bytes, sha256), <slide>_region_map.png,
 #   <slide>_region_offsets.csv, <slide>_corrupt_tiles.csv (only if tiles failed)
 # Hand them over to storage afterwards with tools/hpc/handover_regions.sbatch. Scratch is PURGED after 13 days.
-# Run files go to <scratch_path>/01_extract_runs/<tag>/: config.yaml (generated; extract_stage_path = the pickup
+# Run files go to <results_path>/01_extract_runs/<tag>/: config.yaml (generated; extract_stage_path = the pickup
 # folder), settings.yaml (this slide only), qptiff/ (links to this slide and its own <slide>_channelnames.txt only,
 # so other files in data_path are never read), 01_extract_executed.ipynb, plots.
 # The job never writes metadata.csv (switched off in its generated settings.yaml): it would read the offsets of all
@@ -40,14 +42,23 @@ export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 eval "$(python - "$CONF" <<'EOF'
 import shlex, sys, yaml
 c = yaml.safe_load(open(sys.argv[1])) or {}
-for k in ("data_path", "scratch_path", "extract_stage_path"):
+for k in ("data_path", "results_path", "scratch_path", "extract_stage_path"):
     print(f"{k.upper()}={shlex.quote(str(c.get(k) or ''))}")
 EOF
 )"
 [ -n "$DATA_PATH" ] || { echo "ERROR: no data_path in $CONF"; exit 1; }
-[ -n "$SCRATCH_PATH" ] || { echo "ERROR: no scratch_path in $CONF (the run files go there)"; exit 1; }
-STAGE=${EXTRACT_STAGE_PATH:-$SCRATCH_PATH/01_tissue_extract_staging}
-RUN=$SCRATCH_PATH/01_extract_runs/$tag
+# results_path; its old name scratch_path is still read
+if [ -n "$RESULTS_PATH" ] && [ -n "$SCRATCH_PATH" ]; then
+    echo "[phenalizer] config has results_path and scratch_path (old name): results_path is used"
+elif [ -n "$SCRATCH_PATH" ]; then
+    echo "[phenalizer] config key scratch_path is now results_path (old name still read)"; RESULTS_PATH=$SCRATCH_PATH
+fi
+[ -n "$RESULTS_PATH" ] || { echo "ERROR: no scratch_path or results_path in $CONF (the run files go there)"; exit 1; }
+if [ -n "$EXTRACT_STAGE_PATH" ]; then STAGE=$EXTRACT_STAGE_PATH
+elif [ -n "$SCRATCH_PATH" ]; then STAGE=$SCRATCH_PATH/01_tissue_extract_staging
+else echo "ERROR: $CONF: set extract_stage_path (the pickup folder on scratch); results_path is not used for crops"; exit 1
+fi
+RUN=$RESULTS_PATH/01_extract_runs/$tag
 
 shopt -s nullglob
 if [ -f "$DATA_PATH/$tag.qptiff" ]; then m=( "$DATA_PATH/$tag.qptiff" ); else m=( "$DATA_PATH"/*_"$tag"_*.qptiff ); fi
@@ -66,7 +77,7 @@ mkdir -p "$RUN/qptiff" "$STAGE"
 find "$RUN/qptiff" -maxdepth 1 -type l -delete   # old links only
 ln -s "$q" "$RUN/qptiff/$name"
 ln -s "$ch" "$RUN/qptiff/$(basename "$ch")"
-# no scratch_path = local layout under root_path ($RUN): plots stay with the run; crops go to $STAGE
+# no results_path = local layout under root_path ($RUN): plots stay with the run; crops go to $STAGE
 printf 'root_path: %s\ndata_path: %s\nextract_stage_path: %s\n' "$RUN" "$RUN/qptiff" "$STAGE" > "$RUN/config.yaml"
 # $RUN/settings.yaml = the project's settings.yaml with only this slide's entry and metadata_csv off; stop if it
 # has no regions

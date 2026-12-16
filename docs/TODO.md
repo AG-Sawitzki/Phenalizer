@@ -169,6 +169,9 @@ Open:
   * trained models (models/<ID>/; idea: MODEL.yaml with a sha256 of the weights, weights outside git): not now.
 - Pickles: done 2026-12-02 (Matthias: yes, half-size overlay): masks npz + features csv + overlay npz (uint8,
   1/2) instead of the seg_output pickle (crop twice) and the float32 overlay pickle (~3.6 TB for TopGut).
+- Masks folder (2026-12-16): `04_Mesmer_segmentation_results` is inside `02_segmentation/` in the HPC layout too.
+  Existing HPC projects move `<old>/04_Mesmer_segmentation_results` into `02_segmentation/` when they switch (status
+  shows "partial" otherwise).
 - Overlapping crops (TMA8 027/028, TMA9 029/030, TMA10 022/023): cells in the overlap are segmented twice (see below).
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)
@@ -231,8 +234,9 @@ Open:
 - HPC region jobs for any project (2026-12-09): x2_extract/x2_handover/x2_detect renamed to
   `tools/hpc/extract_regions.sbatch <project> <tag>`, `handover_regions.sbatch <project> <tag> [--dry-run|--delete-staging]
   [--staging DIR]`, `detect_regions.sbatch <project>`; paths from `projects/<project>/config.hpc.yaml`. One pickup
-  folder shared with notebook 01: `extract_stage_path` if set, else `<scratch_path>/01_tissue_extract_staging/`;
-  run files in `<scratch_path>/01_extract_runs/<tag>/`. `x2_compare.sbatch` is left as it was (old crops are gone).
+  folder shared with notebook 01: `extract_stage_path` if set, else `<scratch_path>/01_tissue_extract_staging/`
+  (only with the old key `scratch_path`; its new name is `results_path`, which needs `extract_stage_path`);
+  run files in `<results_path>/01_extract_runs/<tag>/`. `x2_compare.sbatch` is left as it was (old crops are gone).
 - Handover `--remove-stale` (2026-12-09): deletes the slide's files in the final folder that are not in the pickup
   folder (old crops, e.g. TMA6 reg021 after the new spec left region 21 out), after every copy is verified; with
   `--dry-run` listed as "would remove". Without it they are kept and listed, as before.

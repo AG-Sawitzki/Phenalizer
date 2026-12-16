@@ -13,9 +13,11 @@
 #   ... [--staging DIR]   take the crops from DIR instead of the pickup folder
 # <project> = folder name under projects/; the slide is found as in extract_regions.sbatch (<tag>.qptiff or the one
 # *_<tag>_*.qptiff in data_path). Paths from projects/<project>/config.hpc.yaml:
-#   pickup folder = extract_stage_path if set, else <scratch_path>/01_tissue_extract_staging
+#   pickup folder = extract_stage_path if set, else (only a config with the old key)
+#                   <scratch_path>/01_tissue_extract_staging;
+#                   results_path without extract_stage_path stops (unless --staging is given)
 #   final folder  = the one the notebooks read: data_path/01_tissue_extract (root_path/01_tissue_extract if the
-#                   config has no scratch_path)
+#                   config has no results_path / scratch_path)
 # The copy is tools/handover_crops.py: sha256 check per file (also against the pickup manifest <slide>_handover.csv
 # of notebook 01, when there; a difference is a WARNING), new manifest <slide>_handover.csv in the final folder.
 # Files of this slide already in the final folder with other content are listed and overwritten; files of this
@@ -44,17 +46,24 @@ if [ -n "$ENV_ACTIVATE" ]; then source "$ENV_ACTIVATE" spacec; fi
 eval "$(python - "$CONF" <<'EOF'
 import shlex, sys, yaml
 c = yaml.safe_load(open(sys.argv[1])) or {}
-for k in ("root_path", "data_path", "scratch_path", "extract_stage_path"):
+for k in ("root_path", "data_path", "results_path", "scratch_path", "extract_stage_path"):
     print(f"{k.upper()}={shlex.quote(str(c.get(k) or ''))}")
 EOF
 )"
 [ -n "$DATA_PATH" ] || { echo "ERROR: no data_path in $CONF"; exit 1; }
+# results_path; its old name scratch_path is still read
+if [ -n "$RESULTS_PATH" ] && [ -n "$SCRATCH_PATH" ]; then
+    echo "[phenalizer] config has results_path and scratch_path (old name): results_path is used"
+elif [ -n "$SCRATCH_PATH" ]; then
+    echo "[phenalizer] config key scratch_path is now results_path (old name still read)"; RESULTS_PATH=$SCRATCH_PATH
+fi
 if [ -n "$STAGE_ARG" ]; then STAGE=$STAGE_ARG
 elif [ -n "$EXTRACT_STAGE_PATH" ]; then STAGE=$EXTRACT_STAGE_PATH
 elif [ -n "$SCRATCH_PATH" ]; then STAGE=$SCRATCH_PATH/01_tissue_extract_staging
+elif [ -n "$RESULTS_PATH" ]; then echo "ERROR: $CONF: set extract_stage_path (the pickup folder on scratch); results_path is not used for crops"; exit 1
 else echo "ERROR: $CONF has neither extract_stage_path nor scratch_path: give --staging DIR"; exit 1
 fi
-if [ -n "$SCRATCH_PATH" ]; then FINAL=$DATA_PATH/01_tissue_extract; else FINAL=$ROOT_PATH/01_tissue_extract; fi
+if [ -n "$RESULTS_PATH" ]; then FINAL=$DATA_PATH/01_tissue_extract; else FINAL=$ROOT_PATH/01_tissue_extract; fi
 
 shopt -s nullglob
 if [ -f "$DATA_PATH/$tag.qptiff" ]; then m=( "$DATA_PATH/$tag.qptiff" ); else m=( "$DATA_PATH"/*_"$tag"_*.qptiff ); fi
