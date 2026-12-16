@@ -48,6 +48,9 @@ class Directories(unittest.TestCase):
         self.assertEqual(d["preprocessing_dir_03"], self.p(base, "03_preprocessing"))
         self.assertEqual(d["clustering_dir_04"], self.p(base, "04_clustering"))
         self.assertEqual(d["output_dir"], self.p(base, "output"))
+        self.assertEqual(d["pickle_dir"], self.p(base, "02_segmentation", "04_Mesmer_segmentation_results"))
+        self.assertTrue(os.path.isdir(d["pickle_dir"]))
+        self.assertFalse(os.path.exists(self.p(base, "04_Mesmer_segmentation_results")))   # the old place
 
     def test_results_path(self):
         d, lines = self.load(results_path="results", extract_stage_path="pickup")
@@ -73,6 +76,7 @@ class Directories(unittest.TestCase):
         self.assertIsNone(d["scratch_path"])
         self.assertEqual(d["tissue_extract_dir_01"], self.p("root", "01_tissue_extract"))
         self.assertEqual(d["segmentation_dir_02"], self.p("root", "02_segmentation"))
+        self.assertEqual(d["pickle_dir"], self.p("root", "02_segmentation", "04_Mesmer_segmentation_results"))
         self.assertEqual(lines, [])
 
 

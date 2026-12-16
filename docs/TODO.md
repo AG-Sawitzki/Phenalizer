@@ -169,6 +169,9 @@ Open:
   * trained models (models/<ID>/; idea: MODEL.yaml with a sha256 of the weights, weights outside git): not now.
 - Pickles: done 2026-12-02 (Matthias: yes, half-size overlay): masks npz + features csv + overlay npz (uint8,
   1/2) instead of the seg_output pickle (crop twice) and the float32 overlay pickle (~3.6 TB for TopGut).
+- Masks folder (2026-12-16): `04_Mesmer_segmentation_results` is inside `02_segmentation/` in the HPC layout too.
+  Existing HPC projects move `<old>/04_Mesmer_segmentation_results` into `02_segmentation/` when they switch (status
+  shows "partial" otherwise).
 - Overlapping crops (TMA8 027/028, TMA9 029/030, TMA10 022/023): cells in the overlap are segmented twice (see below).
 
 ## Tissue extractor v2 (notebook 01, phenalizer/extract.py)

@@ -117,6 +117,9 @@ Last updated 2026-12-10.
   Config key `results_path` (old name `scratch_path`, still read with a note): segmentation, preprocessing,
   clustering and output go there, crops to `data_path/01_tissue_extract`; absent = everything under `root_path`.
   The HPC region jobs need `extract_stage_path` with it (scratch; `results_path` is not used for crops).
+  Masks (`pickle_dir`) are in `02_segmentation/04_Mesmer_segmentation_results` in both layouts (since 2026-12-16):
+  existing HPC projects move `<old>/04_Mesmer_segmentation_results` into `02_segmentation/` when they switch
+  (status shows "partial" otherwise).
 - Notebooks 01-04 (with 03.2) in `notebooks/` are the masters. The copies in `projects/*/` are made by
   `python3 tools/sync_notebooks.py` (`--check` reports drift). Never edit a pipeline notebook inside a
   project folder. Project-specific analyses go to `projects/<name>/project_notebooks/` (not synced).

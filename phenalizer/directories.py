@@ -19,7 +19,9 @@ Folder layout
   (``data_path/01_tissue_extract``); segmentation, preprocessing, clustering and output go to ``results_path``.
 * Without ``results_path`` (local layout): everything goes under ``root_path``.
 
-Both layouts are exactly what the per-project ``directories.py`` files did before.
+The Mesmer masks (``pickle_dir``) are in ``02_segmentation/04_Mesmer_segmentation_results`` in both layouts. Until
+2026-12-16 the HPC layout had that folder next to ``02_segmentation``: move it into ``02_segmentation/`` in existing
+projects. Otherwise the layouts are what the per-project ``directories.py`` files did before.
 
 Staging (optional ``extract_stage_path``)
 -----------------------------------------
@@ -83,14 +85,13 @@ if results_path is not None:
     preprocessing_dir_03 = results_path / "03_preprocessing"
     clustering_dir_04 = results_path / "04_clustering"
     output_dir = results_path / "output"
-    pickle_dir = results_path / "04_Mesmer_segmentation_results"
 else:
     tissue_extract_dir_01 = root_path / "01_tissue_extract"
     segmentation_dir_02 = root_path / "02_segmentation"
     preprocessing_dir_03 = root_path / "03_preprocessing"
     clustering_dir_04 = root_path / "04_clustering"
     output_dir = root_path / "output"
-    pickle_dir = segmentation_dir_02 / "04_Mesmer_segmentation_results"
+pickle_dir = segmentation_dir_02 / "04_Mesmer_segmentation_results"   # masks: inside 02_segmentation in both layouts
 
 # Notebook 01 writes here (staging folder if extract_stage_path is set); later notebooks read tissue_extract_dir_01
 extract_stage_path = Path(conf["extract_stage_path"]) if conf.get("extract_stage_path") else None
