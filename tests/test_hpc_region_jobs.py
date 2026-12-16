@@ -45,7 +45,7 @@ class RegionJobs(unittest.TestCase):
             open(os.path.join(self.data, stem + ".qptiff"), "w").close()
         open(os.path.join(self.data, SLIDE6 + "_channelnames.txt"), "w").write("DAPI\nCD3\n")
         self.write_config()
-        settings = {"project": "fake", "tissue_extraction": {"region_preview": True, "slides": {
+        settings = {"project": "fake", "tissue_extraction": {"region_preview": True, "metadata_csv": True, "slides": {
             SLIDE6 + ".qptiff": {"cutoff": 10, "regions": "1-3"},
             SLIDE16 + ".qptiff": {"cutoff": 12}}}}
         with open(os.path.join(self.proj, "settings.yaml"), "w") as f:
@@ -93,6 +93,9 @@ class RegionJobs(unittest.TestCase):
         self.assertNotIn("scratch_path", conf)
         settings = yaml.safe_load(open(os.path.join(run, "settings.yaml")))
         self.assertEqual(list(settings["tissue_extraction"]["slides"]), [SLIDE6 + ".qptiff"])
+        # the project has metadata_csv: true, the job switches it off
+        self.assertIs(settings["tissue_extraction"]["metadata_csv"], False)
+        self.assertIn("metadata.csv: not written by this job", r.stdout)
         self.assertEqual(sorted(os.listdir(os.path.join(run, "qptiff"))),
                          sorted([SLIDE6 + "_channelnames.txt", SLIDE6 + ".qptiff"]))
         s = self.stub()
