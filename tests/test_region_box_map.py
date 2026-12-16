@@ -2,10 +2,12 @@
 
 A synthetic tissueframe with two regions and known pixel extents: the boxes, labels, title and files must
 follow from it; map_slides draws only the named slide into region_maps_<name>.png.
+Also the region map written after cropping (write_region_map): box colours per flag and the legend.
 """
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import matplotlib
 
@@ -13,6 +15,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import tifffile  # noqa: E402
+from PIL import Image  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
 from phenalizer import extract as ex  # noqa: E402
@@ -106,6 +110,38 @@ class BoxMap(unittest.TestCase):
         # every pixel recorded (zeros included in the percentiles; by default exact zeros are left out)
         mid = ex.stretch(np.array([0.0] * 10 + [0.25] + [1.0] * 10), recorded=np.ones(21, bool))
         self.assertAlmostEqual(mid[10], 0.5)                  # gamma 0.5: 0.25 -> 0.5
+
+
+class RegionMap(unittest.TestCase):
+    """write_region_map (after cropping): the colour of each box and the legend in the header."""
+
+    CYAN, AMBER, RED = (0, 220, 255), (255, 180, 0), (255, 60, 60)
+
+    def test_colours_and_legend(self):
+        # 1-3 plain, 4 large only, 5 and 6 overlap, 7 multi_part, 8 large and multi_part
+        rows = [(1, 20, 20, 100, 100, 1), (2, 220, 20, 100, 100, 1), (3, 420, 20, 100, 100, 1),
+                (4, 20, 220, 200, 200, 1), (5, 420, 220, 100, 100, 1), (6, 500, 300, 100, 100, 1),
+                (7, 620, 20, 100, 100, 2), (8, 20, 500, 200, 200, 2)]
+        boxes = ex.flag_boxes(pd.DataFrame(rows, columns=["region_id", "x", "y", "w", "h", "n_parts"]))
+        self.assertEqual(boxes["flags"].tolist(),
+                         ["", "", "", "large", "overlap:6", "overlap:5", "multi_part", "large multi_part"])
+        with tempfile.TemporaryDirectory() as out:
+            qptiff = os.path.join(out, "s.qptiff")
+            tifffile.imwrite(qptiff, np.random.default_rng(0).integers(1, 50, (2, 800, 800), dtype=np.uint16))
+            with tifffile.TiffFile(qptiff) as tif, \
+                    mock.patch.object(ex, "_draw_regions", wraps=ex._draw_regions) as draw:
+                _, png = ex.write_region_map(tif, boxes, "s", out)
+            rgb = np.asarray(Image.open(png).convert("RGB"))
+        header = draw.call_args.args[4]
+        for text in ("8 regions, 5 flagged",
+                     "overlap (2, red) = crop box overlaps another selected box",
+                     "multi_part (2, red) = more than one tissue piece (>= 5%) in the region",
+                     "large (2, amber; red with another flag) = w, h or area > 1.5 x the slide's median box"):
+            self.assertIn(text, header)
+        top = rgb.shape[0] - 800                                  # the header above the slide (overview at 1x)
+        want = [self.CYAN] * 3 + [self.AMBER] + [self.RED] * 4
+        for (rid, x, y, w, h, _), col in zip(rows, want):
+            self.assertEqual(tuple(rgb[top + y + h // 2, x]), col, f"region {rid}")
 
 
 class DetectTissueROIs(unittest.TestCase):
