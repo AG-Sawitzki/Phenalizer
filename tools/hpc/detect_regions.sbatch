@@ -7,8 +7,9 @@
 # Detection only: tissue finding, region detection and (region_preview: true) the region previews of all slides
 # of a project, NO extraction. Runs the master notebook 01 unattended. Submit from the worktree root:
 #   sbatch tools/hpc/detect_regions.sbatch <project>
-# <project> = folder name under projects/; data_path and scratch_path from projects/<project>/config.hpc.yaml.
-# Everything goes to <scratch_path>/01_extract_runs/detect/ ($RUN); crops in storage are not touched:
+# <project> = folder name under projects/; data_path and results_path (old name scratch_path, still read)
+# from projects/<project>/config.hpc.yaml.
+# Everything goes to <results_path>/01_extract_runs/detect/ ($RUN); crops in storage are not touched:
 #   $RUN/01_tissue_extract/   tissue-find overview, region-number plot, <slide>_region_preview.png/.csv
 #   $RUN/01_detect_executed.ipynb   the executed notebook (cutoff and summary tables)
 # $RUN/settings.yaml is written fresh from projects/<project>/settings.yaml each time: `regions` removed (so
@@ -32,17 +33,23 @@ export PYTHONPATH=$WT${PYTHONPATH:+:$PYTHONPATH}
 eval "$(python - "$CONF" <<'EOF'
 import shlex, sys, yaml
 c = yaml.safe_load(open(sys.argv[1])) or {}
-for k in ("data_path", "scratch_path"):
+for k in ("data_path", "results_path", "scratch_path"):
     print(f"{k.upper()}={shlex.quote(str(c.get(k) or ''))}")
 EOF
 )"
 [ -n "$DATA_PATH" ] || { echo "ERROR: no data_path in $CONF"; exit 1; }
-[ -n "$SCRATCH_PATH" ] || { echo "ERROR: no scratch_path in $CONF (the run files go there)"; exit 1; }
-RUN=$SCRATCH_PATH/01_extract_runs/detect
+# results_path; its old name scratch_path is still read
+if [ -n "$RESULTS_PATH" ] && [ -n "$SCRATCH_PATH" ]; then
+    echo "[phenalizer] config has results_path and scratch_path (old name): results_path is used"
+elif [ -n "$SCRATCH_PATH" ]; then
+    echo "[phenalizer] config key scratch_path is now results_path (old name still read)"; RESULTS_PATH=$SCRATCH_PATH
+fi
+[ -n "$RESULTS_PATH" ] || { echo "ERROR: no scratch_path or results_path in $CONF (the run files go there)"; exit 1; }
+RUN=$RESULTS_PATH/01_extract_runs/detect
 echo "project: $project"
 echo "run files: $RUN"
 mkdir -p "$RUN/qptiff"; find "$RUN/qptiff" -maxdepth 1 -type l -delete   # old links only
-# config without scratch_path = local layout: all outputs under root_path ($RUN), qptiffs only read
+# config without results_path = local layout: all outputs under root_path ($RUN), qptiffs only read
 printf 'root_path: %s\ndata_path: %s\n' "$RUN" "$RUN/qptiff" > "$RUN/config.yaml"
 python - "$SETTINGS" "$DATA_PATH" "$RUN" <<'EOF2'
 import os, sys, yaml
