@@ -57,7 +57,22 @@ tissue_extraction:
       lower_cutoff: 0.05
       upper_cutoff: 0.2
       regions: "1-19"    # reg006 = broken-off piece right of reg005, could not be merged: kept, sort out in metadata
-    # slide7-10: measured the week of 2026-12-14 (rename spaces first, runbook step 2)
+    20261214_ITCAIM_final_only_PCF_slide7_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+      regions: "1-18"
+    20261214_ITCAIM_final_only_PCF_slide8_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+      regions: "1-19,!16" # 016 possible segmentation overlap
+    20261215_ITCAIM_final_only_PCF_slide9_Scan1.qptiff:    # no ".er": 8bit
+      lower_cutoff: 0.05
+      upper_cutoff: 0.15
+      regions: "1-24"
+    20261215_ITCAIM_final_only_PCF_slide10_Scan1.er.qptiff:
+      lower_cutoff: 0.05
+      upper_cutoff: 0.2
+      regions: "1-26,!19" # 019 out-of-focus tissue
 
 # ---------------------------------------------------------------- 02 segmentation
 # A new attempt = a new version below + change 'active'. Never edit an old version.
@@ -66,7 +81,9 @@ tissue_extraction:
 segmentation:
   nuclei_channel: DAPI
   diameter: null
-  preview_region: 20261209_ITCAIM_final_only_PCF_slide1_Scan1.er_reg007.tif   # lung punch; region for the membrane preview in 02.1
+  #preview_region: 20261209_ITCAIM_final_only_PCF_slide1_Scan1.er_reg007.tif   # lung punch; region for the membrane preview in 02.1
+  preview_region: 20261214_ITCAIM_final_only_PCF_slide7_Scan1.er_reg010.tif # again lung
+  #preview_region: 20261215_ITCAIM_final_only_PCF_slide9_Scan1_reg007.tif # again lung
   active: mesmer_v1
   slurm:
     partition: standard
