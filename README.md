@@ -8,6 +8,12 @@ This repository pools the code that used to be copied between project folders
 (TopGut_PCF_analysis, TopGut_Secondments_Pim, KFO_project7). The functions now exist once,
 in the `phenalizer` package, and every project imports them from there.
 
+**Project folders are private (since 2026-12-19).** This public repository holds the shared
+code, the master notebooks, the tools, the docs and the test project `projects/test_run`.
+Each real project (`projects/<name>/`: its `settings.yaml`, `config.hpc.yaml`, notebook copies
+and project notebooks) lives on its own branch `project/<name>` in the private repository
+`AG-Sawitzki/Phenalizer-projects`, which a clone reaches as a second remote (`private`).
+
 **Status (2026-11-16):** verified on the HPC: a full run of the test project reproduces the
 earlier results bit for bit. Project values are being moved out of the notebooks into one
 `settings.yaml` per project; see "Project settings" below.
@@ -54,7 +60,7 @@ a `git pull` the new code is used straight away; nothing needs reinstalling.
 ## Run a project
 
 Open the notebooks **from the project folder**, for example
-`projects/TopGut_Secondments_Pim/`. The config file in that folder decides where data is
+`projects/test_run/` (or a project folder from the private repository). The config file in that folder decides where data is
 read and results are written:
 
 1. `config.yaml` if present (a personal override, ignored by git),

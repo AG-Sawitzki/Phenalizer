@@ -707,9 +707,10 @@ class TestClassScheme(TmpDir):
 
     def test_project_files(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        topgut = ann.read_class_scheme(os.path.join(root, "projects", "TopGut_PCF_analysis", "qupath_classes.csv"))
+        # copies of projects/TopGut_PCF_analysis and projects/ITCAIM qupath_classes.csv (project folders are private since 2026-12-19)
+        topgut = ann.read_class_scheme(os.path.join(root, "tests", "data", "qupath_classes_topgut.csv"))
         self.assertEqual(topgut.rows, ann.DEFAULT_SCHEME.rows)          # built-in = TopGut file
-        lung = ann.read_class_scheme(os.path.join(root, "projects", "ITCAIM", "qupath_classes.csv"))
+        lung = ann.read_class_scheme(os.path.join(root, "tests", "data", "qupath_classes_mouse_lung.csv"))
         self.assertEqual(lung.area_layers, ("architecture", "lymphoid", "background"))
         self.assertEqual(lung.cut_classes, [("architecture", "airway"), ("architecture", "vessel"),
                                             ("architecture", "alveolar"), ("background", "auto")])
