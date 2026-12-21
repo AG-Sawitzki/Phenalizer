@@ -72,7 +72,7 @@ results)
     else
         echo "no task logs in $TRIAL/logs"
     fi
-    "${PREP[@]}" status "${COMMON[@]}" ;;
+    "${PREP[@]}" status "${COMMON[@]}" --master "${PROJECT_ROOT:-.}/metadata.csv" ;;
 copy-uploads)
     DEST=$ARCHIVE_BASE/$tma
     mkdir -p "$DEST"
