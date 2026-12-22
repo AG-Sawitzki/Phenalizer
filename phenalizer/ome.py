@@ -136,6 +136,88 @@ def read_channel_colors(path):
     return colors
 
 
+# Starter colours for a new colour table (ensure_channel_colors): bright, distinct, no blue (blue is DAPI's).
+STARTER_PALETTE = [
+    "FF0000", "00FF00", "FFFF00", "FF00FF", "00FFFF", "FF8000", "80FF00", "00FF80", "FF0080", "B060FF",
+    "FFB000", "B0FF00", "00FFB0", "FF60A0", "A0FF60", "60FFA0", "FFD080", "C080FF", "80FFFF", "FF8080",
+    "80FF80", "FFFF80", "FF80FF", "D0A000", "00C080", "C04000", "40C000", "C00060", "60C0C0", "C0C060",
+    "A06030", "30A060", "A03060", "FFC0C0", "C0FFC0", "E0B0FF", "B0E0FF", "FFE0B0", "909090", "606060",
+]
+COLORS_HEADER = ("# Display colours per channel (OME-TIFFs for QuPath: tools/region_to_ome.py --colors; reuse them for\n"
+                 "# marker plots). Written with starter colours when the channel names were written; adjust colours and\n"
+                 "# fill the groups by hand. DAPI is always blue. Markers missing here are shown white.\n")
+
+
+def starter_colors(used=()):
+    """Endless stream of distinct RRGGBB starter colours, none in ``used``, never blue, white or black.
+
+    First STARTER_PALETTE, then colours spread round the colour wheel (golden-angle steps over the hues outside
+    blue, 195-265 degrees, with saturation and brightness varied in rounds), so every marker gets its own colour
+    however many channels a panel has.
+    """
+    import colorsys
+    taken = {c.upper() for c in used} | {DAPI_COLOR, FALLBACK_COLOR, "000000"}
+    for c in STARTER_PALETTE:
+        if c not in taken:
+            taken.add(c)
+            yield c
+    blue_lo, blue_hi = 195.0, 265.0
+    span = 360.0 - (blue_hi - blue_lo)
+    levels = [(1.0, 1.0), (0.65, 1.0), (1.0, 0.75), (0.45, 0.95), (0.8, 0.6), (0.3, 0.85)]
+    k = 0
+    while True:
+        sat, val = levels[(k // 24) % len(levels)]
+        pos = (k * 137.508) % span
+        hue = pos if pos < blue_lo else pos + (blue_hi - blue_lo)
+        r, g, b = colorsys.hsv_to_rgb(hue / 360.0, sat, val)
+        c = f"{round(r * 255):02X}{round(g * 255):02X}{round(b * 255):02X}"
+        k += 1
+        if c not in taken:
+            taken.add(c)
+            yield c
+
+
+def ensure_channel_colors(path, names):
+    """Make sure the colour table at ``path`` lists every marker in ``names``; never changes a line that exists.
+
+    No file: writes one (header, ``marker,group,color_rgb_hex``; DAPI ``nuclei,0000FF``, every other marker a
+    starter colour, group empty). A file: appends only the markers it lacks, each with a starter colour not
+    used in it yet (starter_colors: distinct for any number of markers). Returns (created, added markers).
+    """
+    import csv
+    import io
+    names = list(dict.fromkeys(n for n in names if n))
+    have, used = {}, set()
+    created = not os.path.isfile(path)
+    if not created:
+        have = read_channel_colors(path)
+        used = set(have.values())
+    missing = [n for n in names if n not in have]
+    if not missing:
+        return created, []
+    colours = starter_colors(used)
+    rows = []
+    for n in missing:
+        if n.upper() == "DAPI":
+            rows.append((n, "nuclei", DAPI_COLOR))
+        else:
+            rows.append((n, "", next(colours)))
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerows(rows)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if created:
+        text = COLORS_HEADER + "marker,group,color_rgb_hex\n" + buf.getvalue()
+    else:
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+        text = old + ("" if old.endswith("\n") or not old else "\n") + buf.getvalue()
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".part", path)
+    return created, missing
+
+
 def channel_colors(names, table=None):
     """One RRGGBB per channel: from the table, DAPI always blue, missing markers white. Returns (colors, missing)."""
     table = table or {}
