@@ -175,7 +175,7 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=No
         preset,
         f"       String IMAGES_DIR   = '{local}'",
         f"       String PROJECTS_DIR = '{proj}'",
-        f"       String CLASSES_FILE = '{classes}'   (empty: the qupath_classes.csv next to the images)",
+        f"       String CLASSES_FILE = '{classes}'   (empty: the qupath_classes.csv in or below IMAGES_DIR)",
         f"   Run. Then File > Open project > {proj}/{stem}/project.qpproj",
         "   The display ranges are set by this script; apply_display_ranges.groovy is NOT needed (only to reset them, or after new images with new colours).",
         "3. Annotate. Every annotation needs a class (classes are in the project; see qupath_annotation_howto.md).",

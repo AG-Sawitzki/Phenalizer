@@ -10,8 +10,8 @@
  *   - image type fluorescence; channel names and colours come from the file;
  *   - the annotation classes (<layer>: <label>) are set in every project from the project's class file
  *     (projects/<name>/qupath_classes.csv: layer,label,color_rgb_hex,...; # lines are comments): CLASSES_FILE,
- *     or, when that is empty, the qupath_classes.csv in IMAGES_DIR (annotation_trial.sh prepare puts it into
- *     every download folder). No class file: the script stops (there is no built-in list any more, so a
+ *     or, when that is empty, the qupath_classes.csv in IMAGES_DIR or in a folder below it, the one closest to
+ *     IMAGES_DIR (annotation_trial.sh prepare puts it into every download folder). No class file: the script stops (there is no built-in list any more, so a
  *     project can't end up with another project's classes);
  *   - the slide offset from the sidecar is stored as image metadata (offset_x_px, offset_y_px);
  *   - channel display ranges from <unique_region>.display.json (tools/display_ranges.py), if present, are set
@@ -36,7 +36,7 @@ import qupath.lib.projects.Projects
 // ------------------------------------------------------------------ settings
 String IMAGES_DIR = ''      // e.g. 'D:/topgut/ome'   (forward slashes or doubled backslashes)
 String PROJECTS_DIR = ''    // e.g. 'D:/topgut/qupath'; empty: next to IMAGES_DIR, named <IMAGES_DIR>_qupath
-String CLASSES_FILE = ''    // e.g. 'D:/topgut/qupath_classes.csv' (copy of projects/<name>/qupath_classes.csv); empty: IMAGES_DIR/qupath_classes.csv
+String CLASSES_FILE = ''    // e.g. 'D:/topgut/qupath_classes.csv' (copy of projects/<name>/qupath_classes.csv); empty: the qupath_classes.csv in or below IMAGES_DIR
 
 // A project made with an older class file keeps its old classes (classes are only added, never removed):
 // start a new project folder for a changed list, or remove a class by hand (class list, right-click).
@@ -47,11 +47,27 @@ def a = binding.hasVariable('args') ? (args as List) : []
 if (a.size() >= 1 && a[0]) IMAGES_DIR = a[0]
 if (a.size() >= 2 && a[1]) PROJECTS_DIR = a[1]
 if (a.size() >= 3 && a[2]) CLASSES_FILE = a[2]
-if (!CLASSES_FILE && IMAGES_DIR && new File(IMAGES_DIR, 'qupath_classes.csv').isFile())
-    CLASSES_FILE = new File(IMAGES_DIR, 'qupath_classes.csv').getPath()
+if (!CLASSES_FILE && IMAGES_DIR && new File(IMAGES_DIR).isDirectory()) {
+    // the qupath_classes.csv in IMAGES_DIR or in a folder below it (the download/ folder has one); of several,
+    // the one closest to IMAGES_DIR, and it must be the only one at that depth
+    def root = new File(IMAGES_DIR).getCanonicalFile()
+    def found = []
+    root.eachFileRecurse { f -> if (f.isFile() && f.getName() == 'qupath_classes.csv') found << f.getCanonicalFile() }
+    def depth = { File f -> f.getPath().substring(root.getPath().length()).split(/[\\\/]/).findAll { it }.size() }
+    if (found) {
+        int dmin = found.collect { depth(it) }.min()
+        def nearest = found.findAll { depth(it) == dmin }
+        if (nearest.size() > 1)
+            throw new IllegalArgumentException("Several qupath_classes.csv at the same level under ${root}: " +
+                    "${nearest*.getPath().join(', ')}. Set CLASSES_FILE at the top of the script to the one to use")
+        CLASSES_FILE = nearest[0].getPath()
+        if (found.size() > 1)
+            println "Note: ${found.size()} qupath_classes.csv under ${root}; using the one closest to it: ${CLASSES_FILE}"
+    }
+}
 if (!CLASSES_FILE)
-    throw new IllegalArgumentException('No class file: set CLASSES_FILE at the top of the script, or put the project\'s ' +
-            'qupath_classes.csv into IMAGES_DIR (the download folder has it)')
+    throw new IllegalArgumentException("No class file: no qupath_classes.csv in or below IMAGES_DIR (${IMAGES_DIR}). " +
+            'Set CLASSES_FILE at the top of the script, or copy the qupath_classes.csv of the download folder there')
 if (CLASSES_FILE) {
     def cf = new File(CLASSES_FILE)
     if (!cf.isFile()) throw new IllegalArgumentException("Not a file: ${cf}")

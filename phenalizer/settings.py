@@ -129,7 +129,7 @@ DEFAULTS = {
     # QuPath annotation (tools/hpc/annotation_trial.sh prepare): the three folder lines at the top of
     # create_projects.groovy, filled into the copy in every download/ folder. Paths on the annotator's PC,
     # forward slashes; {tag} = the slide tag (slide1, TMA5, ...). Empty = the line stays empty in the script
-    # (the annotator sets it there; an empty CLASSES_FILE takes the qupath_classes.csv next to the images).
+    # (the annotator sets it there; an empty CLASSES_FILE takes the qupath_classes.csv in or below IMAGES_DIR).
     "qupath": {
         "images_dir": "",                # e.g. 'C:/ITCAIM_annotations/{tag}'
         "projects_dir": "",              # e.g. 'C:/ITCAIM_annotations/qupath'
