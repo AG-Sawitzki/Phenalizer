@@ -57,7 +57,9 @@ images are, so a project made on another computer does not find them.
 The classes are already in the project (**Annotations** tab, class list). Every annotation needs a class.
 The class list comes from the project's `projects/<name>/qupath_classes.csv` (the table below is TopGut's;
 ITCAIM, mouse lung, has airway, vessel, bronchus, alveolar, BALT, lymphoid). `create_projects.groovy` takes
-the file as `CLASSES_FILE` (or a third `-a` argument); the importer and the hop tool take it as `--classes`.
+the file as `CLASSES_FILE` (or a third `-a` argument); left empty, it takes the `qupath_classes.csv` in `IMAGES_DIR`,
+and without any class file it stops (there is no built-in list). The script output names the file it used
+(`9 classes from ...`). The importer and the hop tool take the same file as `--classes`.
 
 | Layer | Class | Draw as | What |
 |---|---|---|---|

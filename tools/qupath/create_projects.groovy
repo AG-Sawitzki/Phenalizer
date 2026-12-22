@@ -8,9 +8,11 @@
  *         subfolders. Output: PROJECTS_DIR/<slide>/project.qpproj, one per slide.
  *   - image names = unique_region (file name without .ome.tif);
  *   - image type fluorescence; channel names and colours come from the file;
- *   - the annotation classes (<layer>: <label>) are set in every project: from CLASSES_FILE
- *     (projects/<name>/qupath_classes.csv: layer,label,color_rgb_hex,...; # lines are comments),
- *     else the built-in list below (the TopGut gut scheme);
+ *   - the annotation classes (<layer>: <label>) are set in every project from the project's class file
+ *     (projects/<name>/qupath_classes.csv: layer,label,color_rgb_hex,...; # lines are comments): CLASSES_FILE,
+ *     or, when that is empty, the qupath_classes.csv in IMAGES_DIR (annotation_trial.sh prepare puts it into
+ *     every download folder). No class file: the script stops (there is no built-in list any more, so a
+ *     project can't end up with another project's classes);
  *   - the slide offset from the sidecar is stored as image metadata (offset_x_px, offset_y_px);
  *   - channel display ranges from <unique_region>.display.json (tools/display_ranges.py), if present, are set
  *     for new images (existing images: tools/qupath/apply_display_ranges.groovy);
@@ -34,36 +36,22 @@ import qupath.lib.projects.Projects
 // ------------------------------------------------------------------ settings
 String IMAGES_DIR = ''      // e.g. 'D:/topgut/ome'   (forward slashes or doubled backslashes)
 String PROJECTS_DIR = ''    // e.g. 'D:/topgut/qupath'; empty: next to IMAGES_DIR, named <IMAGES_DIR>_qupath
-String CLASSES_FILE = ''    // e.g. 'D:/topgut/qupath_classes.csv' (copy of projects/<name>/qupath_classes.csv); empty: built-in
+String CLASSES_FILE = ''    // e.g. 'D:/topgut/qupath_classes.csv' (copy of projects/<name>/qupath_classes.csv); empty: IMAGES_DIR/qupath_classes.csv
 
-// Annotation classes, "<layer>: <label>" (exported as "<layer>:<label>"). Colours as RGB.
-// integrity: tear = a LINE (polyline tool) along a tear, drawn past the tissue edge on both ends; the
-//   importer cuts the tissue along the tears and numbers the pieces itself (no piece areas to draw).
-// architecture: lumen (wand tool), mucosa, submucosa, lymphoid (follicles/aggregates), muscularis.
-// pathology: tissue state; adjacent_healthy, intestinal_metaplasia, dysplasia, carcinoma.
-// niche: niches around structures (own layer, may overlap architecture): perivascular.
-// exclude: areas to drop from the analysis (debris, antibody aggregates, out of focus).
-// A project made with an older version keeps its old classes (classes are only added): start a new
-// project folder for the new list.
+// A project made with an older class file keeps its old classes (classes are only added, never removed):
+// start a new project folder for a changed list, or remove a class by hand (class list, right-click).
 def CLASSES = []
-CLASSES << ['integrity: tear', [255, 255, 255]]
-CLASSES << ['architecture: lumen', [0, 200, 255]]
-CLASSES << ['architecture: mucosa', [255, 120, 0]]
-CLASSES << ['architecture: submucosa', [160, 80, 255]]
-CLASSES << ['architecture: lymphoid', [255, 176, 172]]           // BIH Hellrosa
-CLASSES << ['architecture: muscularis', [140, 86, 75]]           // tab20 brown
-CLASSES << ['pathology: adjacent_healthy', [0, 154, 169]]        // BIH Mineral
-CLASSES << ['pathology: intestinal_metaplasia', [157, 114, 32]]  // BIH Gold
-CLASSES << ['pathology: dysplasia', [234, 84, 81]]               // BIH Korall
-CLASSES << ['pathology: carcinoma', [175, 24, 33]]               // BIH Dunkelrot
-CLASSES << ['niche: perivascular', [120, 118, 182]]             // BIH Lavendel
-CLASSES << ['exclude: artifact', [128, 128, 128]]
 // ------------------------------------------------------------------
 
 def a = binding.hasVariable('args') ? (args as List) : []
 if (a.size() >= 1 && a[0]) IMAGES_DIR = a[0]
 if (a.size() >= 2 && a[1]) PROJECTS_DIR = a[1]
 if (a.size() >= 3 && a[2]) CLASSES_FILE = a[2]
+if (!CLASSES_FILE && IMAGES_DIR && new File(IMAGES_DIR, 'qupath_classes.csv').isFile())
+    CLASSES_FILE = new File(IMAGES_DIR, 'qupath_classes.csv').getPath()
+if (!CLASSES_FILE)
+    throw new IllegalArgumentException('No class file: set CLASSES_FILE at the top of the script, or put the project\'s ' +
+            'qupath_classes.csv into IMAGES_DIR (the download folder has it)')
 if (CLASSES_FILE) {
     def cf = new File(CLASSES_FILE)
     if (!cf.isFile()) throw new IllegalArgumentException("Not a file: ${cf}")
