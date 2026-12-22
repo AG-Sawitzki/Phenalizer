@@ -46,7 +46,7 @@ metadata)
     python "$WT/tools/metadata_sheet.py" master --crops "$CROPS_DIR" --root "$PROJECT_ROOT" "${SETTINGS_ARGS[@]}" ;;
 prepare)
     [ -n "$PROJECT_ROOT" ] || { echo "ERROR: PROJECT_ROOT not set in the conf"; exit 1; }
-    "${PREP[@]}" prepare "${COMMON[@]}" --master "$PROJECT_ROOT/metadata.csv" ;;
+    "${PREP[@]}" prepare "${COMMON[@]}" --master "$PROJECT_ROOT/metadata.csv" "${SETTINGS_ARGS[@]}" ;;
 estimate)
     "${OME[@]}" --region-list "$TRIAL/lists/ome_$tma.txt" --estimate ;;
 submit)

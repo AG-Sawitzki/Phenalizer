@@ -126,6 +126,15 @@ DEFAULTS = {
     },
     # Accepted but not checked yet; the annotation notebook comes later.
     "annotation": {},
+    # QuPath annotation (tools/hpc/annotation_trial.sh prepare): the three folder lines at the top of
+    # create_projects.groovy, filled into the copy in every download/ folder. Paths on the annotator's PC,
+    # forward slashes; {tag} = the slide tag (slide1, TMA5, ...). Empty = the line stays empty in the script
+    # (the annotator sets it there; an empty CLASSES_FILE takes the qupath_classes.csv next to the images).
+    "qupath": {
+        "images_dir": "",                # e.g. 'C:/ITCAIM_annotations/{tag}'
+        "projects_dir": "",              # e.g. 'C:/ITCAIM_annotations/qupath'
+        "classes_file": "",              # e.g. 'C:/ITCAIM_annotations/{tag}/qupath_classes.csv'
+    },
     # The metadata.csv columns of the project (data dictionary), one entry per column; {} = no checks (as before).
     # Per column: description, read_by, required_before (segmentation_round2 | preprocessing | clustering),
     # allowed: [values] or free_text: true, example, new_rows (value notebook 01 writes into every row).

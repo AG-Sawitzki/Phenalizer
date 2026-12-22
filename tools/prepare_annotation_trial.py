@@ -46,6 +46,37 @@ DEFAULT_PROJECT = "TopGut_PCF_analysis"      # projects/<project>/qupath_classes
 PURGE_DAYS = 13
 
 
+QUPATH_LINES = {"images_dir": "IMAGES_DIR", "projects_dir": "PROJECTS_DIR", "classes_file": "CLASSES_FILE"}
+
+
+def qupath_settings(path):
+    """The qupath: section of settings.yaml (images_dir, projects_dir, classes_file); missing = empty."""
+    if not path or not os.path.isfile(path):
+        return {}
+    import yaml
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    sec = raw.get("qupath") or {}
+    bad = sorted(set(sec) - set(QUPATH_LINES))
+    if bad:
+        raise TrialError(f"{path}: unknown key(s) {bad} in section 'qupath'. Known: {sorted(QUPATH_LINES)}")
+    # QuPath (Groovy) wants forward slashes; Windows paths are accepted with backslashes and turned round here
+    return {k: re.sub(r"\\+", "/", str(v).strip()).replace("'", "") for k, v in sec.items()
+            if v is not None and str(v).strip()}
+
+
+def fill_groovy(text, qp, tag):
+    """create_projects.groovy with the folder lines from settings (qupath:); {tag} = the slide tag."""
+    for key, var in QUPATH_LINES.items():
+        if key not in qp:
+            continue
+        val = qp[key].replace("{tag}", tag)
+        text, n = re.subn(rf"^String {var} = '[^']*'", f"String {var} = '{val}'", text, count=1, flags=re.M)
+        if n != 1:
+            raise TrialError(f"create_projects.groovy: no line 'String {var} = ...' to fill")
+    return text
+
+
 class TrialError(RuntimeError):
     pass
 
@@ -125,10 +156,14 @@ def status(trial, stem, off):
                 missing=missing)
 
 
-def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=None):
+def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=None, qp=None):
     """The annotator's steps (README.txt). Paths are examples on a local Windows drive."""
-    local = f"D:/annotation/{tag}"
-    proj = "D:/annotation/qupath"
+    qp = qp or {}
+    local = qp.get("images_dir", f"D:/annotation/{tag}").replace("{tag}", tag)
+    proj = qp.get("projects_dir", "D:/annotation/qupath").replace("{tag}", tag)
+    classes = qp.get("classes_file", f"{local}/qupath_classes.csv").replace("{tag}", tag)
+    preset = ("   These lines are filled in already (from the project's settings): check them, change them only if"
+              " your folders differ." if qp else "   Set them at the top (the paths are examples):")
     return [
         "WHAT TO DO" + (f" (for {annotator})" if annotator else ""),
         "==========",
@@ -136,12 +171,13 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=No
         f"   (all {tag} regions, or a few: the 3 files of each region you want + the files next to {stem}/).",
         "   Keep <unique_region>.ome.tif, .json and .display.json of a region together, and keep the names.",
         "   Do not move the folder after step 2: the QuPath project stores where the images are.",
-        "2. QuPath 0.7.0: Automate > Script editor > File > Open > create_projects.groovy. Set at the top:",
+        "2. QuPath 0.7.0: Automate > Script editor > File > Open > create_projects.groovy.",
+        preset,
         f"       String IMAGES_DIR   = '{local}'",
         f"       String PROJECTS_DIR = '{proj}'",
-        f"       String CLASSES_FILE = '{local}/qupath_classes.csv'   (empty: the qupath_classes.csv next to the images)",
+        f"       String CLASSES_FILE = '{classes}'   (empty: the qupath_classes.csv next to the images)",
         f"   Run. Then File > Open project > {proj}/{stem}/project.qpproj",
-        "   The display ranges are set by this script; apply_display_ranges.groovy is NOT needed (only to reset them).",
+        "   The display ranges are set by this script; apply_display_ranges.groovy is NOT needed (only to reset them, or after new images with new colours).",
         "3. Annotate. Every annotation needs a class (classes are in the project; see qupath_annotation_howto.md).",
         "   Tears: polyline from outside the tissue to outside the tissue. All other classes: areas",
         "   (brush, wand, polygon). Save often (Ctrl+S; QuPath saves per image).",
@@ -171,7 +207,7 @@ def what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary=No
     ]
 
 
-def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored, dictionary=None):
+def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator, n_channels, colored, dictionary=None, qp=None):
     g = 2 ** 30
     lines = [
         f"QuPath annotation {tag}  ({stem}), project {project}",
@@ -187,7 +223,7 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
     if st["ome_bytes"]:
         lines += [f"Download size: {st['ome_bytes'] / g:.1f} GiB for the {st['done']} images "
                   f"(+ {st['other_bytes'] / 2**20:.1f} MiB other files). Status: {st['done']}/{st['n']} converted and verified.", ""]
-    lines += what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary)
+    lines += what_to_do(tag, stem, project, annotator, n_channels, colored, dictionary, qp)
     lines += [
         "WHAT IS WHERE",
         "=============",
@@ -200,7 +236,7 @@ def readme(tag, stem, trial, off, tiles, notes, st, archive, project, annotator,
         "  qupath_classes.csv         annotation classes (CLASSES_FILE in create_projects.groovy)",
         "  create_projects.groovy     builds the QuPath project from your local copy of the images",
         "  export_annotations.groovy  writes one GeoJSON per region + export_summary.csv",
-        "  apply_display_ranges.groovy  only to reset the display ranges",
+        "  apply_display_ranges.groovy  resets display ranges and colours (after images with new colours)",
         "  qupath_annotation_howto.md the how-to (classes, how to draw them)",
         "upload/",
         f"  put here: the GeoJSON files, export_summary.csv, {tag}_metadata.csv (filled in),",
@@ -242,9 +278,12 @@ def main():
     ap.add_argument("--trial", required=True, help="trial folder for this TMA, e.g. .../annotation_trial/TMA5")
     ap.add_argument("--archive", default="(archive folder on work)")
     ap.add_argument("--master", required=True, help="<root_path>/metadata.csv: the worksheet holds its rows of this slide")
+    ap.add_argument("--settings", help="projects/<project>/settings.yaml: the qupath: section fills the folder lines of "
+                                       "create_projects.groovy in download/")
     args = ap.parse_args()
 
     stem = find_slide(args.crops, args.tma)
+    qp = qupath_settings(args.settings)
     classes_src = os.path.join(REPO, "projects", args.project, "qupath_classes.csv")
     if not os.path.isfile(classes_src):
         raise TrialError(f"no {classes_src}: the project needs its QuPath classes")
@@ -279,8 +318,18 @@ def main():
         for d in (dl, up, lists, os.path.join(dl, stem)):
             os.makedirs(d, exist_ok=True)
         changed = [n for s, n in [(map_src, f"{args.tma}_region_map.png"), (classes_src, "qupath_classes.csv")]
-                   + [(os.path.join(REPO, p), os.path.basename(p)) for p in SCRIPTS]
+                   + [(os.path.join(REPO, p), os.path.basename(p)) for p in SCRIPTS if not p.endswith("create_projects.groovy")]
                    if copy_if_changed(s, os.path.join(dl, n))]
+        # create_projects.groovy with the folder lines from settings (qupath:), else as in the repository
+        with open(os.path.join(REPO, "tools/qupath/create_projects.groovy"), encoding="utf-8") as f:
+            groovy = fill_groovy(f.read(), qp, args.tma)
+        gpath = os.path.join(dl, "create_projects.groovy")
+        old = open(gpath, encoding="utf-8").read() if os.path.isfile(gpath) else None
+        if old != groovy:
+            with open(gpath + ".part", "w", encoding="utf-8") as f:
+                f.write(groovy)
+            os.replace(gpath + ".part", gpath)
+            changed.append("create_projects.groovy")
         # worksheet: a copy of the slide's rows of the master
         meta_out = os.path.join(dl, f"{args.tma}_metadata.csv")
         sheet, sheet_note = mmt.worksheet(stem, os.path.join(args.crops, stem + mmt.OFFSETS_SUFFIX), args.master)
@@ -305,7 +354,7 @@ def main():
     st = status(args.trial, stem, off)
     with open(os.path.join(dl, "README.txt"), "w") as f:
         f.write(readme(args.tma, stem, args.trial, off, tiles, notes, st, args.archive, args.project, args.annotator,
-                       len(channels), colored, dictionary))
+                       len(channels), colored, dictionary, qp))
     for n in notes:
         print("check:", n)
     if len(tiles):
