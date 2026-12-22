@@ -9,7 +9,7 @@ open as one multichannel image:
 * channel display colours from a colour table (``read_channel_colors``; DAPI always blue, markers missing
   from the table white); display metadata only, the pixel values are unchanged;
 * physical pixel size read from the source qptiff (XResolution/YResolution tag), never hard-coded;
-* tiled (512 px), lossless deflate, pyramid levels (2x2 mean, uint16) as SubIFDs down to <= 512 px;
+* tiled (512 px), lossless deflate, pyramid levels (2x2 mean, the crop's own dtype: uint16, or uint8 for an 8-bit scan) as SubIFDs down to <= 512 px;
 * written one channel at a time (peak memory ~ one channel plus encoder buffer);
 * level 0 identical to the source crop, checked channel by channel after writing (``verify``);
 * the region's offset on the slide (full-resolution qptiff px) in the OME-XML (Description and
@@ -188,10 +188,11 @@ def level_shapes(h, w, min_size=MIN_LEVEL_SIZE):
 
 
 def downsample2(a):
-    """2x2 mean (rounded), uint16 in and out; an odd last row/column is dropped."""
+    """2x2 mean (rounded), same unsigned dtype in and out (uint8 or uint16); an odd last row/column is dropped."""
+    dtype = a.dtype
     h, w = a.shape[0] // 2 * 2, a.shape[1] // 2 * 2
     a = a[:h, :w].astype(np.uint32)
-    return ((a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2] + 2) // 4).astype(np.uint16)
+    return ((a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2] + 2) // 4).astype(dtype)
 
 
 def _tiles(src_tif, level, tile=TILE):
@@ -257,8 +258,8 @@ def convert_region(src, out_dir, qptiff_path, channelnames_path=None, offsets_cs
         for p in pages:
             if p.shape != (h, w) or p.dtype != dtype:
                 raise ConversionError(f"{src}: page {p.index} is {p.shape} {p.dtype}, page 0 is {(h, w)} {dtype}")
-        if dtype != np.uint16:
-            raise ConversionError(f"{src}: dtype {dtype}, expected uint16")
+        if dtype not in (np.uint8, np.uint16):
+            raise ConversionError(f"{src}: dtype {dtype}, expected uint16 (or uint8 for an 8-bit scan)")
         if offset and (offset["w"], offset["h"]) != (w, h):
             raise ConversionError(f"{src}: crop is {w}x{h}, offsets csv says {offset['w']}x{offset['h']}")
         names = channel_names(n, channelnames_path, qptiff_path, names_source)
